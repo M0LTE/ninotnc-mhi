@@ -151,10 +151,10 @@ The standard-track protocol is split into independent layers:
 - Bootloader entry can no longer rely on the KISS entry frame in the host
   API; see ADR 0002 for how stock flashing compatibility is handled.
 - The wire format is not specified by `Packet.ModemHost`; it is defined
-  and tested here. `docs/host-wire-format.md` documents both the
+  in the modem-host repository, which now carries the wire protocol
+  design in `docs/wire-format.md` (<https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md>): both the
   standard-track target requirements and the implemented version 2
-  baseline; NinoTNC-specific wire details are in
-  `docs/ninotnc-profile.md`.
+  baseline. NinoTNC-specific wire details are in `docs/ninotnc-profile.md`.
 - Firmware v0.4.0 and the Python tools implement protocol version 2 with
   separate capabilities/features, payload/protocol-byte carriage and
   host-adapter lifetime reconciliation; final framing, flow control,

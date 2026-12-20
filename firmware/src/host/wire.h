@@ -3,7 +3,7 @@
  *
  * Framing: 0x00 + COBS(payload) + 0x00. The decoded payload is a 9-byte
  * header, the message payload, and a CRC-16/X.25 appended low byte first.
- * See docs/host-wire-format.md.
+ * See packet-net/modem-host docs/wire-format.md.
  */
 #ifndef NINO_WIRE_H
 #define NINO_WIRE_H

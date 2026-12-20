@@ -3,7 +3,7 @@
  *
  * Single-mode images wrap the AFSK mule or NinoTNC mode 5/9 PSK modem in
  * the native binary Packet.ModemHost wire protocol
- * (docs/host-wire-format.md) instead of KISS. KISS only remains as an
+ * (packet-net/modem-host docs/wire-format.md) instead of KISS. KISS only remains as an
  * idle-state maintenance escape for the stock bootloader so stock
  * flashtnc.py can still reflash the board.
  */

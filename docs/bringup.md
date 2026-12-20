@@ -5,7 +5,8 @@ stock bootloader v3.06 or later, ideally v3.44). Current image families
 are the v0.4.0 1200 baud AFSK AX.25 mule and the v0.4.0 mode 5 and mode
 9 IL2P+CRC QPSK images. They keep the stock bootloader and use the
 version 2 standard-track draft native host protocol in
-`docs/host-wire-format.md` and `docs/ninotnc-profile.md`. The latest
+the modem-host repo (`docs/wire-format.md`, <https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md>) and
+`docs/ninotnc-profile.md`. The latest
 hardware bench record is in `docs/validation.md`.
 
 ## 1. Build and check locally

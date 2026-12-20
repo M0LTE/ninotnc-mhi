@@ -79,7 +79,8 @@ There are two host-visible entry paths. Both call
 
 ### Native entry (primary)
 
-`docs/ninotnc-profile.md` and `docs/host-wire-format.md` define the
+`docs/ninotnc-profile.md` and the MHI wire protocol in
+`packet-net/modem-host` (`docs/wire-format.md`) define the
 NinoTNC profile extension reliable request `ENTER_BOOTLOADER` (type
 `0x2b`, empty payload). The firmware sends the transport `MSG_ACK`,
 drains the UART TX ring and shift register while clearing the watchdog,

@@ -125,7 +125,8 @@ Two single-mode image families exercise the same board hardware:
   path.
 
 The host interface is the native binary protocol, not KISS;
-see `docs/design.md`, `docs/host-wire-format.md` and `docs/mode-5-9.md`.
+see `docs/design.md`, the MHI wire protocol in `packet-net/modem-host`
+(`docs/wire-format.md`) and `docs/mode-5-9.md`.
 The analog chain was analysed from the schematic and stock firmware; its
 measured RF/audio performance (PWM spurs, deviation, filter response) has
 not been characterised on the bench yet.

@@ -18,7 +18,7 @@ the host interface and modem application.
 KISS is not part of the host API. The native wire format is a
 **version 2 standard-track draft implementation, not yet a published
 standard**; its current definition is in
-[docs/host-wire-format.md](docs/host-wire-format.md), with NinoTNC device
+the modem-host repository ([docs/wire-format.md](https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md)), with NinoTNC device
 details in [docs/ninotnc-profile.md](docs/ninotnc-profile.md) and
 standard-track direction in ADR 0007. Architecture is in
 [docs/design.md](docs/design.md), mode 5/9 waveform and framing in
@@ -186,7 +186,7 @@ troubleshooting and recovery are in
 | Document | Contents |
 |---|---|
 | [docs/design.md](docs/design.md) | firmware architecture, host layer, mule, mode 5/9 integration, timing and OFDM-FM mapping, bootloader, LEDs, file map |
-| [docs/host-wire-format.md](docs/host-wire-format.md) | standard-track target requirements and exact version 2 draft wire encoding, session, messages, extensions, events, open questions |
+| MHI wire protocol in [packet-net/modem-host](https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md) | standard-track target requirements and exact version 2 draft wire encoding, session, messages, extensions, events, open questions |
 | [docs/ninotnc-profile.md](docs/ninotnc-profile.md) | NinoTNC device profile: metadata/config keys, protocol wrapper, mode payload profiles, bootloader escape and remaining standard gaps |
 | [docs/mode-5-9.md](docs/mode-5-9.md) | mode 5/9 QPSK waveform, IL2P+CRC framing, fixed-point TX/RX engines and limits |
 | [docs/validation.md](docs/validation.md) | automated test coverage, pdn oracle results, OBW measurements, hardware bench record and unverified items |

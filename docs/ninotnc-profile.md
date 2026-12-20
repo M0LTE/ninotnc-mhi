@@ -4,7 +4,8 @@ This document records the NinoTNC-specific profile and the exact wire
 behaviour implemented by firmware v0.4.0 (mule, mode 5 and mode 9) and
 the Python host tools. It is a **device profile implementing the version
 2 standard-track draft**, not a published standard. The generic MHI encoding
-and session rules are in `docs/host-wire-format.md`; the standard-track
+and session rules are in the modem-host repository
+(`docs/wire-format.md`, <https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md>); the standard-track
 direction is ADR 0007.
 
 ## Device and images
@@ -56,7 +57,7 @@ but this is a property of these profiles, not of the host interface:
 ## NinoTNC metadata keys
 
 The NinoTNC profile uses keys 0x0001..0x0303 in the v2 generic
-metadata request/response (section 9 of `docs/host-wire-format.md`):
+metadata request/response (section 9 of the MHI wire protocol, <https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md>):
 
 | Key | Type | Images | Meaning |
 |---|---|---|---|
@@ -93,7 +94,7 @@ not negotiated.
 
 ## NinoTNC TX timing configuration
 
-The v2 `SET_CONFIG` request (section 10 of `docs/host-wire-format.md`)
+The v2 `SET_CONFIG` request (section 10 of the MHI wire protocol, <https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md>)
 accepts the following profile keys, all 0..2550 ms:
 
 | Key | Meaning | Mule default | Mode 5/9 default |

@@ -3,7 +3,8 @@
 This records the test coverage and measured results for the firmware, the
 version 2 standard-track draft host protocol, the fixed-point QPSK engines and the
 single-mode images. Technical details are in `docs/design.md`,
-`docs/mode-5-9.md` and `docs/host-wire-format.md`.
+`docs/mode-5-9.md` and the MHI wire protocol
+(`packet-net/modem-host`, `docs/wire-format.md`).
 
 ## Automated tests
 

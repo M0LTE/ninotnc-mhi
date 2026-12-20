@@ -5,7 +5,7 @@ The firmware is bare-metal XC16 C for the NinoTNC N9600A4r2
 tests. It replaces the stock host interface with MHI (the Modem Host Interface), a
 native binary host interface, while keeping the stock bootloader intact.
 The MHI protocol is a **standard-track draft with a version 2 baseline, not
-yet settled**; its definition is in `docs/host-wire-format.md`, its NinoTNC
+yet settled**; its definition is in the modem-host repo (`docs/wire-format.md`, <https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md>), its NinoTNC
 profile in `docs/ninotnc-profile.md`, and standard-track direction in
 ADR 0007.
 
@@ -145,9 +145,9 @@ Capability bits set in `HELLO_ACK` are only `ExactTransmitted`,
 `ReceivingBracket` are clear. Lifetime, metadata and management/config
 are not capability bits: lifetime is mandatory host-adapter/session
 behaviour, while metadata and config are protocol feature bits in
-`protocol_features`. All generic payload layouts are in
-`docs/host-wire-format.md`; NinoTNC-specific keys and profile values are
-in `docs/ninotnc-profile.md`.
+`protocol_features`. All generic payload layouts are in the MHI wire
+protocol (`packet-net/modem-host`, `docs/wire-format.md`); NinoTNC-specific
+keys and profile values are in `docs/ninotnc-profile.md`.
 
 Payload handling in v2: `SEND` stores the host `protocol` byte with the
 queued datagram and the mode layer carries it end to end. NinoTNC
