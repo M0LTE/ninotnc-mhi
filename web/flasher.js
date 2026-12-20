@@ -98,6 +98,7 @@ export class WebSerialChannel {
     this.closed = false;
     this.readError = null;
     this._reading = null;
+    this._waiters = [];
   }
 
   async open() {
@@ -120,10 +121,23 @@ export class WebSerialChannel {
         if (done) break;
         if (value && value.length) {
           for (const b of value) this.buffer.push(b);
+          this._notify();
         }
       }
     } catch (error) {
       if (!this.closed) this.readError = error;
+    } finally {
+      this._notify();
+    }
+  }
+
+  _notify() {
+    while (this._waiters.length && this.buffer.length) {
+      const waiter = this._waiters.shift();
+      waiter.finish(this.buffer.shift());
+    }
+    if (this.closed || this.readError) {
+      while (this._waiters.length) this._waiters.shift().finish(null);
     }
   }
 
@@ -134,14 +148,34 @@ export class WebSerialChannel {
   }
 
   async readByte(timeoutMs) {
-    const deadline = Date.now() + Math.max(0, timeoutMs);
-    while (true) {
-      if (this.buffer.length) return this.buffer.shift();
-      if (this.closed || this.readError) return null;
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) return null;
-      await sleep(Math.min(5, remaining));
-    }
+    if (this.buffer.length) return this.buffer.shift();
+    if (this.closed || this.readError) return null;
+    return await new Promise((resolve) => {
+      let settled = false;
+      const waiter = {
+        finish: (value) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(value);
+        },
+      };
+      const timer = setTimeout(() => {
+        const at = this._waiters.indexOf(waiter);
+        if (at >= 0) this._waiters.splice(at, 1);
+        waiter.finish(null);
+      }, Math.max(0, timeoutMs));
+      this._waiters.push(waiter);
+      if (this.buffer.length) {
+        const at = this._waiters.indexOf(waiter);
+        if (at >= 0) this._waiters.splice(at, 1);
+        waiter.finish(this.buffer.shift());
+      } else if (this.closed || this.readError) {
+        const at = this._waiters.indexOf(waiter);
+        if (at >= 0) this._waiters.splice(at, 1);
+        waiter.finish(null);
+      }
+    });
   }
 
   async drain(quietMs = 50, totalMs = 2000) {
@@ -163,6 +197,7 @@ export class WebSerialChannel {
   async close() {
     if (this.closed) return;
     this.closed = true;
+    this._notify();
     try {
       if (this.reader) await this.reader.cancel();
     } catch {}

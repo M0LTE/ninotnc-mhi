@@ -64,6 +64,14 @@ binary content was identical.
 The build also checks the bootloader blob's SHA-256 and its six config
 words, so an accidentally swapped 512GP blob cannot slip into an image.
 
+## Web flasher
+
+A browser flasher using Web Serial is published at
+<https://m0lte.github.io/ninotnc-mhi/>. It uses the stock-compatible
+legacy entry sequence described below, can flash any NinoTNC 256GP Intel
+HEX image, and includes the upstream v3.44 stock image for restore. The
+source is in `web/`.
+
 ## Entering the bootloader from this firmware
 
 There are two host-visible entry paths. Both call

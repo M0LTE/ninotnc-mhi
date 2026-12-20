@@ -216,3 +216,19 @@ static data and 1818 bytes stack per the linker map) and flashed on
   on-air decoding, the ADC receive path, occupied bandwidth and
   M0LTE.OfdmFm interoperability are not yet verified because no audio
   interface is attached.
+
+
+## Web flasher validation
+
+The static flasher in `web/` was exercised on 2026-12-20:
+
+- `node --test web/flasher.test.mjs` passes three checks covering Intel HEX
+  validation and fingerprint classification, bootloader version to chip
+  mapping, and the legacy bootloader entry plus per-line transfer logic.
+- Over a serial bridge to the N9600A on `pi@radio3`, the same JavaScript
+  flasher core (the protocol code behind the Web Serial channel) restored
+  the upstream NinoTNC v3.44 stock image from the custom OFDM image
+  (16573 lines, bootloader `d`) and then flashed the OFDM v0.5.0 image back
+  from stock firmware (4191 lines, bootloader `d`).
+- The Pages workflow deployed the site with stock and prebuilt images at
+  <https://m0lte.github.io/ninotnc-mhi/>.

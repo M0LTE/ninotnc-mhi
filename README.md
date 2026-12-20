@@ -53,7 +53,7 @@ Pin map, signal paths and bootloader details are in
 | Flashable images | mule v0.4.0 (2386 hex lines), mode 5/9 v0.4.0 (5763/5762 lines) and OFDM v0.5.0 (4191 lines); prebuilt copies in `prebuilt/` |
 | Bootloader checks | exact `flashtnc.py` 256GP signature line, stock bootloader bytes, config words, reset/vector checks pass |
 | Host library and flasher | `tools/ninotnc_host.py`, `tools/ninotnc_flash.py`; 38 host/flasher tests pass |
-| Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; v0.4.0 mode 9 and experimental v0.5.0 OFDM images verified for protocol 2 handshake/features/capabilities, metadata, transmit timing, TX config, protocol-byte send and native/legacy reflash; hardware audio RX/loopback, stock interoperability and stock restore still pending; see [docs/validation.md](docs/validation.md) |
+| Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; v0.4.0 mode 9 and experimental v0.5.0 OFDM images verified for protocol 2 handshake/features/capabilities, metadata, transmit timing, TX config, protocol-byte send and native/legacy reflash; web flasher core restored stock v3.44 and flashed the OFDM image back through the stock bootloader; hardware audio RX/loopback and stock interoperability still pending; see [docs/validation.md](docs/validation.md) |
 
 ## What it does
 
@@ -193,6 +193,7 @@ troubleshooting and recovery are in
 | [docs/hardware.md](docs/hardware.md) | N9600A4r2 schematic analysis, pin map and signal paths |
 | [docs/bootloader.md](docs/bootloader.md) | stock bootloader layout, entry paths, flasher and recovery |
 | [docs/bringup.md](docs/bringup.md) | build, flash, smoke test, receive test, timing config and troubleshooting checklist |
+| [web/](web/) | browser Web Serial flasher published at <https://m0lte.github.io/ninotnc-mhi/> with prebuilt images and stock v3.44 restore |
 | [docs/ofdm-fm-subset-plan.md](docs/ofdm-fm-subset-plan.md) | proposed staged plan, gates and host mode boundary for a reduced OFDM-FM subset (ADR 0006) |
 | [docs/adr/](docs/adr/README.md) | architecture decision records |
 
