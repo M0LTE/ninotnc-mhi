@@ -126,9 +126,11 @@ class FakeNativeModem:
     """In-process fake of the native host protocol modem."""
 
     def __init__(self, transport: FakeTransport, *, version: str = "d",
-                 ack_timeout: float = 0.02) -> None:
+                 ack_timeout: float = 0.02,
+                 suppress_bootloader_k: bool = False) -> None:
         self.transport = transport
         self.ack_timeout = ack_timeout
+        self.suppress_bootloader_k = suppress_bootloader_k
         self.capability_bits = (1, 2, 3, 8, 9, 10, 13, 14)
         self.capabilities = sum(1 << bit for bit in self.capability_bits)
         self.modem_name = "N9600A native modem"
@@ -538,7 +540,8 @@ class FakeNativeModem:
             self.bootloader_entered = True
             self.bootloader_mode = True
             self.outbox.clear()
-            self._send_raw(b"K")
+            if not self.suppress_bootloader_k:
+                self._send_raw(b"K")
             return
 
 
@@ -1457,6 +1460,32 @@ class FlasherTests(unittest.TestCase):
         self.assertIn("bootloader ready", text)
         self.assertIn("target matches hex file", text)
         self.assertIn("wrote 3 hex lines", text)
+
+    def test_flash_native_survives_missed_ready_k(self) -> None:
+        transport = FakeTransport()
+        modem = FakeNativeModem(transport, version="d",
+                                suppress_bootloader_k=True)
+        lines = sample_hex_lines()
+        logs = []
+        count = flash.flash_native(
+            transport,
+            lines,
+            flash.EP256,
+            hello_timeout=0.5,
+            entry_timeout=0.5,
+            boot_timeout=0.05,
+            version_timeout=0.5,
+            response_timeout=0.5,
+            first_line_delay=0,
+            log=logs.append,
+        )
+        self.assertEqual(count, len(lines))
+        self.assertEqual(modem.bootloader_responder.lines, lines)
+        self.assertTrue(modem.bootloader_responder.done)
+        text = "\n".join(logs)
+        self.assertIn("no K seen; probing bootloader with V", text)
+        self.assertIn("bootloader ready (version probe)", text)
+        self.assertIn("target matches hex file", text)
 
     def test_flash_native_chip_mismatch_aborts_before_lines(self) -> None:
         transport = FakeTransport()

@@ -333,3 +333,28 @@ and ReceivingBracket are false.
   energy; `others_read` is 0 in the plain mule.
 - Mode selection is compile-time. The 1200 AFSK mule reports format 6 and
   rate 1200 in link state and transmitted events.
+
+## 10. Mode 5 and mode 9 images (v0.3.0)
+
+Single-mode v0.3.0 images use the same wire protocol and plain-profile
+capability mask. Mode metadata and link/transmitted values change:
+
+| Field | Mode 5 image | Mode 9 image |
+|---|---|---|
+| Firmware version | 0.3.0 | 0.3.0 |
+| Mode name | `3600 QPSK IL2P+CRC (NinoTNC mode 5)` | `600 QPSK IL2P+CRC (NinoTNC mode 9)` |
+| Modulation / framing | `QPSK 1800 Bd` / `IL2P+CRC` | `QPSK 300 Bd` / `IL2P+CRC` |
+| Format in link state and `TRANSMITTED` | 5 | 9 |
+| Rate in link state and `TRANSMITTED` | 3600 bit/s | 600 bit/s |
+| Bit rate / symbol rate / carrier | 3600 / 1800 / 1650 Hz | 600 / 300 / 1500 Hz |
+| Occupied bandwidth metadata | 3000 Hz | 500 Hz |
+| NinoTNC mode number | 5 | 9 |
+
+The host datagram is a whole AX.25 frame without FCS; the modem applies
+IL2P+CRC framing (Type 0 with the RESERVED bit set, RS parity and
+Hamming-encoded CRC-16/X.25 trailer) instead of AX.25 HDLC/FCS. Airtime in
+`TRANSMITTED` covers the preamble, sync, IL2P bits and the flushed RRC
+tail; TXDELAY is carried as all-zero preamble bits rather than silent
+keyed lead. RX decoding in these images is still being integrated; the
+capability mask will stay unchanged unless a receiver-specific capability
+is genuinely added.

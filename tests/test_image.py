@@ -102,6 +102,8 @@ class ImageTests(unittest.TestCase):
 
     def test_prebuilt_hex_is_in_sync(self) -> None:
         prebuilt = ROOT / "prebuilt" / "N9600A-native-v0.2.0.hex"
+        if HEX_PATH.name != prebuilt.name:
+            self.skipTest("running against a non-prebuilt mode image")
         if HEX_PATH.resolve() == prebuilt.resolve():
             self.skipTest("running against prebuilt file itself")
         if not prebuilt.exists():

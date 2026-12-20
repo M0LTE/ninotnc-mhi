@@ -15,10 +15,26 @@ BUILD_DIR := firmware/build
 APP_ELF := $(BUILD_DIR)/app.elf
 APP_HEX := $(BUILD_DIR)/app.hex
 BOOT_BIN := bootloader/bootloader_256gp_v3.44.bin
+
+# MODE=mule (default v0.2.0 1200 AFSK), mode5 or mode9 (v0.3.0 single-mode
+# QPSK + IL2P+CRC images). Switch modes with a clean or let the stamp rebuild.
+MODE ?= mule
+ifeq ($(MODE),mule)
+APP_MODE_DEF := 0
 FW_HEX := $(BUILD_DIR)/N9600A-native-v0.2.0.hex
+else ifeq ($(MODE),mode5)
+APP_MODE_DEF := 5
+FW_HEX := $(BUILD_DIR)/N9600A-mode5-v0.3.0.hex
+else ifeq ($(MODE),mode9)
+APP_MODE_DEF := 9
+FW_HEX := $(BUILD_DIR)/N9600A-mode9-v0.3.0.hex
+else
+$(error MODE must be mule, mode5 or mode9)
+endif
+MODE_STAMP := $(BUILD_DIR)/.mode-$(MODE)
 
 CFLAGS_XC16 := -mcpu=33EP256GP502 -O2 -mlarge-code -Wall -Wextra \
-	-Ifirmware/src \
+	-DAPP_MODE=$(APP_MODE_DEF) -Ifirmware/src \
 	-Wl,--script=firmware/linker/p33EP256GP502_app.gld \
 	-Wl,--defsym=_stock_bootloader=0x29400 \
 	-Wl,-Map=$(BUILD_DIR)/app.map
@@ -32,6 +48,10 @@ FW_SOURCES := \
 	firmware/src/modem/hdlc.c \
 	firmware/src/modem/afsk.c
 
+ifneq ($(APP_MODE_DEF),0)
+FW_SOURCES += firmware/src/modem/il2p.c firmware/src/modem/qpsk_tx.c
+endif
+
 MODEM_SOURCES := \
 	firmware/src/modem/ax25.c \
 	firmware/src/modem/hdlc.c \
@@ -44,10 +64,17 @@ all: firmware
 
 firmware: $(FW_HEX)
 
-$(APP_ELF): $(FW_SOURCES) firmware/src/board.h firmware/src/app.h \
+$(MODE_STAMP):
+	@mkdir -p $(BUILD_DIR)
+	@rm -f $(BUILD_DIR)/.mode-*
+	@touch $@
+
+$(APP_ELF): $(MODE_STAMP) $(FW_SOURCES) firmware/src/board.h firmware/src/app.h \
 		firmware/src/host/wire.h firmware/src/modem/ax25.h \
 		firmware/src/modem/hdlc.h firmware/src/modem/kiss.h \
-		firmware/src/modem/afsk.h \
+		firmware/src/modem/afsk.h firmware/src/modem/il2p.h \
+		firmware/src/modem/qpsk_tx.h firmware/src/modem/qpsk_tx_tables.inc \
+		firmware/src/modem/il2p.c firmware/src/modem/qpsk_tx.c \
 		firmware/linker/p33EP256GP502_app.gld
 	@mkdir -p $(BUILD_DIR)
 	$(XC16_GCC) $(CFLAGS_XC16) $(FW_SOURCES) -o $@

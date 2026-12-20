@@ -9,7 +9,7 @@ Updated: 2026-12-20.
   wire protocol in `docs/host-wire-format.md` and keeps the 1200 baud AFSK
   AX.25 modem as the plain-profile protocol mule.
 - Tests: `make test` passes: 1047 AFSK/modem checks, C wire tests, 5336
-  IL2P+CRC checks, 138623 QPSK TX checks, image contract checks and 32
+  IL2P+CRC checks, 138623 QPSK TX checks, image contract checks and 33
   Python host/flasher tests.
 - Host tools: `tools/ninotnc_host.py` (standard-library library and CLI,
   termios serial fallback when pyserial is absent),
@@ -39,13 +39,22 @@ Updated: 2026-12-20.
   57600 Hz, RRC +/-16 symbols, mode 9 351.6 Hz 99% OBW, mode 5 1.87 kHz)
   is implemented and decoded by pdn-soundmodem for both modes; see
   `docs/mode-5-9-validation.md`.
-- Fixed-point QPSK RX and mode 5/9 single-mode images are next.
+- Fixed-point QPSK TX is wired into compile-time single-mode v0.3.0
+  images (`make MODE=mode5 firmware`, `make MODE=mode9 firmware`):
+  IL2P+CRC encode, preamble/sync packing, GPSK TX sample generation in the
+  Timer3 ISR, mode metadata and host events. Both mode 5 and mode 9 images
+  have been flashed on the N9600A4r2 and their native protocol and
+  TRANSMITTED timing verified. RX in these images is still a placeholder
+  until the QPSK receiver is integrated.
+- Fixed-point QPSK RX is the active implementation task; oracle fixtures
+  are pdn, stock NinoTNC, QtSoundModem and off-air WAVs listed in the
+  research note.
 
 ## Hardware bench
 
-- The attached NinoTNC on `pi@radio3` at `/dev/ttyACM0` (MCP2221A) is
-  running the final v0.2.0 image. Full evidence and commands are in
-  `docs/bench-log.md`.
+- The attached NinoTNC on `pi@radio3` at `/dev/ttyACM0` (MCP2221A) was
+  exercised with v0.2.0 and with the v0.3.0 mode 5 and mode 9 TX images.
+  Full evidence and commands are in `docs/bench-log.md`.
 - Verified on hardware: legacy flash from stock v3.44, native
   `ENTER_BOOTLOADER` reflash, legacy `C0 0D 37 C0` recovery reflash,
   handshake/capabilities/metadata, identity rules, send-hello transmit
@@ -81,16 +90,16 @@ Updated: 2026-12-20.
 
 ## Next steps
 
-1. Implement fixed-point QPSK RX: mode 5 first for DSP bring-up
-   (on-frequency FM audio), then mode 9 with differential detection and
-   frequency-offset tracker (target at least +/-30 Hz). Validate on the
-   pdn, stock NinoTNC and QtSoundModem WAV fixtures listed in the research
-   note, then wire into the IL2P deframer.
-2. Wire IL2P+CRC and the QPSK TX/RX engines into single-mode firmware
-   images, with compile-time mode selection, mode-specific metadata
-   (formats, rates, 500 Hz occupied bandwidth limit, real frequency/quality
-   if measured) and host events at audio-end timing. Verify on hardware
-   that native protocol still works with the PSK engine.
+1. Finish and integrate fixed-point QPSK RX: mode 5 first for DSP
+   bring-up (on-frequency FM audio), then mode 9 with differential
+   detection and frequency-offset tracker (target at least +/-30 Hz).
+   Validate on the pdn, stock NinoTNC and QtSoundModem WAV fixtures listed
+   in the research note, then wire into the IL2P deframer and the mode 5/9
+   firmware images (ADC ISR sample path, DCD/occupancy, RECEIVED events,
+   rx frequency/quality metadata if available).
+2. Re-verify native protocol, events and host tools on the final mode 5
+   and mode 9 images once RX is wired in; restore or leave a complete
+   image on radio3 and optionally commit prebuilt mode 5/9 hex files.
 3. Host test tooling for the PSK modes (WAV encode/decode loop, OBW meter,
    mode 9 chunk check) and closed-loop bench with stock NinoTNC once a
    sound card is connected.

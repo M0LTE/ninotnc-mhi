@@ -130,3 +130,43 @@ accepted datagram outcome invariant ok
   bootloader handshake and `V` -> `d` were verified).
 - PTT electrical timing, PWM spectrum and filtered audio levels were not
   instrumented during this session.
+
+
+## 2026-12-20: mode 9 and mode 5 single-mode TX images on hardware
+
+Build: `make MODE=mode9 firmware` and `make MODE=mode5 firmware`
+(`APP_MODE=9` / `APP_MODE=5`, version 0.3.0). Each image is about 58.8 KB
+of application code plus QPSK RRC tables; the native host layer, queue
+and event semantics are identical to v0.2.0. At this point RX in these
+images is a placeholder until the QPSK receiver is integrated; the TX
+path uses IL2P+CRC, all-zero preamble bits carrying the 300 ms TXDELAY,
+the 24-bit sync word and the fixed-point QPSK modulator called from the
+Timer3 ISR (one sample per 57.604 kHz tick).
+
+- Mode 9 flashed from v0.2.0 through the native `ENTER_BOOTLOADER` path
+  (4577 hex lines in 42.6 s). `info` reported firmware 0.3.0; metadata
+  reported `600 QPSK IL2P+CRC (NinoTNC mode 9)`, `QPSK 300 Bd`,
+  `IL2P+CRC`, bit rate 600, symbol rate 300, carrier 1500 Hz, occupied
+  bandwidth 500 Hz, mode number 9.
+- Mode 9 `send-hello`: identity M0LTE Accepted, SEND Accepted,
+  `TRANSMITTED tag=1 burst=1 format=9 rate_bps=600 time_ticks=... airtime_ticks=70081`.
+  The host model predicts (350 symbols + 15 tail symbols) * 192 + 1 =
+  70081 samples, so 1.2166 s at 57604 Hz.
+- Mode 9 512-byte datagram to G9XYZ: Accepted, then `TRANSMITTED` after
+  8.24 s with `airtime_ticks=467137`, matching (2418 + 15) * 192 + 1 for
+  the 579-byte IL2P wire frame. The host heartbeat ran throughout and the
+  lease stayed alive, showing the main loop still services the UART while
+  the Timer3 ISR generates QPSK samples.
+- Mode 5 flashed from mode 9 through the native path. On this entry the
+  bootloader's ready `K` was not seen within 15 s; the flasher's new V
+  probe fallback answered `d` and the transfer completed (4578 lines in
+  42.6 s). `info`/metadata reported `3600 QPSK IL2P+CRC (NinoTNC mode 5)`,
+  `QPSK 1800 Bd`, bit rate 3600, symbol rate 1800, carrier 1650 Hz,
+  occupied bandwidth 3000 Hz, mode number 5.
+- Mode 5 `send-hello`: `TRANSMITTED ... format=5 rate_bps=3600 ...
+  airtime_ticks=26081`, matching (800 + 15) * 32 + 1 for the 62-byte IL2P
+  wire frame with 1080 preamble bits.
+
+The audio waveform itself was not captured on hardware (no sound card or
+radio attached); host-side pdn-soundmodem decoding and OBW measurements
+for the same modulator are recorded in `docs/mode-5-9-validation.md`.

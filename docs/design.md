@@ -232,6 +232,59 @@ leading `0x00` and its terminator, so the two paths do not interfere.
 interrupts, drops PTT and LEDs, returns OC1 to mid-scale, clears the
 watchdog, loads `w0 = 0x2000` and calls PC `0x029400`.
 
+## Mode images (v0.3.0)
+
+`firmware/src/app.c` is compiled for one mode at a time with `APP_MODE`:
+0 for the v0.2.0 1200 AFSK AX.25 mule (default), 5 for NinoTNC mode 5 and
+9 for NinoTNC mode 9. `make MODE=mode5 firmware` and
+`make MODE=mode9 firmware` build the single-mode images; the default
+target remains the mule so existing prebuilt and image tests are
+unchanged. A mode stamp under `firmware/build` forces a rebuild when
+`MODE` changes.
+
+| Metadata | Mode 5 | Mode 9 |
+|---|---|---|
+| Version | 0.3.0 | 0.3.0 |
+| Mode name | `3600 QPSK IL2P+CRC (NinoTNC mode 5)` | `600 QPSK IL2P+CRC (NinoTNC mode 9)` |
+| Modulation | `QPSK 1800 Bd` | `QPSK 300 Bd` |
+| Framing | `IL2P+CRC` | `IL2P+CRC` |
+| Format / NinoTNC mode | 5 | 9 |
+| Bit rate | 3600 bit/s | 600 bit/s |
+| Symbol rate | 1800 baud | 300 baud |
+| Carrier | 1650 Hz | 1500 Hz |
+| Occupied bandwidth | 3000 Hz limit | 500 Hz chunk |
+| Max datagram | 512 bytes | 512 bytes |
+
+The native host protocol, queue, event reservation, congestion, cancel,
+snapshot and close behaviour are identical to the mule. A host datagram
+in these modes is a whole AX.25 frame without FCS.
+
+PSK transmit path in the current images:
+
+1. `tx_kickoff()` selects the next queue slot and encodes the AX.25
+   datagram with `il2p_encode_frame()` (Type 0 header with the
+   RESERVED/max-FEC bit set, RS parity blocks and Hamming-encoded
+   CRC-16/X.25 trailer).
+2. `qpsk_tx_pack_frame_bits()` packs the all-zero preamble (300 ms of
+   TXDELAY: 1080 bits mode 5, 180 bits mode 9), the 24-bit sync word
+   `0xF15E48` and the IL2P wire bytes MSB first into `g_tx_bits`.
+   Worst-case mode 5 size is 717 bytes, inside the 768-byte buffer.
+3. `qpsk_tx_init()` loads the fixed-point modulator state (IL2P
+   differential map, RRC +/-16 symbols with Q14 tables in flash, 32-bit
+   carrier NCO). PTT is asserted and the Timer3 ISR calls
+   `qpsk_tx_next()` once per 57.604 kHz tick, mapping the int16 sample to
+   PWM with `BOARD_PWM_MID + (sample * 125 >> 15)`.
+4. When the engine returns its flushed RRC tail, the ISR records the last
+   audio tick, enters `TX_TAIL` for 20 ms of silence, and the main loop
+   raises `TRANSMITTED` while the tail is still held. Airtime ticks equal
+   the sample count exactly; the board's +72 ppm sample clock is not
+   compensated and is well inside mode 9/5 symbol tolerances.
+
+Until the QPSK receiver is wired in, the mode 5/9 ADC ISR only maintains a
+crude energy estimate for the DCD input and no `RECEIVED` frames are
+decoded. The receiver will feed `il2p_deframer_t` from the same fixed
+point demodulator core validated on host WAVs.
+
 ## LEDs and controls
 
 | LED | Pin | Behaviour |

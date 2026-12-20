@@ -180,6 +180,25 @@ into v0.2.0 again. Restoring stock with the upstream `flashtnc.py` and
 | Legacy flash fails at bootloader entry | Check that the app reached its main loop (PKT blink), then check UART1 PPS and baud |
 | Bricked before UART responds | Recover with ICSP on J4 and a PICkit-compatible programmer |
 
+## 8a. Mode 5 and mode 9 single-mode images (v0.3.0)
+
+Build the single-mode QPSK images with:
+
+```sh
+make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode9 firmware
+make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode5 firmware
+```
+
+Flash the resulting `firmware/build/N9600A-mode9-v0.3.0.hex` or
+`N9600A-mode5-v0.3.0.hex` with the native flasher. `status` should report
+firmware 0.3.0, framing `IL2P+CRC`, the mode's bit/symbol rates, carrier
+and occupied bandwidth, and mode number 5 or 9. `send-hello` should raise
+`TRANSMITTED` with format 5/9, rate 3600/600, and airtime_ticks 26081 for
+mode 5 or 70081 for mode 9 (the 27-byte hello frame with 300 ms preamble
+and flushed RRC tail). These TX paths are implemented; QPSK receive is
+not yet wired into the images, so receive and closed-loop tests wait for
+that stage.
+
 ## 9. Scope reminders
 
 This is a proving-grounds firmware, not a daily driver. Known limits of

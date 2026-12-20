@@ -178,9 +178,8 @@ def wait_for_bootloader_k(channel: RawChannel, timeout: float) -> bool:
             return True
 
 
-def read_bootloader_version(channel: RawChannel, timeout: float = VERSION_TIMEOUT) -> str:
-    """Send 'V' and return the one-letter bootloader version."""
-    channel.write(b"V")
+def read_version_reply(channel: RawChannel, timeout: float = VERSION_TIMEOUT) -> str:
+    """Read the one-letter version reply after a V command, skipping K prompts."""
     deadline = time.monotonic() + timeout
     while True:
         remaining = deadline - time.monotonic()
@@ -188,14 +187,22 @@ def read_bootloader_version(channel: RawChannel, timeout: float = VERSION_TIMEOU
             raise FlashError("no bootloader version reply to V")
         byte = channel.read_byte(remaining)
         if not byte:
-            raise FlashError("no bootloader version reply to V")
-        if byte == b"K":
+            continue
+        if byte == b"K" or byte == b"\r" or byte == b"\n":
             continue
         try:
             letter = byte.decode("ascii")
         except UnicodeDecodeError as exc:
             raise FlashError("non-ASCII bootloader version reply") from exc
+        if not (("a" <= letter <= "z") or ("A" <= letter <= "Z")):
+            continue
         return letter
+
+
+def read_bootloader_version(channel: RawChannel, timeout: float = VERSION_TIMEOUT) -> str:
+    """Send 'V' and return the one-letter bootloader version."""
+    channel.write(b"V")
+    return read_version_reply(channel, timeout)
 
 
 def send_hex_lines(
@@ -269,8 +276,11 @@ def _bootloader_stage(
     first_line_delay: float = FIRST_LINE_DELAY,
     progress: Optional[Callable[[int, int], None]] = None,
     log: Callable[[str], None] = print,
+    version_letter: Optional[str] = None,
 ) -> int:
-    letter = read_bootloader_version(channel, version_timeout)
+    letter = version_letter
+    if letter is None:
+        letter = read_bootloader_version(channel, version_timeout)
     chip = chip_from_bootloader_version(letter)
     log(f"bootloader version: {letter} ({chip})")
     if chip != target_hex:
@@ -317,9 +327,19 @@ def flash_native(
     leftover = session.enter_bootloader(timeout=entry_timeout)
     log("ENTER_BOOTLOADER acknowledged")
     channel = RawChannel(transport, initial=leftover)
-    if not wait_for_bootloader_k(channel, boot_timeout):
-        raise FlashError("did not receive K from bootloader")
-    log("bootloader ready")
+    version_letter: Optional[str] = None
+    if wait_for_bootloader_k(channel, boot_timeout):
+        log("bootloader ready")
+    else:
+        # Some serial states lose the bootloader's ready K. Probe with V
+        # rather than failing: a real bootloader answers one letter.
+        log("no K seen; probing bootloader with V")
+        channel.write(b"V")
+        try:
+            version_letter = read_version_reply(channel, version_timeout)
+        except FlashError as exc:
+            raise FlashError("did not receive K from bootloader") from exc
+        log("bootloader ready (version probe)")
     return _bootloader_stage(
         channel,
         lines,
@@ -329,6 +349,7 @@ def flash_native(
         first_line_delay=first_line_delay,
         progress=progress,
         log=log,
+        version_letter=version_letter,
     )
 
 

@@ -78,6 +78,19 @@ make wav direwolf-test   # optional independent decode with Dire Wolf atest
 make qpsk-wav            # generates mode 9 and mode 5 WAV samples
 ```
 
+Single-mode QPSK images are selected at build time:
+
+```sh
+make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode9 firmware
+make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode5 firmware
+```
+
+They produce `firmware/build/N9600A-mode9-v0.3.0.hex` and
+`N9600A-mode5-v0.3.0.hex`, each with the same stock bootloader overlay and
+the same native host protocol. The QPSK transmit path is implemented and
+has been exercised on hardware; QPSK receive is being integrated, so
+these images do not yet decode audio.
+
 `direwolf-test` decodes the generated `hello-world.wav` as
 `HELLO>CQ: hello world`; this independently checks the AFSK modulation,
 NRZI, HDLC framing and AX.25 FCS against a third-party decoder.

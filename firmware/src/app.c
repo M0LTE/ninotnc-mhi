@@ -19,8 +19,18 @@
 #include "modem/hdlc.h"
 #include "modem/afsk.h"
 
-#define APP_VERSION "0.2.0"
+#ifndef APP_MODE
+#define APP_MODE 0
+#endif
+
 #define APP_MODEM_NAME "N9600A native modem"
+#define APP_MAX_DATAGRAM 512u
+#define DEFAULT_TXDELAY_MS 300u
+#define DEFAULT_TXTAIL_MS 20u
+
+#if APP_MODE == 0
+/* v0.2.0 plain-profile mule: 1200 baud Bell 202 AFSK AX.25. */
+#define APP_VERSION "0.2.0"
 #define APP_MODE_NAME "1200 AFSK AX.25 (native mule)"
 #define APP_MODULATION "AFSK Bell 202"
 #define APP_FRAMING "AX.25 HDLC"
@@ -28,13 +38,41 @@
 #define APP_RATE_BPS 1200ul
 #define APP_BIT_RATE 1200ul
 #define APP_SYMBOL_RATE 1200ul
-#define APP_MAX_DATAGRAM 512u
-
-/* Air interface: 16 preamble flags plus KISS-free TX delay default. */
+#define APP_CARRIER_HZ 0ul
+#define APP_OCC_BW_HZ 0ul
 #define TX_PREAMBLE_FLAGS 16u
 #define TX_TAIL_FLAGS 2u
-#define DEFAULT_TXDELAY_MS 300u
-#define DEFAULT_TXTAIL_MS 20u
+#elif APP_MODE == 5
+/* NinoTNC mode 5: 3600 bit/s QPSK, 1800 baud, 1650 Hz, IL2P+CRC. */
+#include "modem/il2p.h"
+#include "modem/qpsk_tx.h"
+#define APP_VERSION "0.3.0"
+#define APP_MODE_NAME "3600 QPSK IL2P+CRC (NinoTNC mode 5)"
+#define APP_MODULATION "QPSK 1800 Bd"
+#define APP_FRAMING "IL2P+CRC"
+#define APP_FORMAT_ID 5u
+#define APP_RATE_BPS 3600ul
+#define APP_BIT_RATE 3600ul
+#define APP_SYMBOL_RATE 1800ul
+#define APP_CARRIER_HZ 1650ul
+#define APP_OCC_BW_HZ 3000ul
+#elif APP_MODE == 9
+/* NinoTNC mode 9: 600 bit/s QPSK, 300 baud, 1500 Hz, IL2P+CRC, 500 Hz chunk. */
+#include "modem/il2p.h"
+#include "modem/qpsk_tx.h"
+#define APP_VERSION "0.3.0"
+#define APP_MODE_NAME "600 QPSK IL2P+CRC (NinoTNC mode 9)"
+#define APP_MODULATION "QPSK 300 Bd"
+#define APP_FRAMING "IL2P+CRC"
+#define APP_FORMAT_ID 9u
+#define APP_RATE_BPS 600ul
+#define APP_BIT_RATE 600ul
+#define APP_SYMBOL_RATE 300ul
+#define APP_CARRIER_HZ 1500ul
+#define APP_OCC_BW_HZ 500ul
+#else
+#error "APP_MODE must be 0 (mule), 5 or 9"
+#endif
 
 /* PWM audio deviation around mid-scale (BOARD_PWM_MID +/- about 100). */
 #define TX_AMPLITUDE 100
@@ -116,7 +154,12 @@ static uint32_t g_tx_tail_samples;
 static volatile uint64_t g_tx_audio_start_tick;
 static volatile uint64_t g_tx_audio_end_tick;
 static volatile uint8_t g_tx_abort;
+#if APP_MODE == 0
 static afsk_mod_t g_tx_mod;
+#else
+static qpsk_tx_t g_qpsk_tx;
+static uint8_t g_psk_wire[IL2P_MAX_WIRE_BYTES];
+#endif
 
 /* RX state. */
 static uint8_t g_rx_buf[RX_SLOTS][AX25_MAX_FRAME];
@@ -1055,9 +1098,9 @@ static uint8_t meta_append_key(uint8_t *b, uint16_t *p, uint16_t cap,
     case META_SYMBOL_RATE:
         return meta_append_num(b, p, cap, key, META_TYPE_U32, APP_SYMBOL_RATE, 4u);
     case META_CARRIER_HZ:
-        return meta_append_num(b, p, cap, key, META_TYPE_U32, 0ul, 4u);
+        return meta_append_num(b, p, cap, key, META_TYPE_U32, APP_CARRIER_HZ, 4u);
     case META_OCC_BW_HZ:
-        return meta_append_num(b, p, cap, key, META_TYPE_U32, 0ul, 4u);
+        return meta_append_num(b, p, cap, key, META_TYPE_U32, APP_OCC_BW_HZ, 4u);
     case META_MAX_DATAGRAM:
         return meta_append_num(b, p, cap, key, META_TYPE_U16, APP_MAX_DATAGRAM, 2u);
     case META_NINO_MODE:
@@ -1746,6 +1789,7 @@ static void tx_kickoff(void)
     addr_idx = g_txq[slot].addr_idx;
     tag = g_txq[slot].tag;
     priority = g_txq[slot].priority;
+#if APP_MODE == 0
     flen = ax25_append_fcs(g_txq[slot].data, g_txq[slot].len,
                            sizeof(g_txq[slot].data));
     nbits = (flen == 0u) ? -1 :
@@ -1755,14 +1799,44 @@ static void tx_kickoff(void)
         (void)queue_remove(slot, 1u, DROP_NO_LONGER_FITS);
         return;
     }
+#else
+    {
+        uint16_t wire_len = 0u;
+        uint32_t pbits;
+
+        if (il2p_encode_frame(g_txq[slot].data, g_txq[slot].len,
+                              g_psk_wire, sizeof(g_psk_wire),
+                              &wire_len) != IL2P_OK) {
+            (void)queue_remove(slot, 1u, DROP_NO_LONGER_FITS);
+            return;
+        }
+        pbits = qpsk_tx_pack_frame_bits(g_tx_bits,
+                                        (uint32_t)sizeof(g_tx_bits) * 8ul,
+                                        (uint8_t)APP_MODE,
+                                        DEFAULT_TXDELAY_MS,
+                                        g_psk_wire, wire_len);
+        if (pbits == 0ul ||
+            qpsk_tx_init(&g_qpsk_tx, (uint8_t)APP_MODE, g_tx_bits,
+                         pbits) != QPSK_TX_OK) {
+            (void)queue_remove(slot, 1u, DROP_NO_LONGER_FITS);
+            return;
+        }
+    }
+    (void)flen;
+    (void)nbits;
+#endif
     /* Release the queue slot (and possibly congestion) before keying. */
     (void)queue_remove(slot, 0u, 0u);
+#if APP_MODE == 0
     g_tx_nbits = (uint16_t)nbits;
     g_tx_bit_idx = 0u;
     g_tx_bit_phase = 0u;
     g_tx_tone = 1u;
     afsk_mod_init(&g_tx_mod);
     g_tx_count = ms_to_samples(DEFAULT_TXDELAY_MS);
+#else
+    g_tx_count = 0ul; /* preamble bits carry TXDELAY */
+#endif
     g_tx_tail_samples = ms_to_samples(DEFAULT_TXTAIL_MS);
     g_tx_audio_start_tick = 0ul;
     g_tx_audio_end_tick = 0ul;
@@ -2141,10 +2215,12 @@ void __attribute__((interrupt, no_auto_psv)) _T3Interrupt(void)
     case TX_DELAY:
         if (g_tx_count == 0ul) {
             g_tx_state = TX_BITS;
+#if APP_MODE == 0
             g_tx_bit_idx = 0u;
             g_tx_bit_phase = 0u;
             g_tx_tone = 1u;
             afsk_mod_init(&g_tx_mod);
+#endif
             g_tx_audio_start_tick = g_clock_ticks;
         } else {
             g_tx_count--;
@@ -2152,6 +2228,7 @@ void __attribute__((interrupt, no_auto_psv)) _T3Interrupt(void)
         break;
 
     case TX_BITS:
+#if APP_MODE == 0
         if (g_tx_bit_phase == 0u) {
             uint8_t bit;
             if (g_tx_bit_idx >= g_tx_nbits) {
@@ -2175,6 +2252,27 @@ void __attribute__((interrupt, no_auto_psv)) _T3Interrupt(void)
         if (g_tx_bit_phase >= AFSK_SAMPLES_PER_BIT) {
             g_tx_bit_phase = 0u;
         }
+#else
+        {
+            int16_t ps;
+            if (qpsk_tx_next(&g_qpsk_tx, &ps) == 1) {
+                int32_t d = (int32_t)BOARD_PWM_MID +
+                            (((int32_t)ps * 125L) >> 15);
+                if (d < 0) {
+                    d = 0;
+                } else if (d > (int32_t)BOARD_PWM_PERIOD) {
+                    d = (int32_t)BOARD_PWM_PERIOD;
+                }
+                duty = (uint16_t)d;
+            } else {
+                g_tx_state = TX_TAIL;
+                g_tx_count = g_tx_tail_samples;
+                g_tx_audio_end_tick = (g_clock_ticks > 0ul) ?
+                                      (g_clock_ticks - 1ul) : 0ul;
+            }
+        }
+        (void)s;
+#endif
         break;
 
     case TX_TAIL:
@@ -2195,6 +2293,7 @@ void __attribute__((interrupt, no_auto_psv)) _T3Interrupt(void)
 
 void __attribute__((interrupt, no_auto_psv)) _AD1Interrupt(void)
 {
+#if APP_MODE == 0
     int8_t bit;
     int16_t sample;
     uint8_t k;
@@ -2237,4 +2336,23 @@ void __attribute__((interrupt, no_auto_psv)) _AD1Interrupt(void)
         }
         g_demod_energy = (uint16_t)e;
     }
+#else
+    /* Placeholder until the QPSK receiver is wired in: band energy only. */
+    int16_t sample;
+    int32_t d;
+    int32_t e;
+    IFS0bits.AD1IF = 0;
+    sample = (int16_t)ADC1BUF0;
+    d = (int32_t)sample - 2048;
+    if (d < 0) {
+        d = -d;
+    }
+    e = (int32_t)g_demod_energy + ((d - (int32_t)g_demod_energy) >> 4);
+    if (e < 0) {
+        e = 0;
+    } else if (e > 65535) {
+        e = 65535;
+    }
+    g_demod_energy = (uint16_t)e;
+#endif
 }
