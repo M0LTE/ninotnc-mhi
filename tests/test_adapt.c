@@ -52,11 +52,11 @@ static void test_peer_table(void)
     p = m0_adapt_peer(&a, 7u, 1000ul);
     CHECK(p != NULL && p->station == 7u && p->used, "peer alloc");
     CHECK(m0_adapt_peer(&a, 7u, 2000ul) == p, "peer lookup");
-    m0_adapt_bind(p, 7u, 0x11223344ul, 2000ul);
+    m0_adapt_bind(&a, p, 7u, 0x11223344ul, 2000ul);
     CHECK(m0_adapt_find_key(&a, 0x11223344ul, 2000ul) == p, "key lookup");
     q = m0_adapt_ensure_key(&a, 0x55667788ul, 2000ul);
     CHECK(q != NULL && q->addr_known && q->station == 0u, "key alloc");
-    m0_adapt_bind(q, 8u, 0x55667788ul, 2000ul);
+    m0_adapt_bind(&a, q, 8u, 0x55667788ul, 2000ul);
     CHECK(q->station == 8u && q->addr_key == 0x55667788ul, "bind");
     CHECK(m0_adapt_peer(&a, 8u, 2100ul) == q, "station lookup after key");
     CHECK(m0_adapt_find_key(&a, 0x11223344ul,
@@ -66,6 +66,19 @@ static void test_peer_table(void)
     CHECK(p != NULL && p->station == 7u && !p->addr_known &&
           p->heard_once == 0u && p->rx_recommended == 0u,
           "peer reset after quiet");
+
+    /* A host-created unknown-key placeholder must not shadow the peer
+     * that later binds the same learned From key. */
+    m0_adapt_init(&a);
+    q = m0_adapt_ensure_key(&a, 0xabcdef01ul, 1000ul);
+    CHECK(q != NULL && q->station == 0u && !q->heard_once,
+          "placeholder key peer");
+    p = m0_adapt_peer(&a, 17u, 1100ul);
+    CHECK(p != NULL && p != q, "station peer separate");
+    m0_adapt_bind(&a, p, 17u, 0xabcdef01ul, 1100ul);
+    CHECK(m0_adapt_find_key(&a, 0xabcdef01ul, 1100ul) == p &&
+          p->station == 17u && p->heard_once && !q->used,
+          "placeholder cleared on key bind");
 
     m0_adapt_init(&a);
     for (i = 1u; i <= M0_ADAPT_PEERS; i++) {
@@ -291,7 +304,7 @@ static void test_station_numbers(void)
     m0_adapt_init(&a);
     m0_adapt_set_identity(&a, 0x13579bdful, 1000ul);
     p = m0_adapt_peer(&a, 5u, 1000ul);
-    m0_adapt_bind(p, 5u, 0x11112222ul, 1000ul);
+    m0_adapt_bind(&a, p, 5u, 0x11112222ul, 1000ul);
     m0_adapt_heard_identification(&a, 5u, 1u, 0xaaaa0001ul, 0u, 0u, 0ul,
                                   1000ul);
     CHECK(m0_adapt_find_station(&a, 5u, 1100ul) != NULL, "peer exists");
@@ -364,9 +377,30 @@ static void test_query_rules(void)
     CHECK(p->tx_query_count == M0_ADAPT_QUERY_MAX, "capped count");
     CHECK(m0_adapt_query_due(&a, p, 850000ul) == 0u &&
           p->tx_query_state == 3u, "sixth query still waiting");
+    CHECK(m0_adapt_path_state(p) == 1u, "path queried while sixth wait");
     CHECK(m0_adapt_query_due(&a, p, 800000ul + 65000ul) == 0u &&
           p->tx_query_state == 0u && m0_adapt_query_blocks(p) == 0u,
           "query given up state %u", (unsigned)p->tx_query_state);
+    CHECK(m0_adapt_path_state(p) == 2u, "path gone after give up");
+    m0_adapt_heard_decoded(p, 192u, 3000u, 900000ul);
+    CHECK(m0_adapt_path_state(p) == 0u, "path up after heard");
+
+    /* Awaiting a first report is still Up; an owed or sent query is
+     * BeingQueried; a report or any header clears a gone path. */
+    m0_adapt_init(&a);
+    p = m0_adapt_peer(&a, 13u, 1000ul);
+    CHECK(m0_adapt_path_state(p) == 0u, "path start");
+    m0_adapt_heard_report(p, 198u, 0u, 1000ul);
+    m0_adapt_sent(p, 1u, 1000u, 2000ul);
+    CHECK(m0_adapt_path_state(p) == 0u, "path awaiting first report");
+    CHECK(m0_adapt_query_due(&a, p, 7000ul) == 1u, "path query owed");
+    CHECK(m0_adapt_path_state(p) == 1u, "path owed queried");
+    m0_adapt_query_sent(&a, p, 7000ul);
+    CHECK(m0_adapt_path_state(p) == 1u, "path sent queried");
+    m0_adapt_heard_report(p, 198u, 0u, 8000ul);
+    CHECK(m0_adapt_path_state(p) == 0u, "path report clears query");
+    m0_adapt_heard_failed(p, 192u, 0u, 9000ul);
+    CHECK(m0_adapt_path_state(p) == 0u, "path failed heard");
 }
 
 int main(void)

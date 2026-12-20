@@ -36,6 +36,7 @@ typedef struct {
     uint8_t tx_unanswered;
     uint8_t tx_query_state; /* 0 none, 1 awaiting report, 2 owed, 3 sent */
     uint8_t tx_query_count;
+    uint8_t tx_path_gone;   /* query gave up; clear when station heard */
     uint16_t rx_snr_q8;     /* filtered linear SNR, 256 = 0 dB */
     uint32_t addr_key;      /* learned From key */
     uint32_t last_heard_ms;
@@ -91,7 +92,7 @@ m0_peer_t *m0_adapt_find_station(m0_adapt_t *a, uint8_t station,
                                  uint32_t now_ms);
 m0_peer_t *m0_adapt_find_key(m0_adapt_t *a, uint32_t key, uint32_t now_ms);
 m0_peer_t *m0_adapt_ensure_key(m0_adapt_t *a, uint32_t key, uint32_t now_ms);
-void m0_adapt_bind(m0_peer_t *p, uint8_t station, uint32_t key,
+void m0_adapt_bind(m0_adapt_t *a, m0_peer_t *p, uint8_t station, uint32_t key,
                    uint32_t now_ms);
 
 /* Receiving. */
@@ -116,6 +117,7 @@ void m0_adapt_sent(m0_peer_t *p, uint8_t report_wanted,
 uint8_t m0_adapt_query_due(m0_adapt_t *a, m0_peer_t *p, uint32_t now_ms);
 void m0_adapt_query_sent(m0_adapt_t *a, m0_peer_t *p, uint32_t now_ms);
 uint8_t m0_adapt_query_blocks(const m0_peer_t *p);
+uint8_t m0_adapt_path_state(const m0_peer_t *p);
 void m0_adapt_no_answer(m0_peer_t *p);
 
 #endif /* HELLO_M0_ADAPT_H */

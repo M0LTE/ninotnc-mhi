@@ -18,16 +18,19 @@ GFSK and AFSK engines and the single-mode images. Technical details are in
   +/-1000 and +/-500 ppm clock error, noise, long frames, two-burst reset,
   pdn-generated 57.6 kHz fixtures and state size), `tests/test_il2p.c` (5336
   checks against IL2P v0.6/M0LTE vectors and error cases),
-  `tests/test_ofdm.c` (809 checks for the M0LTE bounded formats 192-198
+  `tests/test_ofdm.c` (882 checks for the M0LTE bounded formats 192-198
   codec, variable symbol bursts, format/report/prelude/identification/
-  announcement reference and roundtrip fixtures, +5/+-6/+-12 Hz
-  carrier-offset fixtures, reference bit vectors, streaming receiver,
+  announcement reference and roundtrip fixtures, +5/+-6/+-12/+/-25/
+  +/-50/+/-100/+/-120 Hz carrier-offset fixtures, format 198 and long
+  burst offsets, clock drift with large offsets, datagram/burst room
+  calculations, reference bit vectors, streaming receiver,
   training-SNR/failure/header-fail/link metadata callbacks, reference and
-  bench-capture waveform fixtures and limits), `tests/test_adapt.c` (113
-  checks for adaptive format helpers, peer learning and expiry, random
-  station selection, id-change Clash handling, receiver recommendation/
-  step/cap rules, report and prelude sender rules, ageing, silence
-  fallback, query retry/backoff and format clamping),
+  bench-capture waveform fixtures and limits), `tests/test_adapt.c` (126
+  checks for adaptive format helpers, peer learning and expiry, key/
+  placeholder binding, random station selection, id-change Clash
+  handling, receiver recommendation/step/cap rules, report and prelude
+  sender rules, ageing, silence fallback, query retry/backoff, path state
+  and format clamping),
   `tests/test_qpsk_tx.c` (168204 checks),
   `tests/test_bpsk_tx.c` (288685 checks), `tests/test_qpsk_rx.c` (1662
   checks across QPSK modes 5/9/11 and BPSK modes 8/10, including a
@@ -40,7 +43,7 @@ GFSK and AFSK engines and the single-mode images. Technical details are in
 - `make image-test`: `tools/verify_image.py`, `tests/test_image.py` (13
   checks on the built hex, bootloader bytes, signature line, config words
   and prebuilt sync) and `tests/test_tools.py` (7 checks).
-- `make python-test`: `tests/test_ninotnc_host.py` (38 checks covering
+- `make python-test`: `tests/test_ninotnc_host.py` (39 checks covering
   version 2 framing, feature negotiation, host session reliability,
   lifetime synthesis, events, metadata, config, flasher and bootloader
   protocol against in-process fakes).
@@ -291,7 +294,7 @@ Prebuilt images (byte-identical to the `make` outputs):
 | `prebuilt/N9600A-mode11-v0.4.0.hex` | 6423 | 88344 | `461e60372bc6fc797d261a25eb0df1a3bb56fc0b8c1739914b4f643a8aef718e` |
 | `prebuilt/N9600A-mode12-v0.4.0.hex` | 4446 | 56740 | `31a26aa5c12c027c7dc531bf6fc336576f7ab5d54c0383323705b3597bb177d4` |
 | `prebuilt/N9600A-mode14-v0.4.0.hex` | 4451 | 56816 | `2249bf501d8ae508baa8a33f46dfa34166f8c8b6e8d408ff2552923dec22bc17` |
-| `prebuilt/N9600A-ofdm-v0.6.0.hex` | 6623 | 91556 | `c2d26b62189a635d3cd201cfb51e8ee8d3fc980893fc3e99bcc73ee4a30b4cf7` |
+| `prebuilt/N9600A-ofdm-v0.6.0.hex` | 7175 | 100388 | `7e2db8b04e0ef246778ebb77d6daa966203a7c4a7fd05141a9ae247e4b7a5b88` |
 
 The C4FSK images are 42460 application bytes, XC16 reports 31362 bytes
 program memory, 19694 bytes static data and 8978 bytes stack headroom.
@@ -458,11 +461,11 @@ header symbols, 32 payload symbols):
   to 30 iterations), and the same header/payload parsing. The cyclic-prefix
   search correlates complex pairs using a quarter-wave half-difference, so
   the real-only correlation null near +/-5.86 Hz is gone. Host tests decode
-  committed +5, +6, -6, +12 and -12 Hz carrier-offset fixtures; a sweep
-  decoded continuously through +/-12 Hz (and +12.5 Hz) and +/-500 ppm
-  sample-clock error. Carrier offsets beyond about +/-12 Hz, where
-  half-subcarrier leakage and the training matched filter limit the
-  single-pass receiver, remain open.
+  committed +5, +6, -6, +12 and -12 Hz carrier-offset fixtures at that
+  stage; a sweep decoded continuously through +/-12 Hz (and +12.5 Hz)
+  and +/-500 ppm sample-clock error. The later fractional-derotation and
+  12-chunk DFT fallback extends acquisition through about +/-125 Hz, as
+  recorded below.
 
 ### OFDM-FM bounded formats 192-198 and report/prelude validation
 
@@ -518,13 +521,15 @@ Host validation on 2026-12-20:
   advertises `Adaptive=false` and does not emit path-report events, and
   station-number negotiation/lone-report scheduling remains unimplemented.
 
-### OFDM-FM v0.6.0 image
+### Earlier OFDM-FM v0.6.0 image
 
-The single-mode image (first-contact format 192, bounded adaptive
-selection over formats 192-198, station negotiation and operator
-controls) is built by `MODE=ofdm` (6623 hex lines, 91556 application
-bytes in the hex, 68184 bytes program memory, 25008 bytes static data
-and 3664 bytes stack headroom per the linker map). The earlier 5173-line
+The earlier single-mode image (first-contact format 192, bounded
+adaptive selection over formats 192-198, station negotiation and
+operator controls) was built by `MODE=ofdm` (6623 hex lines, 91556
+application bytes in the hex, 68184 bytes program memory, 25008 bytes
+static data and 3664 bytes stack headroom per the linker map); the
+final build with host adaptive contract and extended CFO range is
+recorded in the last OFDM validation section below. The earlier 5173-line
 build of the same version was flashed on `pi@radio3` from v0.5.0 through
 the web flasher core and stock bootloader; the earlier pre-multiformat
 build of the same version had 7360 hex lines and 77025 bytes program
@@ -851,13 +856,14 @@ Feasibility assessment and first mode-layer slice:
   bursts with the selected format and prelude; unknown destinations stay
   on to-everyone plus For at first-contact format 192. The station number
   is the host identity CRC-32 modulo 63 plus one (1 before identity).
-- **Host contract:** `Adaptive` remains false and Configured link state
-  still reports format 192; `TRANSMITTED` now reports the actual chosen
-  format and raw wire rate (192-197: 1273, 198: 2545). Metadata strings
-  now describe adaptive 192-198. Station-number clash handling, random
-  selection and identification items, announcements, query retry/timeout
-  scheduling, per-carrier/path reports and host adaptive events remain
-  open.
+- **Host contract (first slice):** `Adaptive` remained false and
+  Configured link state still reported format 192; `TRANSMITTED` reported
+  the actual chosen format and raw wire rate (192-197: 1273, 198: 2545).
+  Metadata strings described adaptive 192-198. Station-number clash
+  handling, random selection and identification items, announcements,
+  query retry/timeout scheduling, per-carrier/path reports and the host
+  adaptive contract were open at that slice; the current build below
+  implements the host adaptive contract.
 - **Host tests (first slice):** `tests/test_adapt.c` added 71
   adaptive-rule checks and `tests/test_ofdm.c` grew to 802 checks with
   training SNR, link metadata (`from_key`, prelude flags) and failure
@@ -912,9 +918,9 @@ Final bounded build additions and verification:
   is 809 checks (new Station id/Clash identification, announcement
   roundtrip, header-fail callback and SNR/link/failure callback checks);
   all host and image/Python tests pass.
-- **Image and hardware check:** the final image has 6623 hex lines,
-  91556 application bytes in the hex, 68184 bytes program memory, 25008
-  bytes static data and 3664 bytes stack headroom, SHA-256
+- **Image and hardware check (this earlier build):** that image had 6623
+  hex lines, 91556 application bytes in the hex, 68184 bytes program
+  memory, 25008 bytes static data and 3664 bytes stack headroom, SHA-256
   `c2d26b62189a635d3cd201cfb51e8ee8d3fc980893fc3e99bcc73ee4a30b4cf7`.
   Flashed through the native path on `pi@radio3` `/dev/ttyACM0`
   (6623/6623 lines, bootloader `d`). `status` reports 20 metadata items
@@ -1141,6 +1147,81 @@ at 50 ms were 60 (modes 0/2), 30 (mode 4), 7 (mode 7), 1 (mode 12) and 1
   reported `tx_preamble_bits` 16 -> 30 -> 16. The board was then restored
   to the final OFDM v0.6.0 image with Speaker 17 (-19.5 dB), Mic Capture
   0 dB, AGC off and Mic Playback off.
+
+### OFDM adaptive host contract, CFO range and capacity (2026-12-20)
+
+Final bounded OFDM build additions and verification:
+
+- **Host adaptive contract:** the OFDM image advertises `Adaptive` in
+  `HELLO_ACK` (`caps=0x0000070b` plus `Adaptive` = `0x0000070f`) and
+  reports real per-address `LinkState` entries. An address whose station
+  is not yet located reports `located=false`, no format/rate, FirstContact
+  knowledge, to-everyone For room 23/25 and no path state unless forgotten
+  (Gone plus PathState Gone). A located address reports selected format
+  and raw rate, knowledge OwnEstimate or Report with measurement age,
+  recommended rate last told when present, per-format room (27/29 at
+  format 192, 31/33 at format 195), and path state Up, BeingQueried or
+  Gone. Peer reset/id change marks addresses Gone; expiry or query
+  give-up follows the same path semantics; any header from the station
+  clears a gone path. `SEND` enforces per-destination room: 23 bytes for
+  an unlocated address, 29 to Everyone, up to 31 to a located peer; the
+  metadata maximum datagram and `HELLO_ACK` limit are 31. Peer key
+  binding now clears a host-created unknown-key placeholder so the first
+  decoded burst binds the real station correctly. MHI v2 has no wire
+  message for PathReport or BurstNotDecoded and reply waits are not
+  measured, so those capabilities stay clear and no synthetic adaptive
+  event is emitted.
+- **Receiver CFO range:** the cyclic-prefix search now requires a
+  four-sample above-threshold peak run before trying a lock, reducing
+  noise-driven attempts. The original coherent 132-point training
+  prefilter remains the cheap small-offset gate. On its failure, a
+  strong cyclic-prefix candidate is derotated by the cyclic-prefix
+  fractional offset estimate and the 132 template products are summed in
+  12 equal chunks; a 12-point DFT over chunk phase recovers the coherent
+  correlation for integer 23.4375 Hz bin shifts -5..5. The chosen bin
+  and fractional step drive a time-domain NCO on the FFT window with
+  continuous phase across symbols. Host tests add reference-derived
+  fixtures and sweeps at +/-25, +/-50, +/-100 and +/-120 Hz, format 198
+  QPSK at +/-100 Hz, the long hello burst at +/-100 Hz, and +/-500 ppm
+  clock drift combined with +/-100 Hz; the receiver decodes continuously
+  through +/-120 Hz and fails at +/-129 Hz and beyond.
+- **Capacity and RAM assessment:** the bounded single-block formats
+  192-198 already use their maximum multiple-of-four symbol counts within
+  one Z=16 block (next step needs 400 to 604 information bits, above
+  384, forcing Z=32 lifting). Z=32 doubles the 483*Z check-message array
+  from 7728 to 15456 bytes before larger LLR and permutation buffers,
+  which does not fit the 32 KB part with 76% static data (25134 bytes)
+  and 3538 bytes stack headroom. Multi-block/larger-lifting bursts are
+  therefore not implemented. Host-visible capacity is raised to 31
+  datagram bytes for a located peer at format 195 (44 payload bytes,
+  24 symbols), with tests for the 31-byte fit and 32-byte rejection.
+- **Tests:** `tests/test_ofdm.c` is 882 checks and `tests/test_adapt.c`
+  is 126 checks; `tests/test_ninotnc_host.py` is 39 tests with adaptive
+  LinkState/report-wanted parsing and formatting coverage; all host,
+  image (13 + 7), Python and web flasher (3) checks pass.
+- **Image and hardware check:** final image has 7175 hex lines, 100388
+  application bytes in the hex, 74808 bytes program memory, 25134 bytes
+  static data and 3538 bytes stack headroom, SHA-256
+  `7e2db8b04e0ef246778ebb77d6daa966203a7c4a7fd05141a9ae247e4b7a5b88`.
+  Flashed through the native path on `pi@radio3` `/dev/ttyACM0` (7175/
+  7175 lines, bootloader `d`, version 0.6.0). `HELLO_ACK` reported
+  capabilities `0x0000070f` and max datagram 31; metadata `0x0107` was
+  31 and `0x0109 tx_format_cap` was 192. A first 4-byte send to `G9XYZ`
+  produced unlocated FirstContact `LINK_STATE` (room 23/25) and
+  transmitted; 24 bytes to the unlocated address returned TooLarge. An
+  injected clean broadcast from station 7 with From key `G9XYZ` decoded
+  (`ADPT`, protocol 0x42) and updated `LINK_STATE` to located
+  OwnEstimate format 192 rate 1273 age 1 ms room 27/29 path Up; 27-byte
+  to-one and 29-byte Everyone sends transmitted at format 192 (airtime
+  108979 ticks) while 28-byte to-one and 30-byte Everyone sends returned
+  TooLarge. After the report wait the path reported BeingQueried with
+  recommended rate 2545. USB playback into the TNC ADC decoded the short
+  X burst at 0, +100 and -120 Hz in 1 to 2 attempts and the long 43-symbol
+  hello burst at 0 and +100 Hz in 2 to 3 attempts; a separate final run
+  decoded long +100 Hz in 3 attempts and short +100/-120 Hz in 1 attempt
+  each. The board was left running this final image with Speaker 17
+  (-19.5 dB), Mic Capture 0 dB, AGC off and Mic Playback off; the
+  unrelated `/dev/ttyUSB0` was untouched.
 
 ## Web flasher validation
 

@@ -1330,6 +1330,75 @@ class HostSessionTests(unittest.TestCase):
 
         self.assertEqual(host.DROP_REASON_NAMES[3], "LinkClosed")
 
+    def test_adaptive_link_state_and_report_wanted(self) -> None:
+        addr = host.LinkAddress.from_ascii("OFDM1")
+        from_addr = host.LinkAddress.from_ascii("M0LTE")
+        send_payload = host.encode_send(
+            b"ADPT", addr, from_addr, tag=7, protocol=0x55,
+            report_wanted=True)
+        self.assertEqual(send_payload[4] & 0x02, 0x02)
+
+        # Adaptive first contact to an address not yet located: no format
+        # or rate, FirstContact knowledge, to-everyone For room (23 bytes).
+        payload = (
+            host.encode_address(addr)
+            + bytes([0x00])
+            + bytes([0])
+            + struct.pack("<I", 0)
+            + struct.pack("<HH", 23, 25)
+        )
+        ls = host.parse_link_state_payload(payload)
+        self.assertFalse(ls.located)
+        self.assertIsNone(ls.format)
+        self.assertIsNone(ls.rate_bps)
+        self.assertIsNone(ls.recommended_rate_bps)
+        self.assertFalse(ls.gone)
+        self.assertEqual(ls.knowledge, host.KNOWLEDGE_FIRST_CONTACT)
+        self.assertEqual(ls.datagram_room, 23)
+        self.assertEqual(ls.burst_room, 25)
+        self.assertIsNone(ls.path_state)
+        self.assertIn("located=False", host.format_event(ls))
+
+        # Located path with a recommendation, being queried, format 195.
+        flags = 0x01 | 0x02 | 0x04 | 0x08 | 0x40
+        payload = (
+            host.encode_address(addr)
+            + bytes([flags])
+            + struct.pack("<H", 195)
+            + struct.pack("<I", 2545)
+            + struct.pack("<I", 2545)
+            + bytes([1])
+            + struct.pack("<I", 1234)
+            + struct.pack("<HH", 31, 33)
+            + bytes([1])
+        )
+        ls = host.parse_link_state_payload(payload)
+        self.assertTrue(ls.located)
+        self.assertEqual(ls.format, 195)
+        self.assertEqual(ls.rate_bps, 2545)
+        self.assertEqual(ls.recommended_rate_bps, 2545)
+        self.assertEqual(ls.knowledge, host.KNOWLEDGE_OWN_ESTIMATE)
+        self.assertEqual(ls.path_state, 1)
+        self.assertEqual(ls.path_state_name, "BeingQueried")
+        self.assertEqual(ls.datagram_room, 31)
+        self.assertEqual(ls.burst_room, 33)
+        self.assertIn("path_state=BeingQueried", host.format_event(ls))
+
+        # Forgotten path: not located, Gone and PathState Gone.
+        payload = (
+            host.encode_address(addr)
+            + bytes([0x10 | 0x40])
+            + bytes([host.KNOWLEDGE_FIRST_CONTACT])
+            + struct.pack("<I", 0)
+            + struct.pack("<HH", 23, 25)
+            + bytes([2])
+        )
+        ls = host.parse_link_state_payload(payload)
+        self.assertFalse(ls.located)
+        self.assertTrue(ls.gone)
+        self.assertEqual(ls.path_state, 2)
+        self.assertEqual(ls.path_state_name, "Gone")
+
     def test_direct_optional_transmitted_reply_wait_and_dropped_parser(self) -> None:
         addr = host.LinkAddress.from_ascii("NODE")
         payload = (

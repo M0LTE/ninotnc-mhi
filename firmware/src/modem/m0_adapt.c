@@ -134,6 +134,9 @@ static void note_header_seen(m0_adapt_t *a, uint8_t sender, uint32_t now_ms)
         p->tx_query_state = 0u;
         p->tx_query_at_ms = 0ul;
     }
+    if (p != NULL) {
+        p->tx_path_gone = 0u;
+    }
 }
 
 uint8_t m0_adapt_heard_header(m0_adapt_t *a, uint8_t sender, uint32_t now_ms)
@@ -407,7 +410,7 @@ m0_peer_t *m0_adapt_ensure_key(m0_adapt_t *a, uint32_t key, uint32_t now_ms)
     return p;
 }
 
-void m0_adapt_bind(m0_peer_t *p, uint8_t station, uint32_t key,
+void m0_adapt_bind(m0_adapt_t *a, m0_peer_t *p, uint8_t station, uint32_t key,
                    uint32_t now_ms)
 {
     if (p == NULL) {
@@ -417,6 +420,21 @@ void m0_adapt_bind(m0_peer_t *p, uint8_t station, uint32_t key,
         p->station = station;
     }
     if (key != 0ul) {
+        if (a != NULL) {
+            uint8_t i;
+            for (i = 0u; i < M0_ADAPT_PEERS; i++) {
+                m0_peer_t *q = &a->peer[i];
+                if (q == p || !q->used || !q->addr_known ||
+                    q->addr_key != key) {
+                    continue;
+                }
+                q->addr_known = 0u;
+                q->addr_key = 0ul;
+                if (q->station == 0u || !q->heard_once) {
+                    peer_clear(q);
+                }
+            }
+        }
         p->addr_known = 1u;
         p->addr_key = key;
     }
@@ -433,6 +451,7 @@ void m0_adapt_heard_decoded(m0_peer_t *p, uint8_t format, uint16_t snr_q8,
         return;
     }
     (void)format;
+    p->tx_path_gone = 0u;
     if (p->tx_query_state == 1u) {
         p->tx_query_state = 0u;
         p->tx_query_at_ms = 0ul;
@@ -497,6 +516,7 @@ void m0_adapt_heard_failed(m0_peer_t *p, uint8_t format, uint16_t snr_q8,
     if (p == NULL) {
         return;
     }
+    p->tx_path_gone = 0u;
     if (p->tx_query_state == 1u) {
         p->tx_query_state = 0u;
         p->tx_query_at_ms = 0ul;
@@ -534,6 +554,7 @@ void m0_adapt_heard_report(m0_peer_t *p, uint8_t recommended, uint8_t failed,
     p->heard_once = 1u;
     p->last_heard_ms = now_ms;
     p->tx_unanswered = 0u;
+    p->tx_path_gone = 0u;
     if (p->tx_query_state == 1u) {
         p->tx_query_state = 0u;
         p->tx_query_at_ms = 0ul;
@@ -656,6 +677,7 @@ uint8_t m0_adapt_query_due(m0_adapt_t *a, m0_peer_t *p, uint32_t now_ms)
             p->tx_query_state = 0u;
             p->tx_query_count = 0u;
             p->tx_query_at_ms = 0ul;
+            p->tx_path_gone = 1u;
             return 0u;
         }
         p->tx_query_state = 2u;
@@ -687,6 +709,20 @@ uint8_t m0_adapt_query_blocks(const m0_peer_t *p)
         return 0u;
     }
     return (uint8_t)(p->tx_query_state == 2u || p->tx_query_state == 3u);
+}
+
+uint8_t m0_adapt_path_state(const m0_peer_t *p)
+{
+    if (p == NULL) {
+        return 0u;
+    }
+    if (p->tx_path_gone != 0u) {
+        return 2u;
+    }
+    if (p->tx_query_state >= 2u) {
+        return 1u;
+    }
+    return 0u;
 }
 
 void m0_adapt_no_answer(m0_peer_t *p)

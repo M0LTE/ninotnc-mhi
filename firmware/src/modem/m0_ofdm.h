@@ -79,6 +79,15 @@ uint8_t m0_format_constellation_bits(uint8_t format);
 uint16_t m0_format_info_bits(uint8_t format, uint8_t payload_symbols);
 uint16_t m0_format_rate_bps(uint8_t format);
 
+/* Payload capacity at the format's maximum symbols, and the datagram and
+ * burst room in bytes for a located to-one burst (with prelude) or an
+ * unlocated to-everyone burst (optional For item). */
+uint16_t m0_format_capacity(uint8_t format);
+uint16_t m0_link_datagram_room(uint8_t format, uint8_t located,
+                               uint8_t with_for);
+uint16_t m0_link_burst_room(uint8_t format, uint8_t located,
+                            uint8_t with_for);
+
 /* Prepares one data burst in tx using the shortest payload size from 4 to
  * the format's Z=16 maximum (multiple of four) that fits. sender and
  * destination are 6-bit M0LTE station numbers (destination 0 is everyone);
@@ -291,11 +300,19 @@ typedef struct {
     int32_t cp_cim;
     int32_t dc_est;
     int32_t best_score;
+    int32_t cp_score;
     uint16_t snr_q8;
     int16_t rot_re;
     int16_t rot_im;
     int16_t step_re;
     int16_t step_im;
+    int16_t cfo_step_re;
+    int16_t cfo_step_im;
+    int16_t cfo_nco_re;
+    int16_t cfo_nco_im;
+    uint8_t cfo_active;
+    uint8_t cp_run;
+    uint8_t cp_armed;
     uint8_t state;
     uint8_t symbol_index;
     uint8_t llr_shift;

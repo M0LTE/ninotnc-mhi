@@ -211,6 +211,18 @@ $(BUILD_DIR)/test_ofdm: tests/test_ofdm.c firmware/src/modem/ofdm.c \
 		tests/fixtures/m0_ref_var12_cfo_m6_12k.raw \
 		tests/fixtures/m0_ref_var12_cfo12_12k.raw \
 		tests/fixtures/m0_ref_var12_cfo_m12_12k.raw \
+		tests/fixtures/m0_ref_var12_cfo25_12k.raw \
+		tests/fixtures/m0_ref_var12_cfo_m25_12k.raw \
+		tests/fixtures/m0_ref_var12_cfo50_12k.raw \
+		tests/fixtures/m0_ref_var12_cfo_m50_12k.raw \
+		tests/fixtures/m0_ref_var12_cfo100_12k.raw \
+		tests/fixtures/m0_ref_var12_cfo_m100_12k.raw \
+		tests/fixtures/m0_ref_var12_cfo120_12k.raw \
+		tests/fixtures/m0_ref_var12_cfo_m120_12k.raw \
+		tests/fixtures/m0_ref_fmt198_8_cfo100_12k.raw \
+		tests/fixtures/m0_ref_fmt198_8_cfo_m100_12k.raw \
+		tests/fixtures/m0_ref_hello_cfo100_12k.raw \
+		tests/fixtures/m0_ref_hello_cfo_m100_12k.raw \
 		tests/fixtures/m0_ref_fmt193_12k.raw \
 		tests/fixtures/m0_ref_fmt198_8_12k.raw \
 		tests/fixtures/m0_ref_report194_12k.raw \

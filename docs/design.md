@@ -123,7 +123,8 @@ Session and flow control:
   events.
 - `HELLO` (version 2) carries host max frame and a host feature mask;
   `HELLO_ACK` returns selected version 2, max frame/datagram, clock,
-  contract capabilities (`0x070e`), negotiated protocol features (`0x07`:
+  contract capabilities (`0x070f` for the adaptive OFDM image, `0x070e`
+  for the other images), negotiated protocol features (`0x07`:
   metadata, management/config, profile extensions), lease/ACK values and
   names. `HELLO` resets session sequence numbers, queue, address table,
   event ring, RX slots and occupancy, aborts a keyed burst and sends
@@ -158,11 +159,15 @@ Queue and address semantics:
 - Cancellation removes queued datagrams in FIFO order and queues
   `DROPPED(Cancelled)`; an already keyed burst is unaffected.
 
-Capability bits set in `HELLO_ACK` are only `ExactTransmitted`,
-`Cancel`, `ChannelBusy`, `Congestion`, `Occupancy` and
-`ExpeditedFirstSlot` (mask `0x070e`). `Adaptive`, `ReplyWait`,
+Capability bits set in `HELLO_ACK` are `ExactTransmitted`, `Cancel`,
+`ChannelBusy`, `Congestion`, `Occupancy` and `ExpeditedFirstSlot`
+(mask `0x070e` on the v0.4.0 images). The OFDM v0.6.0 image also sets
+`Adaptive` (mask `0x070f`): its format, rate and datagram room vary per
+address and `LinkState` reports measured path values. `ReplyWait`,
 `PathReport`, `BurstNotDecoded`, `SenderAddress`, `Quality` and
-`ReceivingBracket` are clear. Lifetime, metadata and management/config
+`ReceivingBracket` remain clear on every image; MHI version 2 does not
+define wire messages for `PathReport` or `BurstNotDecoded` events, so
+the OFDM image does not advertise them. Lifetime, metadata and management/config
 are not capability bits: lifetime is mandatory host-adapter/session
 behaviour, while metadata and config are protocol feature bits in
 `protocol_features`. All generic payload layouts are in the MHI wire
@@ -306,19 +311,55 @@ twice its airtime for any header from that neighbour, then owes a query
 report header (recommendation or 192, `report_wanted` set), repeated
 after 2, 4, 8, 16, 32 and 60 s with up to 1 s spread until answered or
 given up after the sixth; host datagrams to that station are held while a
-query is owed or outstanding. LinkState is refreshed with the selected
-per-address format/raw rate and knowledge (FirstContact, OwnEstimate,
-Report or Configured) and Gone on peer reset. Internal reports,
-identifications and announcements bypass the host queue and emit no
-`TRANSMITTED` event. Host datagrams to a known station use a to-one
-burst with the selected format and prelude, clamped to the RV2 maximum
-format ceiling (0x0109); `TRANSMITTED` carries the actual chosen format
-and raw wire rate (1273 bit/s BPSK, 2545 bit/s QPSK), while metadata
-describes adaptive 192-198 and the host contract keeps `Adaptive=false`
-because full per-carrier/path reporting and the MHI adaptive events are
-not implemented. RV2 on AN1 is sampled through short ADC channel
-switches only while transmitting or idle-quiet, with discarded settling
-samples, eight-sample averaging and band hysteresis.
+query is owed or outstanding. Internal reports, identifications and
+announcements bypass the host queue and emit no `TRANSMITTED` event.
+Host datagrams to a known station use a to-one burst with the selected
+format and prelude, clamped to the RV2 maximum format ceiling (0x0109);
+`TRANSMITTED` carries the actual chosen format and raw wire rate
+(1273 bit/s BPSK, 2545 bit/s QPSK), while metadata describes adaptive
+192-198 and `max_datagram` 31.
+
+Host adaptive contract: `Adaptive` is set for the OFDM image, with real
+per-address `LinkState` updates and `SNAPSHOT` entries. An address not
+yet located has `located=false`, no format or rate, FirstContact
+knowledge, the to-everyone For room (23 datagram bytes, 25 burst bytes)
+and no path state unless it was forgotten after peer expiry or an id
+change (Gone, PathState Gone). A located address reports the selected
+format and raw rate, datagram and burst rooms for that format's maximum
+symbols (for example 27/29 at format 192 and 31/33 at format 195),
+knowledge OwnEstimate or Report with the age of the measurement, the
+recommended rate last told to the peer when one exists, and path state
+Up, BeingQueried while a query is owed or in flight, or Gone after a
+give-up until that station is heard again. Room changes drive `SEND`
+`TooLarge` checks per destination: 23 bytes for an unlocated address, 29
+to Everyone and up to 31 to a located peer at format 195. The metadata
+`max_datagram` and `HELLO_ACK` limit are 31. MHI `ReplyWait`, `PathReport`
+and `BurstNotDecoded` capabilities stay clear because those v2 events or
+measured turn-round figures are not implemented; no adaptive event is
+emitted for a value that did not come from real traffic. RV2 on AN1 is
+sampled through short ADC channel switches only while transmitting or
+idle-quiet, with discarded settling samples, eight-sample averaging and
+band hysteresis.
+
+OFDM CFO and capacity: the receiver's cyclic-prefix search keeps the
+complex quarter-wave correlation, gates attempts with a four-sample
+above-threshold run and estimates the fractional carrier offset across
+512 samples. The first training-symbol matched filter is the cheap
+coherent gate for small offsets; on failure, a strong cyclic-prefix
+candidate is derotated by the fractional estimate and its 132-point
+product is split into 12 equal chunks whose 12-point DFT recovers the
+coherent training correlation for integer FFT bin shifts -5..5. This
+extends acquisition through about +/-125 Hz (host fixtures and sweep
+through +/-120 Hz, and hardware injections at +100 and -120 Hz), with
+the same phase-step tracking for header and payload. The bounded Z=16
+formats remain single-block: formats 192-198 at their maximum symbols
+already use up to 384 information bits (the next +4 symbols needs a Z=32
+lifting, doubling the 7728-byte check-message array to 15456 bytes and
+adding larger LLR and permutation buffers), which does not fit the 32 KB
+part alongside the host rings and 3538-byte stack headroom. Multi-block
+or longer bursts therefore remain out of scope for this image, while the
+host-visible datagram capacity to a located peer is raised from 23 to 31
+bytes (format 195, 24 symbols, 44 payload bytes).
 
 ## Mule: 1200 baud AFSK AX.25 (v0.4.0)
 

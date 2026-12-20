@@ -181,6 +181,44 @@ uint16_t m0_format_rate_bps(uint8_t format)
     return m0_format_rate_bps_table[format - M0_OFDM_FORMAT_FIRST];
 }
 
+uint16_t m0_format_capacity(uint8_t format)
+{
+    uint8_t max_symbols = m0_format_max_symbols(format);
+    uint16_t info_bits;
+    if (max_symbols == 0u) {
+        return 0u;
+    }
+    info_bits = m0_format_info_bits(format, max_symbols);
+    if (info_bits <= 32u) {
+        return 0u;
+    }
+    return (uint16_t)((info_bits - 32u) / 8u);
+}
+
+uint16_t m0_link_datagram_room(uint8_t format, uint8_t located,
+                               uint8_t with_for)
+{
+    uint16_t cap = m0_format_capacity(format);
+    uint16_t overhead = located ? 13u :
+                        (uint16_t)(11u + (with_for != 0u ? 6u : 0u));
+    if (cap <= overhead) {
+        return 0u;
+    }
+    return (uint16_t)(cap - overhead);
+}
+
+uint16_t m0_link_burst_room(uint8_t format, uint8_t located,
+                            uint8_t with_for)
+{
+    uint16_t cap = m0_format_capacity(format);
+    uint16_t overhead = located ? 11u :
+                        (uint16_t)(9u + (with_for != 0u ? 6u : 0u));
+    if (cap <= overhead) {
+        return 0u;
+    }
+    return (uint16_t)(cap - overhead);
+}
+
 static uint8_t m0_bit_length(uint16_t v)
 {
     uint8_t n = 0u;
@@ -1162,6 +1200,13 @@ enum {
 };
 
 #define M0_RX_CP_THRESHOLD 8192
+/* Fallback acquisition needs a strong cyclic-prefix candidate; the
+ * search also requires a short above-threshold run to reject noise. */
+#define M0_RX_CP_FALLBACK_MIN 12000
+#define M0_RX_CP_MIN_RUN 4u
+#define M0_RX_CFO_CHUNKS 12u
+#define M0_RX_CFO_MAX_BIN 5
+#define M0_RX_CFO_MAX_BIN 5
 
 typedef struct {
     uint8_t rows;
@@ -1224,23 +1269,114 @@ static void m0_rx_reset(m0_rx_t *rx)
     rx->cp_cre = 0;
     rx->cp_cim = 0;
     rx->best_score = 0;
+    rx->cp_score = 0;
     rx->snr_q8 = 0u;
     rx->from_key = 0ul;
     rx->for_key = 0ul;
     rx->has_for = 0u;
     rx->is_announcement = 0u;
     rx->symbol_index = 0u;
+    rx->cfo_active = 0u;
+    rx->cfo_step_re = 32767;
+    rx->cfo_step_im = 0;
+    rx->cfo_nco_re = 32767;
+    rx->cfo_nco_im = 0;
+}
+
+static void m0_cfo_advance(m0_rx_t *rx, int16_t samples)
+{
+    int32_t nr;
+    int32_t ni;
+
+    while (samples > 0) {
+        nr = ((int32_t)rx->cfo_nco_re * (int32_t)rx->cfo_step_re -
+              (int32_t)rx->cfo_nco_im * (int32_t)rx->cfo_step_im +
+              16384l) >> 15;
+        ni = ((int32_t)rx->cfo_nco_re * (int32_t)rx->cfo_step_im +
+              (int32_t)rx->cfo_nco_im * (int32_t)rx->cfo_step_re +
+              16384l) >> 15;
+        if (nr > 32767) nr = 32767;
+        if (nr < -32767) nr = -32767;
+        if (ni > 32767) ni = 32767;
+        if (ni < -32767) ni = -32767;
+        rx->cfo_nco_re = (int16_t)nr;
+        rx->cfo_nco_im = (int16_t)ni;
+        samples--;
+    }
+}
+
+static void m0_cfo_reset_phase(m0_rx_t *rx)
+{
+    rx->cfo_nco_re = 32767;
+    rx->cfo_nco_im = 0;
 }
 
 static void m0_rx_fft_circular(m0_rx_t *rx, uint16_t base)
 {
     uint16_t i;
-    for (i = 0u; i < OFDM_FFT_SIZE; i++) {
-        uint16_t p = m0_ring_index((uint16_t)(base + OFDM_CP_SAMPLES + i));
-        rx->u.demod.fft_re[i] = rx->ring[p];
-        rx->u.demod.fft_im[i] = 0;
+    if (rx->cfo_active != 0u) {
+        for (i = 0u; i < OFDM_FFT_SIZE; i++) {
+            uint16_t p = m0_ring_index((uint16_t)(base + OFDM_CP_SAMPLES + i));
+            int32_t y = (int32_t)rx->ring[p];
+            int32_t re = (y * (int32_t)rx->cfo_nco_re + 16384l) >> 15;
+            int32_t im = (y * (int32_t)rx->cfo_nco_im + 16384l) >> 15;
+            int32_t nr;
+            int32_t ni;
+            if (re > 32767) re = 32767;
+            if (re < -32768) re = -32768;
+            if (im > 32767) im = 32767;
+            if (im < -32768) im = -32768;
+            rx->u.demod.fft_re[i] = (int16_t)re;
+            rx->u.demod.fft_im[i] = (int16_t)im;
+            nr = ((int32_t)rx->cfo_nco_re * (int32_t)rx->cfo_step_re -
+                  (int32_t)rx->cfo_nco_im * (int32_t)rx->cfo_step_im +
+                  16384l) >> 15;
+            ni = ((int32_t)rx->cfo_nco_re * (int32_t)rx->cfo_step_im +
+                  (int32_t)rx->cfo_nco_im * (int32_t)rx->cfo_step_re +
+                  16384l) >> 15;
+            if (nr > 32767) nr = 32767;
+            if (nr < -32767) nr = -32767;
+            if (ni > 32767) ni = 32767;
+            if (ni < -32767) ni = -32767;
+            rx->cfo_nco_re = (int16_t)nr;
+            rx->cfo_nco_im = (int16_t)ni;
+        }
+    } else {
+        for (i = 0u; i < OFDM_FFT_SIZE; i++) {
+            uint16_t p = m0_ring_index((uint16_t)(base + OFDM_CP_SAMPLES + i));
+            rx->u.demod.fft_re[i] = rx->ring[p];
+            rx->u.demod.fft_im[i] = 0;
+        }
     }
     ofdm_fft512(rx->u.demod.fft_re, rx->u.demod.fft_im, 0);
+}
+
+/* Estimate the carrier offset from the cyclic-prefix pair at the
+ * candidate symbol start. The complex pair correlation angle is the
+ * offset phase across 512 samples (modulo one 23.4375 Hz bin); the
+ * returned Q31 step is the per-sample NCO phase angle that removes it. */
+static int32_t m0_cp_cfo_step_angle(const m0_rx_t *rx, uint16_t base)
+{
+    int32_t cre = 0;
+    int32_t cim = 0;
+    uint16_t i;
+    int32_t theta;
+
+    for (i = 0u; i < 16u; i++) {
+        uint16_t p1 = m0_ring_index((uint16_t)(base + i));
+        uint16_t p2 = m0_ring_index((uint16_t)(base + OFDM_FFT_SIZE + i));
+        int32_t ar = (int32_t)rx->ring[p1] >> 5;
+        int32_t ai = (int32_t)rx->l.search.q[p1] >> 5;
+        int32_t br = (int32_t)rx->ring[p2] >> 5;
+        int32_t bi = (int32_t)rx->l.search.q[p2] >> 5;
+        cre += ar * br + ai * bi;
+        cim += ar * bi - ai * br;
+    }
+    if (cre == 0 && cim == 0) {
+        return 0;
+    }
+    theta = m0_cordic_atan2(cim, cre);
+    return -(theta / 512);
 }
 
 #define M0_RX_CP_MIN_ENERGY 4
@@ -1376,7 +1512,7 @@ static void m0_accumulate_training(m0_rx_t *rx, uint8_t row)
     }
 }
 
-static int m0_training_detect(m0_rx_t *rx)
+static int m0_training_detect_shift(const m0_rx_t *rx, int16_t shift)
 {
     int64_t c_re = 0;
     int64_t c_im = 0;
@@ -1384,7 +1520,8 @@ static int m0_training_detect(m0_rx_t *rx)
     uint16_t k;
 
     for (k = 0u; k < OFDM_CARRIERS; k++) {
-        uint16_t bin = (uint16_t)(OFDM_FIRST_BIN + k);
+        uint16_t bin = (uint16_t)((int32_t)OFDM_FIRST_BIN +
+                                  (int32_t)shift + (int32_t)k);
         int32_t yr = rx->u.demod.fft_re[bin];
         int32_t yi = rx->u.demod.fft_im[bin];
         int32_t xr = m0_training_sign_re(m0_training_quadrants[0][k]) ? 1 : -1;
@@ -1399,6 +1536,61 @@ static int m0_training_detect(m0_rx_t *rx)
     if (2 * (c_re * c_re + c_im * c_im) < 56 * energy) {
         return 0;
     }
+    return 1;
+}
+
+static int m0_training_detect(m0_rx_t *rx)
+{
+    return m0_training_detect_shift(rx, 0);
+}
+
+/* After fractional time-domain derotation the residual offset is an
+ * integer number of 23.4375 Hz FFT bins. Find the bin shift whose
+ * training correlation is strongest and passes the detection threshold. */
+static int m0_training_find_bin(const m0_rx_t *rx, int16_t *shift_out)
+{
+    int16_t shift;
+    int16_t best = 0;
+    int found = 0;
+    int64_t best_num = 0;
+
+    for (shift = (int16_t)(-M0_RX_CFO_MAX_BIN);
+         shift <= (int16_t)M0_RX_CFO_MAX_BIN;
+         shift = (int16_t)(shift + 1)) {
+        int64_t c_re = 0;
+        int64_t c_im = 0;
+        int64_t energy = 0;
+        int64_t num;
+        uint16_t k;
+
+        for (k = 0u; k < OFDM_CARRIERS; k++) {
+            uint16_t bin = (uint16_t)((int32_t)OFDM_FIRST_BIN +
+                                      (int32_t)shift + (int32_t)k);
+            int32_t yr = rx->u.demod.fft_re[bin];
+            int32_t yi = rx->u.demod.fft_im[bin];
+            int32_t xr = m0_training_sign_re(m0_training_quadrants[0][k]) ? 1 : -1;
+            int32_t xi = m0_training_sign_im(m0_training_quadrants[0][k]) ? 1 : -1;
+            c_re += (int64_t)yr * xr + (int64_t)yi * xi;
+            c_im += (int64_t)yi * xr - (int64_t)yr * xi;
+            energy += (int64_t)yr * yr + (int64_t)yi * yi;
+        }
+        if (energy == 0) {
+            continue;
+        }
+        num = c_re * c_re + c_im * c_im;
+        if (2 * num < 56 * energy) {
+            continue;
+        }
+        if (!found || num > best_num) {
+            found = 1;
+            best = shift;
+            best_num = num;
+        }
+    }
+    if (!found) {
+        return 0;
+    }
+    *shift_out = best;
     return 1;
 }
 
@@ -2360,17 +2552,14 @@ static void m0_rx_process_locked_symbol(m0_rx_t *rx)
 }
 
 /* Cheap matched-filter gate before the 512-point FFT and training
- * detection. The cyclic-prefix score is only an energy-normalised
- * 16-sample correlation and crosses its threshold on noise, tones and
- * unrelated OFDM symbols often enough to starve the main loop if every
- * candidate runs an FFT. Correlating every fourth sample of the
- * 528-sample window with the complex (analytic) first training symbol
- * costs 132 multiply-adds and accepts only the real training symbol,
- * with carrier phase removed by the analytic template. The ratio is
- * |I + jQ|^2 / (Et * Ey); a match is about 0.5, unrelated OFDM symbols
- * stay below 0.13 and noise/tone below 0.07, so 0.20 is a wide margin.
- * Et is the >>4 scaled template energy for the fixed table and >>8
- * product / >>12 signal-energy scaling. */
+ * detection. The template is the complex analytic first training symbol
+ * sampled every fourth sample (132 points over the 528-sample symbol).
+ * The coherent gate is cheap and reliable at low levels for small carrier
+ * offsets. When it fails and the cyclic-prefix candidate is strong
+ * enough, m0_training_prefilter_cfo follows as a CFO-tolerant fallback.
+ * A peak-run gate in the cyclic-prefix search requires four consecutive
+ * above-threshold samples before attempting a lock, keeping noise from
+ * driving repeated fallback work. */
 static int m0_training_prefilter(const m0_rx_t *rx, uint16_t base)
 {
     int32_t acc_re = 0;
@@ -2404,14 +2593,145 @@ static int m0_training_prefilter(const m0_rx_t *rx, uint16_t base)
     return 1;
 }
 
+/* CFO-tolerant fallback gate: derotate the template samples by the
+ * cyclic-prefix fractional estimate, sum 12 equal chunks of the product,
+ * then take the 12-point DFT over chunk phase. Integer bin shifts appear
+ * as distinct DFT bins k = -5..5, recovering the full coherent training
+ * correlation for any offset through +/-125 Hz. */
+static const int16_t m0_dft12_cos[12] = {
+    32767, 28378, 16384, 0, -16384, -28378,
+    -32767, -28378, -16384, 0, 16384, 28378
+};
+static const int16_t m0_dft12_sin[12] = {
+    0, 16384, 28378, 32767, 28378, 16384,
+    0, -16384, -28378, -32767, -28378, -16384
+};
+
+static int __attribute__((noinline)) m0_training_prefilter_cfo(
+    const m0_rx_t *rx, uint16_t base, int32_t cfo_step)
+{
+    int32_t chunk_re[M0_RX_CFO_CHUNKS];
+    int32_t chunk_im[M0_RX_CFO_CHUNKS];
+    int32_t energy = 0;
+    int32_t step4 = cfo_step * 4l;
+    int16_t sr;
+    int16_t si;
+    int16_t nr = 32767;
+    int16_t ni = 0;
+    uint16_t p = base;
+    uint16_t i = 0u;
+    uint16_t chunk;
+    int16_t shift;
+
+    m0_cordic_sincos(step4, &sr, &si);
+    for (chunk = 0u; chunk < M0_RX_CFO_CHUNKS; chunk++) {
+        int32_t acc_re = 0;
+        int32_t acc_im = 0;
+        uint16_t j;
+
+        for (j = 0u; j < 11u; j++, i++, p = (uint16_t)(p + 4u)) {
+            int32_t y = (int32_t)rx->ring[p];
+            int32_t tr = (int32_t)m0_training_prefilter_re[i];
+            int32_t ti = (int32_t)m0_training_prefilter_im[i];
+            int32_t yr = (y * (int32_t)nr + 16384l) >> 15;
+            int32_t yi = (y * (int32_t)ni + 16384l) >> 15;
+            int32_t ar;
+            int32_t ai;
+
+            acc_re += (yr * tr - yi * ti) >> 15;
+            acc_im += (yr * ti + yi * tr) >> 15;
+            energy += (y * y) >> 12;
+            ar = ((int32_t)nr * (int32_t)sr -
+                  (int32_t)ni * (int32_t)si + 16384l) >> 15;
+            ai = ((int32_t)nr * (int32_t)si +
+                  (int32_t)ni * (int32_t)sr + 16384l) >> 15;
+            if (ar > 32767) ar = 32767;
+            if (ar < -32767) ar = -32767;
+            if (ai > 32767) ai = 32767;
+            if (ai < -32767) ai = -32767;
+            nr = (int16_t)ar;
+            ni = (int16_t)ai;
+            if (p >= M0_OFDM_RX_RING_SAMPLES) {
+                p = (uint16_t)(p - M0_OFDM_RX_RING_SAMPLES);
+            }
+        }
+        chunk_re[chunk] = acc_re;
+        chunk_im[chunk] = acc_im;
+    }
+    if (energy <= 0) {
+        return 0;
+    }
+    for (shift = (int16_t)(-5); shift <= (int16_t)5;
+         shift = (int16_t)(shift + 1)) {
+        int32_t s_re = 0;
+        int32_t s_im = 0;
+        uint16_t j;
+        int16_t sm = shift;
+
+        for (j = 0u; j < M0_RX_CFO_CHUNKS; j++) {
+            int32_t m = (int32_t)sm * (int32_t)j;
+            int32_t cr;
+            int32_t ci;
+            int16_t c;
+            int16_t sn;
+            m %= 12;
+            if (m < 0) m += 12;
+            c = m0_dft12_cos[m];
+            sn = m0_dft12_sin[m];
+            cr = chunk_re[j];
+            ci = chunk_im[j];
+            s_re += ((cr * (int32_t)c) >> 15) +
+                    ((ci * (int32_t)sn) >> 15);
+            s_im += ((ci * (int32_t)c) >> 15) -
+                    ((cr * (int32_t)sn) >> 15);
+        }
+        {
+            int64_t num = (int64_t)s_re * s_re + (int64_t)s_im * s_im;
+            int64_t den = (int64_t)6931070l * energy;
+            /* Sample product is scaled 1/128 of the coherent gate. */
+            if (num * 200000 >= den) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 static void m0_rx_try_lock(m0_rx_t *rx, uint16_t peak_base,
                            int16_t current_sample)
 {
+    int32_t step_angle;
+    int16_t shift = 0;
+    int16_t cq;
+    int16_t sq;
+
     (void)current_sample;
 
-    if (!m0_training_prefilter(rx, peak_base)) {
+    if (m0_training_prefilter(rx, peak_base)) {
+        step_angle = m0_cp_cfo_step_angle(rx, peak_base);
+    } else {
+        if (rx->cp_score < M0_RX_CP_FALLBACK_MIN) {
+            return;
+        }
+        step_angle = m0_cp_cfo_step_angle(rx, peak_base);
+        if (!m0_training_prefilter_cfo(rx, peak_base, step_angle)) {
+            return;
+        }
+    }
+    m0_cordic_sincos(step_angle, &cq, &sq);
+    rx->cfo_step_re = cq;
+    rx->cfo_step_im = sq;
+    rx->cfo_active = 1u;
+    m0_cfo_reset_phase(rx);
+    m0_rx_fft_circular(rx, peak_base);
+    if (!m0_training_find_bin(rx, &shift)) {
         return;
     }
+    step_angle = step_angle - (int32_t)shift * 0x00800000l;
+    m0_cordic_sincos(step_angle, &cq, &sq);
+    rx->cfo_step_re = cq;
+    rx->cfo_step_im = sq;
+    m0_cfo_reset_phase(rx);
     m0_rx_fft_circular(rx, peak_base);
     if (!m0_training_detect(rx)) {
         return;
@@ -2422,6 +2742,9 @@ static void m0_rx_try_lock(m0_rx_t *rx, uint16_t peak_base,
     rx->collect_wait = 526u;
     rx->state = M0_RX_COLLECT;
     rx->symbol_index = 1u;
+    /* The first FFT consumed 512 samples; the next symbol's FFT window
+     * starts 16 samples after this one ends. */
+    m0_cfo_advance(rx, 16);
 }
 
 void m0_rx_init(m0_rx_t *rx, m0_rx_frame_cb_t callback, void *user)
@@ -2544,19 +2867,27 @@ void m0_rx_push_sample(m0_rx_t *rx, int16_t sample)
         }
         score = m0_cp_score_from_sums(rx);
         if (score >= M0_RX_CP_THRESHOLD) {
-            if (score > rx->best_score) {
-                rx->best_score = score;
-            } else if (score < rx->best_score) {
-                uint16_t peak_base = rx->ring_pos;
-                rx->best_score = 0;
-                m0_rx_try_lock(rx, peak_base, sample);
+            if (rx->cp_armed != 0u) {
+                if (rx->cp_run < 255u) {
+                    rx->cp_run++;
+                }
+                if (score > rx->best_score) {
+                    rx->best_score = score;
+                } else if (rx->cp_run >= M0_RX_CP_MIN_RUN &&
+                           rx->best_score > 0) {
+                    uint16_t peak_base = rx->ring_pos;
+                    rx->cp_score = rx->best_score;
+                    rx->best_score = 0;
+                    rx->cp_run = 0u;
+                    rx->cp_armed = 0u;
+                    m0_rx_try_lock(rx, peak_base, sample);
+                }
             }
-        } else if (rx->best_score > 0) {
-            uint16_t peak_base = rx->ring_pos;
+        } else {
             rx->best_score = 0;
-            m0_rx_try_lock(rx, peak_base, sample);
-        }
-        return;
+            rx->cp_run = 0u;
+            rx->cp_armed = 1u;
+        }        return;
     }
 
     if (rx->collect_wait != 0u) {
@@ -2574,6 +2905,9 @@ void m0_rx_push_sample(m0_rx_t *rx, int16_t sample)
                        (int32_t)shift));
         rx->collect_wait = (uint16_t)((int16_t)M0_OFDM_SYMBOL_SAMPLES + shift);
         rx->symbol_index++;
+        if (rx->cfo_active != 0u) {
+            m0_cfo_advance(rx, (int16_t)(16 + shift));
+        }
     }
 }
 

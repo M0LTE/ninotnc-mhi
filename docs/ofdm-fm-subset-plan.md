@@ -5,21 +5,22 @@ experimental single-mode firmware image `N9600A-ofdm-v0.6.0.hex`
 implement the bounded Z=16 subset of M0LTE.OfdmFm standard formats
 192-198 (56 carriers, `UpTo1500Hz` opening; formats 192-197 BPSK, 198
 QPSK; per-format symbol caps up to 32/28/24/24/20/16/16). First-contact
-TX and Configured link state use format 192; the mode layer measures
-training SNR, recommends formats, exchanges report/prelude
-recommendations, runs bounded query retry/backoff, negotiates random
-station numbers/ids with identification and Clash items, answers For
-keys with announcements, and selects per-peer TX formats 192-198 within
-the RV2 maximum-format ceiling. The codec also supports report/query
-headers, data prelude recommendation/capability fields and identification
-reception; the OFDM LED scheme is implemented. Host-side TX/RX
-cross-decode with the reference implementation passes for all seven
-formats plus report/prelude cases; the image is flashed and MHI TX
-timing, hardware captures, bidirectional USB loopback, adaptive
-selection, identification/Clash and announcement and RV2 metadata checks
-pass. Calibrated spectral/level measurements, per-carrier path reports,
-MHI adaptive host events and two-way over-air operation remain pending;
-the host interface remains `Adaptive=false`.
+TX uses format 192; the mode layer measures training SNR, recommends
+formats, exchanges report/prelude recommendations, runs bounded query
+retry/backoff, negotiates random station numbers/ids with identification
+and Clash items, answers For keys with announcements, and selects
+per-peer TX formats 192-198 within the RV2 maximum-format ceiling. The
+codec also supports report/query headers, data prelude
+recommendation/capability fields and identification reception; the OFDM
+LED scheme is implemented. Host-side TX/RX cross-decode with the
+reference implementation passes for all seven formats plus
+report/prelude cases; the image is flashed and MHI TX timing, hardware
+captures, bidirectional USB loopback, adaptive selection, host adaptive
+contract, carrier offsets through about +/-125 Hz,
+identification/Clash, announcement and RV2 metadata checks pass.
+Calibrated spectral/level measurements, per-carrier path reports,
+MHI v2 path-report/burst-not-decoded events, multi-block/longer bursts
+and two-way over-air operation remain pending.
 No OFDM code is part of the delivered v0.4.0 mule, C4FSK or PSK mode
 images. This is a single-mode spike, separate from the mule and the
 NinoTNC C4FSK/PSK modes.
@@ -279,12 +280,11 @@ baseline.
   symbols); format 192 remains 40 bytes (4-32 symbols).
 - **Host mapping:** opaque host datagrams and the protocol byte are
   carried in the From item; opaque host link addresses are carried as
-  their contract CRC-32 keys. Host TX still uses sender 1, destination 0
-  with a For item for specific destinations (no station-number negotiation
-  yet). The receiver reports key-only From/For addresses and addressing
-  state in MHI `RECEIVED` events. Report/prelude/identification callbacks
-  exist in `m0_ofdm.c`; the app layer does not yet expose adaptive host
-  events, and `Adaptive` remains false.
+  their contract CRC-32 keys. The final mode layer uses learned
+  station-number negotiation, reports/preludes, queries and the adaptive
+  host contract (real `LinkState`, per-address room, max datagram 31);
+  the receiver reports key-only From/For addresses and addressing state
+  in MHI `RECEIVED` events.
 - **Receiver:** streaming 12 kHz search by sliding-sum complex
   cyclic-prefix correlation (a quarter-wave half-difference removes the
   real-only null near +/-5.86 Hz) with a minimum-energy gate, a 132-point
@@ -301,9 +301,11 @@ baseline.
   direction, including long 43-symbol bursts.
 - **Validation:** reference-rendered fixtures for formats 193 and 198,
   a report header, a prelude burst, an identification burst and
-  format 192 offsets +5, +6, -6, +12 and -12 Hz are committed and decode
-  in `tests/test_ofdm.c` (809 checks); a sweep decodes continuously
-  through +/-12 Hz (and +12.5 Hz). The C encoder's
+  format 192 offsets +5, +6, -6, +/-12, +/-25, +/-50, +/-100 and +/-120
+  Hz, plus format 198 and long hello bursts at +/-100 Hz and clock
+  drift + large offset combinations, are committed and decode in
+  `tests/test_ofdm.c` (882 checks); a sweep decodes through +/-120 Hz
+  (failures at +/-129 Hz and beyond). The C encoder's
   12 kHz output resampled to 48 kHz was decoded by the M0LTE.OfdmFm
   reference `BurstFinder`/`HeaderReader`/`PayloadReceiver` for every format
   192-198, plus a prelude burst and a report burst with exact fields.
@@ -316,15 +318,20 @@ baseline.
   array, demod workspace and the 1792-entry permutation) or the TX
   codeword, two 528-sample ISR slots and the TX permutation. Runtime
   generation removed the large per-format tables: the rebuilt v0.6.0 map
-  reports 68184 bytes program memory, 25008 bytes static data and 3664
+  reports 74808 bytes program memory, 25134 bytes static data and 3538
   bytes stack headroom (complex cyclic-prefix search overlays its
   quarter-wave scratch on the mode-local LLR scratch during search;
   adaptive selection adds an eight-peer learned table, 63-station
   heard/id record arrays and internal report/announcement/identification
   queues); `MODE=ofdm` compiles out AFSK, HDLC and QPSK/IL2P engines.
   First-contact TX stays format 192 with shortest-fit 4-32 symbol bursts
-  and max datagram 23 bytes; learned peers get to-one bursts at the
-  selected format 192-198 within the RV2 ceiling.
+  and 23 datagram bytes for an unlocated For burst; learned peers get
+  to-one bursts at the selected format 192-198 within the RV2 ceiling,
+  with up to 31 datagram bytes at format 195 (29 to Everyone). The next
+  format symbol step needs Z=32 lifting: the check-message array doubles
+  from 7728 to 15456 bytes before larger LLR and permutation buffers and
+  cannot fit the 32 KB RAM and 3538-byte stack headroom, so multi-block
+  and longer bursts stay out of scope.
 - **Adaptive format selection and negotiation (mode-layer):** the
   receiver estimates linear SNR from the six training symbols and
   recommends formats 192-198 with fixed thresholds, two-burst step-up
@@ -351,35 +358,49 @@ baseline.
   failure reporting/fallback, while full per-carrier quality/peak-limit
   measurement and drive adaptation are not worth their RAM/CPU cost in
   this bounded subset. `TRANSMITTED` reports the actual format/rate;
-  `LinkState` refreshes with selected per-address format/rate/knowledge
-  and Gone; metadata describes adaptive 192-198 and adds `0x0109`
-  maximum TX format. Full per-carrier path reports and MHI adaptive host
-  events remain open, so `Adaptive=false` stays.
-- **Hardware check:** the final image (6623 hex lines, 91556 application
-  bytes, SHA-256
-  `c2d26b62189a635d3cd201cfb51e8ee8d3fc980893fc3e99bcc73ee4a30b4cf7`)
-  flashed through the native path and reports 20 metadata items
-  including `OFDM-FM adaptive 192-198 (56 BPSK/QPSK)` and
-  `tx_format_cap` (`0x0109`, 192 after RV2 sampling). Closed-loop playback
-  and previous offset, amplitude and failure-report checks carry forward;
-  on this build an injected broadcast data burst from station 7 with From
-  key `G9XYZ` decoded and a host send to `G9XYZ` transmitted within the
-  RV2 ceiling (format 192, rate 1273, 78566 ticks for the test datagram),
-  with automatic first identification before host data. A broadcast For
-  burst for the host's `M0LTE` key decoded and its queued announcement
-  extended the transmit-busy window (about 2.66 s versus 1.05 s for a
-  plain broadcast), and two identification bursts from station 9 with
-  different station ids produced a delayed Clash identification
-  transmission during the following 12 s wait. Captured TX audio played
-  back into the receiver decodes the sent datagram (with the interface
-  clock offset corrected by resampling).
+  `LinkState` refreshes with real path fields (located, selected
+  format/raw rate, recommended rate last told, knowledge and age,
+  per-format datagram/burst room, Gone and path state), metadata
+  describes adaptive 192-198 and adds `0x0109` maximum TX format, and
+  `Adaptive` is advertised as `0x070f`. MHI v2 has no path-report or
+  burst-not-decoded event message, so `PathReport`, `BurstNotDecoded`
+  and `ReplyWait` stay clear and no synthetic adaptive event is emitted.
+- **CFO acquisition and capacity:** a four-sample cyclic-prefix peak-run
+  gate keeps noise from triggering repeated work; the first training
+  matched filter remains the cheap coherent gate at small offsets, and
+  on failure a strong cyclic-prefix candidate is derotated by the
+  fractional offset estimate and its 132-point product split into 12
+  chunks whose 12-point DFT tests integer 23.4375 Hz bin shifts -5..5.
+  This extends decode through about +/-125 Hz without lowering the
+  coherent correlation threshold, and hardware injections at +100 and
+  -120 Hz (short and long bursts) decode with occasional retries on the
+  USB audio bench. Multi-block/larger-lifting bursts remain blocked by
+  RAM as above; the host-visible located datagram room rises to 31 bytes.
+- **Hardware check:** the final image (7175 hex lines, 100388 application
+  bytes, 74808 bytes program memory, 25134 bytes static data, 3538 bytes
+  stack headroom, SHA-256
+  `7e2db8b04e0ef246778ebb77d6daa966203a7c4a7fd05141a9ae247e4b7a5b88`)
+  flashed through the native path on `pi@radio3` `/dev/ttyACM0` and
+  reports 20 metadata items including `OFDM-FM adaptive 192-198 (56
+  BPSK/QPSK)`, max datagram 31 and `tx_format_cap` (`0x0109`, 192 after
+  RV2 sampling). `HELLO_ACK` advertises capabilities `0x0000070f` with
+  `Adaptive`. Host checks on this build: first send to `G9XYZ` produced
+  unlocated FirstContact `LINK_STATE` (room 23/25) and accepted 4 bytes,
+  rejected 24; an injected broadcast from station 7 with From key `G9XYZ`
+  decoded and updated `LINK_STATE` to located OwnEstimate format 192
+  rate 1273 room 27/29 path Up; 27-byte to-one and 29-byte Everyone sends
+  transmitted while 28 and 30 were refused TooLarge; after the report
+  wait the path reported BeingQueried with recommended rate 2545. Short
+  bursts at 0, +100 and -120 Hz and long 43-symbol bursts at 0 and +100
+  Hz decoded in 1 to 3 USB playback attempts each. The board was left
+  with Speaker 17 (-19.5 dB), Mic Capture 0 dB, AGC off and Mic Playback
+  off; `/dev/ttyUSB0` was untouched.
 - **Still open:** per-carrier quality/path reports, adaptive drive and
-  Transmit-limit items, calibrated level/deviation measurements, carrier
-  frequency offsets beyond about +/-12 Hz (pre-FFT correction or wider
-  training acquisition), burst lengths above the per-format Z=16 caps and
-  multiple LDPC blocks, sounding bursts, MHI adaptive host events/
-  capabilities, and two-way over-air operation with a second M0LTE peer.
-  The host interface is still non-adaptive (`Adaptive=false`).
+  Transmit-limit items, calibrated level/deviation measurements, burst
+  lengths above the per-format Z=16 caps and multiple LDPC blocks,
+  sounding bursts, MHI v2 path-report/burst-not-decoded event encodings,
+  reply-wait measurement, and two-way over-air operation with a second
+  M0LTE peer.
 
 ## Operator controls and indicators
 
@@ -535,15 +556,19 @@ real adaptation:
 1. **Burst sizes and blocks (bounded done):** variable single-block sizes
    are implemented for formats 192-198 with runtime shortening/permutation
    and host tests. Multi-block/multi-lifting bursts still need more LDPC
-   decoder RAM than the 32 KB part has.
+   decoder RAM than the 32 KB part has: the next symbol step requires
+   Z=32 lifting, doubling the check-message array from 7728 to 15456
+   bytes plus larger LLR and permutation buffers against 3538 bytes of
+   stack headroom and 76% static data use.
 2. **Format table (bounded done, adaptive selection done):** formats
    192-198 (BPSK and QPSK, per-format Z=16 caps) are selected by the
    header format field; the firmware estimates training SNR, recommends
    formats, obeys reports/preludes, ages/falls back, runs query retry/
    backoff, and selects per-peer TX formats from 192-198 within the RV2
    ceiling. Metadata describes adaptive 192-198 and `0x0109`; LinkState
-   updates carry selected per-address format/rate/knowledge and Gone; host
-   capability stays `Adaptive=false`.
+   carries real per-address format/rate, recommended rate, knowledge/age,
+   room, Gone and path state; host capability is `Adaptive=true` for the
+   OFDM image.
 3. **Reports, preludes and identification (bounded done):** report/query
    headers, data prelude recommendation/capability fields, failure
    callbacks, learned From-key station binding, internal failure/requested
@@ -554,12 +579,14 @@ real adaptation:
    adaptation.
 4. **Sender state (bounded done):** the eight-peer table tracks station/
    key, report age/format, silences, unanswered count, receiver
-   recommendation/cap/SNR and query state; LinkState is refreshed; host
-   adaptive events and recommended-rate reporting remain open.
+   recommendation/cap/SNR and query state; LinkState is refreshed with
+   selected and recommended rates and path state. Full per-carrier path
+   reports and MHI v2 adaptive event types remain open.
 5. **Capabilities and metadata:** metadata is updated (20 OFDM items);
-   `Adaptive`, `ReplyWait`, `PathReport` and `BurstNotDecoded` stay clear
-   until the full behaviour and host contract are implemented and tested
-   (current mask remains `0x0000070e`).
+   the OFDM image sets `Adaptive` (mask `0x0000070f`) with tested real
+   LinkState values. `ReplyWait`, `PathReport` and `BurstNotDecoded` stay
+   clear because MHI v2 has no event encoding for them here and reply
+   waits are not measured.
 6. **On-air and analog gate (partly done):** host and bench checks
    cover adaptive format selection, identification/clash and announcement
    transmission, RV2 ceiling metadata and failure reports with injected

@@ -184,17 +184,26 @@ ADDRESSING_NAMES = {
     3: "Unknown",
 }
 
+KNOWLEDGE_FIRST_CONTACT = 0
+KNOWLEDGE_OWN_ESTIMATE = 1
+KNOWLEDGE_REPORT = 2
+KNOWLEDGE_CONFIGURED = 3
+
 KNOWLEDGE_NAMES = {
-    0: "FirstContact",
-    1: "OwnEstimate",
-    2: "Report",
-    3: "Configured",
+    KNOWLEDGE_FIRST_CONTACT: "FirstContact",
+    KNOWLEDGE_OWN_ESTIMATE: "OwnEstimate",
+    KNOWLEDGE_REPORT: "Report",
+    KNOWLEDGE_CONFIGURED: "Configured",
 }
 
+PATH_STATE_UP = 0
+PATH_STATE_BEING_QUERIED = 1
+PATH_STATE_GONE = 2
+
 PATH_STATE_NAMES = {
-    0: "Up",
-    1: "BeingQueried",
-    2: "Gone",
+    PATH_STATE_UP: "Up",
+    PATH_STATE_BEING_QUERIED: "BeingQueried",
+    PATH_STATE_GONE: "Gone",
 }
 
 META_KEY_NAMES = {

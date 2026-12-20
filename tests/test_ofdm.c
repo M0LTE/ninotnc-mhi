@@ -389,7 +389,15 @@ static void test_reference_cfo_fixture(void)
         { "tests/fixtures/m0_ref_var12_cfo6_12k.raw", 6 },
         { "tests/fixtures/m0_ref_var12_cfo_m6_12k.raw", -6 },
         { "tests/fixtures/m0_ref_var12_cfo12_12k.raw", 12 },
-        { "tests/fixtures/m0_ref_var12_cfo_m12_12k.raw", -12 }
+        { "tests/fixtures/m0_ref_var12_cfo_m12_12k.raw", -12 },
+        { "tests/fixtures/m0_ref_var12_cfo25_12k.raw", 25 },
+        { "tests/fixtures/m0_ref_var12_cfo_m25_12k.raw", -25 },
+        { "tests/fixtures/m0_ref_var12_cfo50_12k.raw", 50 },
+        { "tests/fixtures/m0_ref_var12_cfo_m50_12k.raw", -50 },
+        { "tests/fixtures/m0_ref_var12_cfo100_12k.raw", 100 },
+        { "tests/fixtures/m0_ref_var12_cfo_m100_12k.raw", -100 },
+        { "tests/fixtures/m0_ref_var12_cfo120_12k.raw", 120 },
+        { "tests/fixtures/m0_ref_var12_cfo_m120_12k.raw", -120 }
     };
     int ci;
 
@@ -419,6 +427,74 @@ static void test_reference_cfo_fixture(void)
               cap.addressing == 1u, "%s: fields", tag);
         CHECK(cap.len == 1u && cap.data[0] == 'X',
               "%s: datagram", tag);
+    }
+}
+
+static void test_reference_cfo_other_formats(void)
+{
+    static int16_t fmt198[M0_OFDM_BURST_SAMPLES];
+    static int16_t hello[M0_OFDM_BURST_SAMPLES];
+    rx_capture_t cap;
+    FILE *f;
+    size_t got;
+    int i;
+    static const struct {
+        const char *path;
+        uint32_t samples;
+    } cases[2] = {
+        { "tests/fixtures/m0_ref_fmt198_8_cfo100_12k.raw",
+          19u * M0_OFDM_SYMBOL_SAMPLES },
+        { "tests/fixtures/m0_ref_fmt198_8_cfo_m100_12k.raw",
+          19u * M0_OFDM_SYMBOL_SAMPLES }
+    };
+
+    for (i = 0; i < 2; i++) {
+        f = fopen(cases[i].path, "rb");
+        CHECK(f != NULL, "open %s", cases[i].path);
+        if (f == NULL) {
+            continue;
+        }
+        got = fread(fmt198, sizeof(int16_t), cases[i].samples, f);
+        fclose(f);
+        CHECK(got == cases[i].samples, "%s samples %lu", cases[i].path,
+              (unsigned long)got);
+        if (got != cases[i].samples) {
+            continue;
+        }
+        decode_samples(fmt198, (uint32_t)got, &cap);
+        CHECK(cap.count == 1, "%s frame count %d", cases[i].path, cap.count);
+        CHECK(cap.from_key == 0x01020304ul && cap.protocol == 0xCCu &&
+              cap.addressing == 1u && cap.len == 4u &&
+              memcmp(cap.data, "QPSK", 4u) == 0,
+              "%s payload fields", cases[i].path);
+    }
+
+    {
+        static const char *paths[2] = {
+            "tests/fixtures/m0_ref_hello_cfo100_12k.raw",
+            "tests/fixtures/m0_ref_hello_cfo_m100_12k.raw"
+        };
+        uint32_t samples = M0_OFDM_BURST_SAMPLES;
+        for (i = 0; i < 2; i++) {
+            f = fopen(paths[i], "rb");
+            CHECK(f != NULL, "open %s", paths[i]);
+            if (f == NULL) {
+                continue;
+            }
+            got = fread(hello, sizeof(int16_t), samples, f);
+            fclose(f);
+            CHECK(got == samples, "%s samples %lu", paths[i],
+                  (unsigned long)got);
+            if (got != samples) {
+                continue;
+            }
+            decode_samples(hello, (uint32_t)got, &cap);
+            CHECK(cap.count == 1, "%s frame count %d", paths[i], cap.count);
+            CHECK(cap.from_key == 0x3ccb0a96ul && cap.protocol == 0xF0u &&
+                  cap.addressing == 2u && cap.len == 11u &&
+                  memcmp(cap.data, "hello world", 11u) == 0,
+                  "%s payload fields", paths[i]);
+        }
     }
 }
 
@@ -552,6 +628,25 @@ static void test_reference_multiformat_fixtures(void)
     CHECK(m0_format_info_bits(193u, 12u) == 152u &&
           m0_format_info_bits(198u, 16u) == 376u &&
           m0_format_info_bits(193u, 32u) == 0u, "format info bits");
+    CHECK(m0_format_capacity(192u) == 40u &&
+          m0_format_capacity(194u) == 39u &&
+          m0_format_capacity(195u) == 44u &&
+          m0_format_capacity(197u) == 37u &&
+          m0_format_capacity(198u) == 43u &&
+          m0_format_capacity(199u) == 0u, "format capacities");
+    CHECK(m0_link_datagram_room(192u, 1u, 0u) == 27u &&
+          m0_link_datagram_room(194u, 1u, 0u) == 26u &&
+          m0_link_datagram_room(195u, 1u, 0u) == 31u &&
+          m0_link_datagram_room(197u, 1u, 0u) == 24u &&
+          m0_link_datagram_room(198u, 1u, 0u) == 30u &&
+          m0_link_datagram_room(192u, 0u, 1u) == 23u &&
+          m0_link_datagram_room(192u, 0u, 0u) == 29u,
+          "datagram rooms");
+    CHECK(m0_link_burst_room(192u, 1u, 0u) == 29u &&
+          m0_link_burst_room(195u, 1u, 0u) == 33u &&
+          m0_link_burst_room(192u, 0u, 1u) == 25u &&
+          m0_link_burst_room(192u, 0u, 0u) == 31u,
+          "burst rooms");
 
     for (i = 0; i < 2; i++) {
         FILE *f = fopen(cases[i].path, "rb");
@@ -753,7 +848,7 @@ static void test_report_and_prelude_roundtrip(void)
     uint32_t n = 0ul;
     rx_capture_t cap;
     m0_prelude_t pre;
-    uint8_t msg[4] = { 0x48u, 0x69u, 0x21u, 0x00u };
+    uint8_t msg[32] = { 0x48u, 0x69u, 0x21u, 0x00u };
 
     CHECK(m0_ofdm_encode_report(5u, 6u, 194u, 1u, 1u, 1u, burst,
                                 M0_OFDM_BURST_SAMPLES, &n) == 0,
@@ -805,6 +900,29 @@ static void test_report_and_prelude_roundtrip(void)
         CHECK(m0_tx_prepare_ex(&tx, 192u, 1u, 9u, 0u, 0x12345678ul, 0ul,
                                0x44u, NULL, msg, 27u, 32u) == 0,
               "27-byte base prelude burst fits");
+
+        /* Format 195 carries the largest bounded payload (24 symbols,
+         * 44 bytes) and therefore the largest to-one datagram, 31 bytes. */
+        CHECK(m0_link_datagram_room(195u, 1u, 0u) == 31u,
+              "format 195 room");
+        CHECK(m0_tx_prepare_ex(&tx, 195u, 1u, 9u, 0u, 0x12345678ul, 0ul,
+                               0x44u, NULL, msg, 31u, 0u) == 0,
+              "31-byte format 195 fits");
+        CHECK(tx.payload_symbols == 24u, "31-byte payload symbols %u",
+              (unsigned)tx.payload_symbols);
+        CHECK(m0_ofdm_encode_burst_format_ex(195u, 1u, 9u, 0u,
+                                             0x12345678ul, 0ul, 0x44u, NULL,
+                                             msg, 31u, 0u, burst,
+                                             M0_OFDM_BURST_SAMPLES, &n) == 0,
+              "31-byte format 195 encode");
+        decode_samples(burst, n, &cap);
+        CHECK(cap.count == 1 && cap.destination == 9u && cap.len == 31u &&
+              memcmp(cap.data, msg, 31u) == 0,
+              "31-byte format 195 roundtrip count %d len %u",
+              cap.count, (unsigned)cap.len);
+        CHECK(m0_tx_prepare_ex(&tx, 195u, 1u, 9u, 0u, 0x12345678ul, 0ul,
+                               0x44u, NULL, msg, 32u, 0u) != 0,
+              "32-byte format 195 rejected");
     }
 }
 
@@ -862,6 +980,50 @@ static void test_dc_and_clock_drift(void)
         CHECK(cap.count == 1 && cap.protocol == 0xF0u &&
               cap.len == 11u && memcmp(cap.data, "hello world", 11u) == 0,
               "clock drift %d ppm decode count %d", ppm_cases[ci], cap.count);
+    }
+
+    /* Clock drift and a large carrier offset together. */
+    for (ci = 0; ci < 2; ci++) {
+        const char *path = (ci == 0) ?
+            "tests/fixtures/m0_ref_hello_cfo100_12k.raw" :
+            "tests/fixtures/m0_ref_hello_cfo_m100_12k.raw";
+        int pi;
+        f = fopen(path, "rb");
+        CHECK(f != NULL, "open %s for drift", path);
+        if (f == NULL) {
+            continue;
+        }
+        got = fread(fixture, sizeof(int16_t), M0_OFDM_BURST_SAMPLES, f);
+        fclose(f);
+        CHECK(got == M0_OFDM_BURST_SAMPLES, "%s drift read %lu", path,
+              (unsigned long)got);
+        if (got != M0_OFDM_BURST_SAMPLES) {
+            continue;
+        }
+        for (pi = 0; pi < 2; pi++) {
+            int64_t pos = 0;
+            int64_t step = 65536l + ((int64_t)ppm_cases[pi] * 65536l) / 1000000l;
+            uint32_t m = 0u;
+            int64_t end = (int64_t)(M0_OFDM_BURST_SAMPLES - 1u) << 16;
+
+            while (pos <= end && m + 1000u < CAPTURE_MAX) {
+                uint32_t a = (uint32_t)(pos >> 16);
+                int32_t frac = (int32_t)(pos & 65535l);
+                int32_t v0 = fixture[a];
+                int32_t v1 = fixture[a + 1u];
+                capture[m++] = (int16_t)(v0 + (((v1 - v0) * frac) >> 16));
+                pos += step;
+            }
+            for (i = 0u; i < 800u; i++) {
+                capture[m++] = 0;
+            }
+            decode_samples(capture, m, &cap);
+            CHECK(cap.count == 1 && cap.protocol == 0xF0u &&
+                  cap.len == 11u &&
+                  memcmp(cap.data, "hello world", 11u) == 0,
+                  "%s drift %d ppm decode count %d", path,
+                  ppm_cases[pi], cap.count);
+        }
     }
 }
 
@@ -1091,6 +1253,7 @@ int main(void)
     test_hardware_capture_fixture();
     test_reference_short_fixture();
     test_reference_cfo_fixture();
+    test_reference_cfo_other_formats();
     test_variable_sizes();
     test_limits();
     test_reference_multiformat_fixtures();

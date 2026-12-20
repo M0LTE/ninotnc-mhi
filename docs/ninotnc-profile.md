@@ -46,25 +46,31 @@ direction is ADR 0007.
   (56 carriers, 1500 Hz top, 12 kHz baseband; 192-197 BPSK, 198 QPSK,
   per-format Z=16 symbol caps), with first-contact format 192 and bounded
   mode-layer adaptive format selection from training SNR and M0LTE
-  reports/preludes. Metadata describes adaptive 192-198, format 192 in
-  Configured link state and first-contact sends, metadata mode number 0
-  (not a NinoTNC stock mode), max datagram 23 bytes. Report/query
-  headers, data preludes with recommendation and capability fields, and
-  identification burst reception are parsed; reports, preludes and
-  bounded query retry/backoff drive TX format selection, failed or
-  requested bursts trigger internal report bursts, and random
-  station-number/id selection, identification item parsing, delayed
-  Clash handling and address announcements are implemented. MHI adaptive
-  host events and per-carrier path reports are not implemented, so the
-  host capability `Adaptive` remains false; `TRANSMITTED` reports the
-  actual selected format and raw wire rate, and `LinkState` updates carry
-  the selected per-address format/rate and knowledge level. RV2 sets the
+  reports/preludes. Metadata describes adaptive 192-198, mode number 0
+  (not a NinoTNC stock mode), max datagram 31 bytes for a located peer
+  (format 195; 23 bytes for an unlocated first-contact For burst and 29
+  to Everyone). Report/query headers, data preludes with recommendation
+  and capability fields, and identification burst reception are parsed;
+  reports, preludes and bounded query retry/backoff drive TX format
+  selection, failed or requested bursts trigger internal report bursts,
+  and random station-number/id selection, identification item parsing,
+  delayed Clash handling and address announcements are implemented.
+  `Adaptive` is advertised: `LinkState` reports located/unlocated,
+  selected format/raw rate, recommended rate last told, knowledge and
+  age, per-format datagram/burst room, Gone and path state (Up,
+  BeingQueried, Gone). `TRANSMITTED` reports the actual chosen format and
+  raw wire rate (1273 bit/s BPSK, 2545 bit/s QPSK). MHI v2 has no
+  PathReport or BurstNotDecoded event message and no measured reply-wait
+  figures here, so `ReplyWait`, `PathReport` and `BurstNotDecoded` remain
+  clear. The receiver acquires carrier offsets through about +/-125 Hz
+  using fractional derotation and a 12-chunk DFT bin search. RV2 sets the
   maximum TX format reported at `0x0109`, and the LED scheme distinguishes
   data, report/identification/announcement and failure traffic.
 - Mode is fixed at build time; it is not reported in the HELLO handshake.
   It appears in metadata (mode name, rates, format/mode number) and in
-  Configured link-state/transmitted values.
-- Host protocol version is 2. Contract capabilities are `0x070e`;
+  link-state/transmitted values.
+- Host protocol version is 2. Contract capabilities are `0x070f` for the
+  adaptive OFDM image (`Adaptive` set) and `0x070e` for the other images;
   protocol features are `0x07` (metadata, management/config, profile
   extensions). NinoTNC-specific details and remaining standard gaps are
   listed below.
@@ -101,17 +107,23 @@ but this is a property of these profiles, not of the host interface:
   to-one burst with a prelude (recommendation and report-wanted fields)
   and the selected format 192-198. Received addresses are reported
   key-only. Host TX uses the shortest fitting payload symbols at the
-  chosen format, carrying at most 23 datagram bytes (29 to Everyone
-  without For, 27 to-one at format 192's 32 symbols); 0 ms key-up /
-  20 ms tail apply. The receiver accepts bounded formats 192-198 data
-  bursts within their Z=16 symbol caps, measures training SNR, updates a
-  small learned peer table, sends internal report bursts for failures,
-  report requests and unanswered-query retry/backoff, answers For items
-  for its own host address keys with announcements, identifies with its
-  callsign/capability/station-id items and handles Clash items, and
-  chooses formats from reports/preludes within the RV2 ceiling; the host
-  interface still reports `Adaptive=false` and does not emit path-report
-  events.
+  chosen format, carrying at most 31 datagram bytes to a located peer at
+  format 195's 24 symbols (30 at format 198, 27 at format 192), 29 to
+  Everyone without For, and 23 for an unlocated first-contact For burst;
+  0 ms key-up / 20 ms tail apply. The receiver accepts bounded formats
+  192-198 data bursts within their Z=16 symbol caps, measures training
+  SNR, updates a small learned peer table, sends internal report bursts
+  for failures, report requests and unanswered-query retry/backoff,
+  answers For items for its own host address keys with announcements,
+  identifies with its callsign/capability/station-id items and handles
+  Clash items, and chooses formats from reports/preludes within the RV2
+  ceiling. `Adaptive` is set and `LinkState` updates describe real
+  per-address format/rate/room, recommended rate, knowledge, age, Gone
+  and path state; MHI v2 path-report or burst-not-decoded events are not
+  defined and are not advertised. The receiver's cyclic-prefix fractional
+  estimate and 12-chunk DFT fallback decode offsets through about
+  +/-125 Hz (the bounded Z=16 blocks stay single-block and limit bursts
+  to the per-format caps).
 - **Mule timing:** 300 ms silent key-up lead, 20 ms tail; preamble
   setting Unsupported (fixed 16 HDLC opening flags and 2 tail flags).
   Metadata: 19 items.
@@ -157,7 +169,7 @@ metadata request/response (section 9 of the MHI wire protocol, <https://github.c
 | 0x0104 | u32 | all | symbol rate, baud |
 | 0x0105 | u32 | all | carrier centre, Hz (0 for mule/baseband; 1700 for modes 7/12/14; 1500/1650 for PSK) |
 | 0x0106 | u32 | all | occupied bandwidth limit, Hz (0 mule, 3000 modes 5/7, 500 modes 8/9/12/14, 2400 modes 10/11, 10000 modes 3/4, 20000 modes 0/1/2, 1500 OFDM) |
-| 0x0107 | u16 | all | maximum datagram bytes (512; 23 for OFDM v0.6.0) |
+| 0x0107 | u16 | all | maximum datagram bytes (512; 31 for OFDM v0.6.0) |
 | 0x0108 | u16 | all | NinoTNC mode number (6 mule; 0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12 or 14 single-mode; 0 for OFDM) |
 | 0x0109 | u16 | OFDM only | maximum TX format selected by RV2 (192..198) |
 | 0x0200 | i32 | PSK only | last tracked RX carrier offset, 0.01 Hz units (omitted on C4FSK) |

@@ -298,7 +298,7 @@
 
 #if APP_MODE == 192
 #undef APP_MAX_DATAGRAM
-#define APP_MAX_DATAGRAM 23u
+#define APP_MAX_DATAGRAM 31u
 #endif
 #ifndef APP_NINO_MODE_NUMBER
 #define APP_NINO_MODE_NUMBER APP_FORMAT_ID
@@ -600,9 +600,14 @@ typedef struct {
     uint8_t link_sent;
     uint8_t link_gone;
     uint8_t link_knowledge;
+    uint8_t link_path_state;
+    uint8_t link_located;
     uint8_t link_pad;
     uint16_t link_format;
+    uint16_t link_room;
+    uint16_t link_burst_room;
     uint32_t link_rate;
+    uint32_t link_rec_rate;
 #endif
 } stored_addr_t;
 
@@ -1101,44 +1106,186 @@ static uint8_t emit_transmitted(void)
 }
 
 #if APP_MODE == 192
-static void ofdm_link_state_values(uint8_t addr_idx, uint8_t *flags,
-                                   uint16_t *fmt, uint32_t *rate,
-                                   uint8_t *know)
+typedef struct {
+    uint8_t flags;
+    uint8_t knowledge;
+    uint8_t path_state;
+    uint16_t format;
+    uint16_t datagram_room;
+    uint16_t burst_room;
+    uint32_t rate;
+    uint32_t rec_rate;
+    uint32_t age_ms;
+} ofdm_link_view_t;
+
+static uint32_t ofdm_age_ms(uint32_t now, uint32_t then)
 {
-    *flags = 0x01u | 0x02u | 0x04u;
-    *fmt = M0_OFDM_FORMAT;
-    *rate = APP_RATE_BPS;
-    *know = KNOWLEDGE_CONFIGURED;
-    if (addr_idx < g_addr_count && g_addrs[addr_idx].valid) {
-        m0_peer_t *p = m0_adapt_find_key(&g_ofdm_adapt,
-                                         g_addrs[addr_idx].key, g_uptime_ms);
-        if (p != NULL && p->heard_once) {
-            uint8_t wanted;
-            uint8_t f = m0_adapt_choose(p, g_uptime_ms, &wanted);
-            if (f > g_ofdm_pot_cap) {
-                f = g_ofdm_pot_cap;
-            }
-            *fmt = f;
-            *rate = ofdm_wire_rate_bps(f);
-            if (p->tx_report_format != 0u) {
-                *know = KNOWLEDGE_REPORT;
-            } else if (p->rx_recommended != 0u) {
-                *know = KNOWLEDGE_OWN_ESTIMATE;
-            } else {
-                *know = KNOWLEDGE_FIRST_CONTACT;
-            }
-        } else if (g_addrs[addr_idx].link_gone) {
-            *flags = 0x10u; /* Gone */
-            *fmt = M0_OFDM_FORMAT;
-            *rate = APP_RATE_BPS;
-            *know = KNOWLEDGE_CONFIGURED;
+    if (now >= then) {
+        return now - then;
+    }
+    return 0ul;
+}
+
+static void ofdm_clear_gone_key(uint32_t key)
+{
+    uint8_t i;
+    if (key == 0ul) {
+        return;
+    }
+    for (i = 0u; i < g_addr_count; i++) {
+        if (g_addrs[i].valid && g_addrs[i].key == key) {
+            g_addrs[i].link_gone = 0u;
         }
     }
+}
+
+static void ofdm_link_state_values(uint8_t addr_idx, ofdm_link_view_t *v)
+{
+    uint32_t now = g_uptime_ms;
+    m0_peer_t *p = NULL;
+    uint8_t located = 0u;
+
+    memset(v, 0, sizeof(*v));
+    v->knowledge = KNOWLEDGE_FIRST_CONTACT;
+    v->datagram_room = m0_link_datagram_room(M0_OFDM_FORMAT, 0u, 1u);
+    v->burst_room = m0_link_burst_room(M0_OFDM_FORMAT, 0u, 1u);
+
+    if (addr_idx >= g_addr_count || !g_addrs[addr_idx].valid) {
+        return;
+    }
+    p = m0_adapt_find_key(&g_ofdm_adapt, g_addrs[addr_idx].key, now);
+    if (p != NULL && p->heard_once && p->station != 0u) {
+        located = 1u;
+    }
+    if (!located) {
+        uint8_t gone = (uint8_t)(g_addrs[addr_idx].link_gone ||
+                                 g_addrs[addr_idx].link_located);
+        if (gone != 0u) {
+            v->flags = 0x10u | 0x40u;
+            v->path_state = 2u;
+        }
+        return;
+    }
+
+    v->flags = 0x01u | 0x40u;
+    v->path_state = m0_adapt_path_state(p);
+    {
+        uint8_t wanted;
+        uint8_t fmt = m0_adapt_choose(p, now, &wanted);
+        uint8_t know;
+        uint32_t age = 0ul;
+        if (fmt > g_ofdm_pot_cap) {
+            fmt = g_ofdm_pot_cap;
+        }
+        if (p->tx_report_format != 0u) {
+            know = KNOWLEDGE_REPORT;
+            age = ofdm_age_ms(now, p->tx_report_ms);
+        } else if (p->rx_recommended != 0u) {
+            know = KNOWLEDGE_OWN_ESTIMATE;
+            age = ofdm_age_ms(now, p->rx_measured_ms);
+        } else {
+            know = KNOWLEDGE_FIRST_CONTACT;
+        }
+        v->knowledge = know;
+        if (know != KNOWLEDGE_FIRST_CONTACT) {
+            v->flags |= 0x02u | 0x04u;
+            v->format = fmt;
+            v->rate = ofdm_wire_rate_bps(fmt);
+            v->datagram_room = m0_link_datagram_room(fmt, 1u, 0u);
+            v->burst_room = m0_link_burst_room(fmt, 1u, 0u);
+        } else {
+            v->datagram_room = m0_link_datagram_room(M0_OFDM_FORMAT, 1u, 0u);
+            v->burst_room = m0_link_burst_room(M0_OFDM_FORMAT, 1u, 0u);
+        }
+        if (p->rx_told != 0u) {
+            v->flags |= 0x08u;
+            v->rec_rate = ofdm_wire_rate_bps(p->rx_told);
+        }
+        v->age_ms = age;
+    }
+}
+
+static uint16_t ofdm_room_for_destination(const net_addr_t *to)
+{
+    m0_peer_t *p;
+    uint8_t wanted;
+    uint8_t fmt;
+
+    if (to->kind == 3u) {
+        return m0_link_datagram_room(M0_OFDM_FORMAT, 0u, 0u);
+    }
+    p = m0_adapt_find_key(&g_ofdm_adapt, to->key, g_uptime_ms);
+    if (p != NULL && p->heard_once && p->station != 0u) {
+        fmt = m0_adapt_choose(p, g_uptime_ms, &wanted);
+        if (fmt > g_ofdm_pot_cap) {
+            fmt = g_ofdm_pot_cap;
+        }
+        return m0_link_datagram_room(fmt, 1u, 0u);
+    }
+    return m0_link_datagram_room(M0_OFDM_FORMAT, 0u, 1u);
 }
 #endif
 
 static uint8_t emit_link_state_idx(uint8_t addr_idx)
 {
+#if APP_MODE == 192
+    uint16_t p = 0u;
+    ofdm_link_view_t v;
+    uint8_t flags;
+    uint16_t fmt;
+    uint32_t rate;
+    uint8_t know;
+    uint16_t room;
+    uint16_t burst_room;
+    uint32_t rec_rate;
+    uint32_t age;
+    uint8_t path_state;
+    uint8_t ok;
+
+    ofdm_link_state_values(addr_idx, &v);
+    flags = v.flags;
+    fmt = v.format;
+    rate = v.rate;
+    know = v.knowledge;
+    room = v.datagram_room;
+    burst_room = v.burst_room;
+    rec_rate = v.rec_rate;
+    age = v.age_ms;
+    path_state = v.path_state;
+    p = (uint16_t)(p + addr_encode_idx(g_event_payload + p, addr_idx));
+    put8(g_event_payload, &p, flags);
+    if ((flags & 0x02u) != 0u) {
+        put16(g_event_payload, &p, fmt);
+    }
+    if ((flags & 0x04u) != 0u) {
+        put32(g_event_payload, &p, rate);
+    }
+    if ((flags & 0x08u) != 0u) {
+        put32(g_event_payload, &p, rec_rate);
+    }
+    put8(g_event_payload, &p, know);
+    put32(g_event_payload, &p, age);
+    put16(g_event_payload, &p, room);
+    put16(g_event_payload, &p, burst_room);
+    if ((flags & 0x40u) != 0u) {
+        put8(g_event_payload, &p, path_state);
+    }
+    ok = evt_put(MSG_LINK_STATE, g_event_payload, p);
+    if (ok && addr_idx < MAX_ADDRESSES && g_addrs[addr_idx].valid) {
+        g_addrs[addr_idx].link_sent = 1u;
+        g_addrs[addr_idx].link_gone = (uint8_t)((flags & 0x10u) ? 1u : 0u);
+        g_addrs[addr_idx].link_knowledge = know;
+        g_addrs[addr_idx].link_path_state = path_state;
+        g_addrs[addr_idx].link_located =
+            (uint8_t)((flags & 0x01u) ? 1u : 0u);
+        g_addrs[addr_idx].link_format = fmt;
+        g_addrs[addr_idx].link_room = room;
+        g_addrs[addr_idx].link_burst_room = burst_room;
+        g_addrs[addr_idx].link_rate = rate;
+        g_addrs[addr_idx].link_rec_rate = rec_rate;
+    }
+    return ok;
+#else
     uint16_t p = 0u;
     uint8_t flags = 0x01u | 0x02u | 0x04u; /* located, format, rate */
     uint16_t fmt = APP_FORMAT_ID;
@@ -1146,9 +1293,6 @@ static uint8_t emit_link_state_idx(uint8_t addr_idx)
     uint8_t know = KNOWLEDGE_CONFIGURED;
     uint8_t ok;
 
-#if APP_MODE == 192
-    ofdm_link_state_values(addr_idx, &flags, &fmt, &rate, &know);
-#endif
     p = (uint16_t)(p + addr_encode_idx(g_event_payload + p, addr_idx));
     put8(g_event_payload, &p, flags);
     if ((flags & 0x02u) != 0u) {
@@ -1162,16 +1306,8 @@ static uint8_t emit_link_state_idx(uint8_t addr_idx)
     put16(g_event_payload, &p, APP_MAX_DATAGRAM);
     put16(g_event_payload, &p, APP_MAX_DATAGRAM);
     ok = evt_put(MSG_LINK_STATE, g_event_payload, p);
-#if APP_MODE == 192
-    if (ok && addr_idx < MAX_ADDRESSES && g_addrs[addr_idx].valid) {
-        g_addrs[addr_idx].link_sent = 1u;
-        g_addrs[addr_idx].link_gone = (uint8_t)((flags & 0x10u) ? 1u : 0u);
-        g_addrs[addr_idx].link_knowledge = know;
-        g_addrs[addr_idx].link_format = fmt;
-        g_addrs[addr_idx].link_rate = rate;
-    }
-#endif
     return ok;
+#endif
 }
 
 static uint8_t emit_channel_busy(uint8_t busy)
@@ -1428,6 +1564,9 @@ static void send_hello_ack(void)
     uint8_t ver_len = (uint8_t)(sizeof(APP_VERSION) - 1u);
     uint32_t caps = CAP_EXACT_TRANSMITTED | CAP_CANCEL | CAP_CHANNEL_BUSY |
                     CAP_CONGESTION | CAP_OCCUPANCY | CAP_EXPEDITED_SLOT;
+#if APP_MODE == 192
+    caps |= CAP_ADAPTIVE;
+#endif
 
     put8(pl, &p, WIRE_VERSION);
     put16(pl, &p, WIRE_MAX_DECODED);
@@ -1775,6 +1914,10 @@ static void handle_send(const wire_msg_t *msg)
         result = SEND_NO_IDENTITY;
     } else if (dlen == 0u || dlen > APP_MAX_DATAGRAM) {
         result = SEND_TOO_LARGE;
+#if APP_MODE == 192
+    } else if (dlen > ofdm_room_for_destination(&to)) {
+        result = SEND_TOO_LARGE;
+#endif
     } else if (queue_total_used() >= MAX_QUEUE) {
         result = SEND_QUEUE_FULL;
         if (to.kind == 3u) {
@@ -1964,6 +2107,32 @@ static void handle_snapshot(const wire_msg_t *msg)
 {
     uint16_t p = 0u;
     uint8_t i;
+#if APP_MODE == 192
+    put16(g_event_payload, &p, msg->seq);
+    put8(g_event_payload, &p, g_addr_count);
+    for (i = 0u; i < g_addr_count; i++) {
+        ofdm_link_view_t v;
+        ofdm_link_state_values(i, &v);
+        p = (uint16_t)(p + addr_encode_idx(g_event_payload + p, i));
+        put8(g_event_payload, &p, v.flags);
+        if ((v.flags & 0x02u) != 0u) {
+            put16(g_event_payload, &p, v.format);
+        }
+        if ((v.flags & 0x04u) != 0u) {
+            put32(g_event_payload, &p, v.rate);
+        }
+        if ((v.flags & 0x08u) != 0u) {
+            put32(g_event_payload, &p, v.rec_rate);
+        }
+        put8(g_event_payload, &p, v.knowledge);
+        put32(g_event_payload, &p, v.age_ms);
+        put16(g_event_payload, &p, v.datagram_room);
+        put16(g_event_payload, &p, v.burst_room);
+        if ((v.flags & 0x40u) != 0u) {
+            put8(g_event_payload, &p, v.path_state);
+        }
+    }
+#else
     uint8_t flags = 0x01u | 0x02u | 0x04u;
 
     put16(g_event_payload, &p, msg->seq);
@@ -1973,9 +2142,6 @@ static void handle_snapshot(const wire_msg_t *msg)
         uint32_t rate = APP_RATE_BPS;
         uint8_t know = KNOWLEDGE_CONFIGURED;
         uint8_t f = flags;
-#if APP_MODE == 192
-        ofdm_link_state_values(i, &f, &fmt, &rate, &know);
-#endif
         p = (uint16_t)(p + addr_encode_idx(g_event_payload + p, i));
         put8(g_event_payload, &p, f);
         if ((f & 0x02u) != 0u) {
@@ -1989,6 +2155,7 @@ static void handle_snapshot(const wire_msg_t *msg)
         put16(g_event_payload, &p, APP_MAX_DATAGRAM);
         put16(g_event_payload, &p, APP_MAX_DATAGRAM);
     }
+#endif
     (void)evt_put(MSG_SNAPSHOT_RESPONSE, g_event_payload, p);
 }
 
@@ -2606,7 +2773,8 @@ static void ofdm_rx_link_callback(void *user, uint8_t sender,
         return;
     }
     key = m0_rx_from_key(rx);
-    m0_adapt_bind(p, sender, key, now);
+    m0_adapt_bind(&g_ofdm_adapt, p, sender, key, now);
+    ofdm_clear_gone_key(key);
     m0_adapt_heard_decoded(p, rx->format, m0_rx_snr_q8(rx), now);
     if (m0_rx_is_announcement(rx) != 0u) {
         pulse_pkt_led_double();
@@ -2660,7 +2828,8 @@ static void ofdm_rx_fail_callback(void *user, uint8_t sender,
     }
     key = m0_rx_from_key(rx);
     if (key != 0ul) {
-        m0_adapt_bind(p, sender, key, now);
+        m0_adapt_bind(&g_ofdm_adapt, p, sender, key, now);
+        ofdm_clear_gone_key(key);
     }
     m0_adapt_heard_failed(p, format, m0_rx_snr_q8(rx), now);
     if (own != 0u && destination != 0u && destination == own) {
@@ -3046,19 +3215,23 @@ static void service_ofdm_adapt(void)
     }
     if (g_session_active && !g_closing) {
         for (i = 0u; i < g_addr_count; i++) {
-            uint8_t flags;
-            uint16_t fmt;
-            uint32_t rate;
-            uint8_t know;
+            ofdm_link_view_t v;
             if (!g_addrs[i].valid) {
                 continue;
             }
-            ofdm_link_state_values(i, &flags, &fmt, &rate, &know);
+            ofdm_link_state_values(i, &v);
             if (!g_addrs[i].link_sent ||
-                g_addrs[i].link_format != fmt ||
-                g_addrs[i].link_rate != rate ||
-                g_addrs[i].link_knowledge != know ||
-                g_addrs[i].link_gone != (uint8_t)((flags & 0x10u) ? 1u : 0u)) {
+                g_addrs[i].link_located !=
+                    (uint8_t)((v.flags & 0x01u) ? 1u : 0u) ||
+                g_addrs[i].link_gone !=
+                    (uint8_t)((v.flags & 0x10u) ? 1u : 0u) ||
+                g_addrs[i].link_format != v.format ||
+                g_addrs[i].link_rate != v.rate ||
+                g_addrs[i].link_rec_rate != v.rec_rate ||
+                g_addrs[i].link_room != v.datagram_room ||
+                g_addrs[i].link_burst_room != v.burst_room ||
+                g_addrs[i].link_knowledge != v.knowledge ||
+                g_addrs[i].link_path_state != v.path_state) {
                 if (!emit_link_state_idx(i)) {
                     break;
                 }
