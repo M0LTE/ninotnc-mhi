@@ -14,9 +14,10 @@ single-mode images. Technical details are in `docs/design.md`,
   HDLC, AX.25, KISS, shared-flag HDLC rebind and AFSK loopback),
   `tests/test_wire.c` (COBS and wire framing), `tests/test_il2p.c` (5336
   checks against IL2P v0.6/M0LTE vectors and error cases),
-  `tests/test_ofdm.c` (619 checks for the M0LTE format 192 codec,
-  variable 4-32 symbol bursts, reference bit vectors, streaming receiver,
-  reference and bench-capture waveform fixtures and limits), `tests/test_qpsk_tx.c` (138623 checks) and
+  `tests/test_ofdm.c` (624 checks for the M0LTE format 192 codec,
+  variable 4-32 symbol bursts, 5 Hz carrier-offset fixture, reference bit
+  vectors, streaming receiver, reference and bench-capture waveform
+  fixtures and limits), `tests/test_qpsk_tx.c` (138623 checks) and
   `tests/test_qpsk_rx.c` (614 checks).
 - `make image-test`: `tools/verify_image.py`, `tests/test_image.py` (13
   checks on the built hex, bootloader bytes, signature line, config words
@@ -129,7 +130,7 @@ Prebuilt images (byte-identical to the `make` outputs):
 | `prebuilt/N9600A-native-v0.4.0.hex` | 2394 | 23908 | `df102e5962b7f46ca7f1a6b3b9a781afee24eed8ed94e0785a24aa1a51a38b8b` |
 | `prebuilt/N9600A-mode5-v0.4.0.hex` | 5772 | 77940 | `e9b20ff2fc9c0920c409bdb14bf8d014540078b63b68b126e44f26b78075a259` |
 | `prebuilt/N9600A-mode9-v0.4.0.hex` | 5771 | 77920 | `a7ae294172ef7a2571b076736ddb510b395ecf4dda6870e7449afba4c45db6e9` |
-| `prebuilt/N9600A-ofdm-v0.6.0.hex` | 7079 | 98840 | `1518fde0e303a01c38b6f1215825759a8b5ff3a9ae01a474e64d10634e35d965` |
+| `prebuilt/N9600A-ofdm-v0.6.0.hex` | 7360 | 103344 | `186f227cfdca4babee47bb2f48233b625d0094055ec639b43566d3dddb1317bf` |
 
 ### Flashing
 
@@ -236,15 +237,21 @@ header symbols, 32 payload symbols):
   sender/destination/burst), CRC-32 (0x04C11DB7), payload LDPC block
   (352 info bits to 1792 coded bits, Z=16, 92 rows, shortened 32), and the
   Fisher-Yates interleaver follow the reference tables and algorithm.
-  Receiver demodulation uses a single timing hypothesis, channel estimate
-  from the six training symbols, int8 layered normalised min-sum LDPC
-  decoding (up to 30 iterations), and the same header/payload parsing.
+  Receiver demodulation uses a single timing assumption, channel estimate
+  and carrier frequency offset from the six training symbols (CORDIC phase
+  step and de-rotation of header/payload symbols, with folded cyclic-prefix
+  search), int8 layered normalised min-sum LDPC decoding (up to 30
+  iterations), and the same header/payload parsing. Host tests decode the
+  committed +5 Hz carrier-offset fixture, and a sweep decoded offsets up to
+  about +/-11 Hz (apart from a narrow cyclic-prefix correlation notch near
+  +/-5.7 Hz) and +/-500 ppm sample-clock error; wider tracking and the
+  notch remain open.
 
 ### OFDM-FM v0.6.0 image
 
-The fixed format 192 single-mode image was built (`MODE=ofdm`, 7079 hex
-lines, 98840 application bytes in the hex, 73647 bytes program memory,
-23634 bytes static data and 5038 bytes stack headroom per the linker map)
+The fixed format 192 single-mode image was built (`MODE=ofdm`, 7360 hex
+lines, 103344 application bytes in the hex, 77025 bytes program memory,
+23642 bytes static data and 5030 bytes stack headroom per the linker map)
 and flashed on `pi@radio3` from v0.5.0 through the web flasher core and
 stock bootloader:
 
@@ -312,9 +319,11 @@ volts, deviation or FM deviation.
   lead).
 - Variable payload lengths of 4 to 32 symbols are supported by the codec;
   tests cover shortest-size selection, reference bit vectors for 32
-  symbols, and a reference-rendered 12-symbol fixture
-  (`tests/fixtures/m0_ref_var12_12k.raw`). C-generated 12- and 16-symbol
-  bursts were also decoded by the M0LTE.OfdmFm reference decoder.
+  symbols, a reference-rendered 12-symbol fixture
+  (`tests/fixtures/m0_ref_var12_12k.raw`) and a +5 Hz shifted copy
+  (`tests/fixtures/m0_ref_var12_cfo5_12k.raw`). C-generated 12- and
+  16-symbol bursts were also decoded by the M0LTE.OfdmFm reference
+  decoder.
 - Per-symbol comparison against the expected gain-limited host format 192
   waveform gave correlation mean 0.989 (min 0.967, max 0.999), with aligned
   residual RMS 172.9 against 1143.2 signal RMS (16.4 dB SNR). The earlier

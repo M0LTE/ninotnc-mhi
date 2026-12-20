@@ -270,7 +270,8 @@ fixed-format subset and is the interoperability target.
   BPSK payload demapping into deinterleaved codeword LLRs, int8 layered
   normalised min-sum LDPC decode (up to 30 iterations), CRC-32 check,
   descrambling and From/For/datagram parsing. It uses one timing
-  hypothesis and no frequency-offset/delay tracking yet, and decodes
+  hypothesis with carrier frequency offset estimated from the six training
+  symbols and de-rotated through header/payload symbols, and decodes
   format 192 data bursts of 4 to 32 symbols (not reports, sounding or
   identification; bursts longer than 32 symbols need more LDPC decoder RAM
   than the stock part has).
@@ -290,19 +291,19 @@ fixed-format subset and is the interoperability target.
   message array and demod workspace) or the TX codeword plus two 528-sample
   ISR slots. `m0_ofdm.c` encodes directly into the codeword, computes LDPC
   rows without a separate lambda array and reads a flash interleaver map.
-  The v0.6.0 map reports 73647 bytes program memory, 23634 bytes static
-  data and 5038 bytes stack headroom; `MODE=ofdm` compiles out AFSK, HDLC
+  The v0.6.0 map reports 77025 bytes program memory, 23642 bytes static
+  data and 5030 bytes stack headroom; `MODE=ofdm` compiles out AFSK, HDLC
   and QPSK/IL2P engines. The encoder chooses the shortest fitting payload
   of 4 to 32 symbols; max host datagram is still 23 bytes for an addressed
   For-item burst (29 bytes to Everyone without For, 27 bytes for a to-one
   prelude burst) at the 32-symbol maximum.
 - **Still open:** audio interface loopback and on-hardware RX decode,
-  ADC/analog path, calibrated level/deviation measurements, timing and
-  frequency offset tracking, bursts longer than 32 symbols/multiple LDPC
-  blocks, reports/identification/sounding bursts and all adaptive
-  behaviour. The 32-symbol receiver cap and single-timing receiver are
-  deliberate first interop limits, not a claim of full M0LTE.OfdmFm
-  compatibility.
+  ADC/analog path, calibrated level/deviation measurements, wider timing
+  and frequency tracking (including the cyclic-prefix search notch near
+  +/-5.7 Hz), bursts longer than 32 symbols/multiple LDPC blocks,
+  reports/identification/sounding bursts and all adaptive behaviour. The
+  32-symbol receiver cap and single-timing assumption are deliberate first
+  interop limits, not a claim of full M0LTE.OfdmFm compatibility.
 
 ## Superseded v0.5.0 prototype (historical)
 

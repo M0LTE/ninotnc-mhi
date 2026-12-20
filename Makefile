@@ -135,7 +135,8 @@ $(BUILD_DIR)/test_ofdm: tests/test_ofdm.c firmware/src/modem/ofdm.c \
 		firmware/src/modem/m0_payload_base_tables.inc firmware/src/modem/m0_payload_var_tables.inc \
 		tests/fixtures/m0_ref_hello_12k.raw \
 		tests/fixtures/m0_bench_capture_12k.raw \
-		tests/fixtures/m0_ref_var12_12k.raw
+		tests/fixtures/m0_ref_var12_12k.raw \
+		tests/fixtures/m0_ref_var12_cfo5_12k.raw
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -O2 -Wall -Wextra -Ifirmware/src -o $@ tests/test_ofdm.c \
 		firmware/src/modem/ofdm.c firmware/src/modem/m0_ofdm.c

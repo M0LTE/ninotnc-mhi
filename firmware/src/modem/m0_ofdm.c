@@ -27,6 +27,89 @@ static uint8_t m0_size_capacity(uint8_t idx)
     return (uint8_t)((m0_payload_var_info_bits[idx] - 32u) / 8u);
 }
 
+/* CORDIC angle units: 2^32 is a full turn. 16 iterations give better
+ * than 0.01 degree, used once per burst for carrier frequency offset. */
+static const int32_t m0_cordic_atan[16] = {
+    536870912l, 316933406l, 167458907l, 85004756l,
+    42667331l, 21354465l, 10679838l, 5340245l,
+    2670163l, 1335087l, 667544l, 333772l,
+    166886l, 83443l, 41722l, 20861l
+};
+
+static int32_t m0_cordic_atan2(int32_t y, int32_t x)
+{
+    int32_t angle = 0;
+    uint8_t i;
+    if (x == 0 && y == 0) {
+        return 0;
+    }
+    if (x < 0) {
+        x = -x;
+        y = -y;
+        angle = (int32_t)0x80000000ul;
+    }
+    if (x == 0) {
+        x = 1;
+    }
+    for (i = 0u; i < 16u; i++) {
+        int32_t xn;
+        int32_t yn;
+        if (y > 0) {
+            xn = x + (y >> i);
+            yn = y - (x >> i);
+            angle += m0_cordic_atan[i];
+        } else {
+            xn = x - (y >> i);
+            yn = y + (x >> i);
+            angle -= m0_cordic_atan[i];
+        }
+        x = xn;
+        y = yn;
+    }
+    return angle;
+}
+
+static void m0_cordic_sincos(int32_t angle, int16_t *cos_q15, int16_t *sin_q15)
+{
+    int32_t x = 19898;
+    int32_t y = 0;
+    int32_t z = angle;
+    uint8_t i;
+    uint8_t neg = 0u;
+    if (z > 0x40000000l) {
+        z -= (int32_t)0x80000000ul;
+        neg = 1u;
+    } else if (z < -0x40000000l) {
+        z += (int32_t)0x80000000ul;
+        neg = 1u;
+    }
+    for (i = 0u; i < 16u; i++) {
+        int32_t xn;
+        int32_t yn;
+        if (z > 0) {
+            xn = x - (y >> i);
+            yn = y + (x >> i);
+            z -= m0_cordic_atan[i];
+        } else {
+            xn = x + (y >> i);
+            yn = y - (x >> i);
+            z += m0_cordic_atan[i];
+        }
+        x = xn;
+        y = yn;
+    }
+    if (neg != 0u) {
+        x = -x;
+        y = -y;
+    }
+    if (x > 32767) x = 32767;
+    if (x < -32767) x = -32767;
+    if (y > 32767) y = 32767;
+    if (y < -32767) y = -32767;
+    *cos_q15 = (int16_t)x;
+    *sin_q15 = (int16_t)y;
+}
+
 
 static uint32_t m0_crc_step(uint32_t reg, uint8_t bit)
 {
@@ -555,8 +638,11 @@ static int32_t m0_ring_cp_score(const m0_rx_t *rx, uint16_t base)
         e1 += (int64_t)a * a;
         e2 += (int64_t)b * b;
     }
-    if (e1 == 0 || e2 == 0 || corr <= 0) {
+    if (e1 == 0 || e2 == 0) {
         return 0;
+    }
+    if (corr < 0) {
+        corr = -corr;
     }
     return (int32_t)((corr * 32767) / ((e1 + e2) / 2 + 1));
 }
@@ -566,12 +652,8 @@ static void m0_accumulate_training(m0_rx_t *rx, uint8_t row)
     uint16_t k;
     for (k = 0u; k < OFDM_CARRIERS; k++) {
         uint16_t bin = (uint16_t)(OFDM_FIRST_BIN + k);
-        int32_t yr = rx->u.demod.fft_re[bin];
-        int32_t yi = rx->u.demod.fft_im[bin];
-        int32_t xr = m0_training_sign_re(m0_training_quadrants[row][k]) ? 1 : -1;
-        int32_t xi = m0_training_sign_im(m0_training_quadrants[row][k]) ? 1 : -1;
-        rx->l.train.sum_re[k] += yr * xr + yi * xi;
-        rx->l.train.sum_im[k] += yi * xr - yr * xi;
+        rx->u.demod.train_re[row][k] = rx->u.demod.fft_re[bin];
+        rx->u.demod.train_im[row][k] = rx->u.demod.fft_im[bin];
     }
 }
 
@@ -607,6 +689,90 @@ static void m0_finalize_channel(m0_rx_t *rx)
     int32_t total = 0;
     uint8_t bits = 0;
     int32_t tmp;
+    int32_t c_re[6];
+    int32_t c_im[6];
+    int64_t p_re = 0;
+    int64_t p_im = 0;
+    int64_t mag;
+    int8_t s;
+    int16_t step_re;
+    int16_t step_im;
+    int16_t rot_re = 32767;
+    int16_t rot_im = 0;
+
+    for (s = 0; s < 6; s++) {
+        int32_t sr = 0;
+        int32_t si = 0;
+        uint8_t row = (uint8_t)s;
+        for (k = 0u; k < OFDM_CARRIERS; k++) {
+            int32_t yr = rx->u.demod.train_re[row][k];
+            int32_t yi = rx->u.demod.train_im[row][k];
+            int32_t xr = m0_training_sign_re(m0_training_quadrants[row][k]) ? 1 : -1;
+            int32_t xi = m0_training_sign_im(m0_training_quadrants[row][k]) ? 1 : -1;
+            sr += yr * xr + yi * xi;
+            si += yi * xr - yr * xi;
+        }
+        c_re[row] = sr;
+        c_im[row] = si;
+    }
+    for (s = 0; s < 5; s++) {
+        int32_t nr = c_re[s + 1];
+        int32_t ni = c_im[s + 1];
+        int32_t pr = c_re[s];
+        int32_t pi = c_im[s];
+        p_re += (int64_t)nr * pr + (int64_t)ni * pi;
+        p_im += (int64_t)ni * pr - (int64_t)nr * pi;
+    }
+    mag = (p_re < 0 ? -p_re : p_re) + (p_im < 0 ? -p_im : p_im);
+    while (mag > 400000000ll) {
+        p_re >>= 1;
+        p_im >>= 1;
+        mag >>= 1;
+    }
+    if (mag > 0) {
+        int32_t theta = m0_cordic_atan2((int32_t)p_im, (int32_t)p_re);
+        int16_t cq;
+        int16_t sq;
+        m0_cordic_sincos(theta, &cq, &sq);
+        step_re = cq;
+        step_im = (int16_t)(-sq);
+    } else {
+        step_re = 32767;
+        step_im = 0;
+    }
+    rx->step_re = step_re;
+    rx->step_im = step_im;
+
+    memset(&rx->l.train, 0, sizeof(rx->l.train));
+    for (s = 0; s < 6; s++) {
+        uint8_t row = (uint8_t)s;
+        for (k = 0u; k < OFDM_CARRIERS; k++) {
+            int32_t yr = rx->u.demod.train_re[row][k];
+            int32_t yi = rx->u.demod.train_im[row][k];
+            int32_t xr = m0_training_sign_re(m0_training_quadrants[row][k]) ? 1 : -1;
+            int32_t xi = m0_training_sign_im(m0_training_quadrants[row][k]) ? 1 : -1;
+            int32_t vr = yr * xr + yi * xi;
+            int32_t vi = yi * xr - yr * xi;
+            int32_t rr = (vr * rot_re - vi * rot_im + 16384l) >> 15;
+            int32_t ri = (vr * rot_im + vi * rot_re + 16384l) >> 15;
+            rx->l.train.sum_re[k] += rr;
+            rx->l.train.sum_im[k] += ri;
+        }
+        {
+            int32_t nr = ((int32_t)rot_re * step_re -
+                          (int32_t)rot_im * step_im + 16384l) >> 15;
+            int32_t ni = ((int32_t)rot_re * step_im +
+                          (int32_t)rot_im * step_re + 16384l) >> 15;
+            if (nr > 32767) nr = 32767;
+            if (nr < -32767) nr = -32767;
+            if (ni > 32767) ni = 32767;
+            if (ni < -32767) ni = -32767;
+            rot_re = (int16_t)nr;
+            rot_im = (int16_t)ni;
+        }
+    }
+    rx->rot_re = rot_re;
+    rx->rot_im = rot_im;
 
     for (k = 0u; k < OFDM_CARRIERS; k++) {
         int32_t hr = rx->l.train.sum_re[k] / 6;
@@ -626,7 +792,7 @@ static void m0_finalize_channel(m0_rx_t *rx)
     }
     if (bits > 5u) {
         bits = (uint8_t)(bits - 5u);
-        if (bits > 10u) bits = 10u;
+        if (bits > 24u) bits = 24u;
     } else {
         bits = 0u;
     }
@@ -635,6 +801,20 @@ static void m0_finalize_channel(m0_rx_t *rx)
     for (k = 51u; k < 90u; k++) {
         rx->l.llr[k] = 127;
     }
+}
+
+static void m0_advance_rot(m0_rx_t *rx)
+{
+    int32_t nr = ((int32_t)rx->rot_re * rx->step_re -
+                  (int32_t)rx->rot_im * rx->step_im + 16384l) >> 15;
+    int32_t ni = ((int32_t)rx->rot_re * rx->step_im +
+                  (int32_t)rx->rot_im * rx->step_re + 16384l) >> 15;
+    if (nr > 32767) nr = 32767;
+    if (nr < -32767) nr = -32767;
+    if (ni > 32767) ni = 32767;
+    if (ni < -32767) ni = -32767;
+    rx->rot_re = (int16_t)nr;
+    rx->rot_im = (int16_t)ni;
 }
 
 static void m0_demap_header_symbol(m0_rx_t *rx, uint8_t sym)
@@ -646,8 +826,10 @@ static void m0_demap_header_symbol(m0_rx_t *rx, uint8_t sym)
         int32_t yi = rx->u.demod.fft_im[bin];
         int32_t hr = rx->u.demod.h_re[c];
         int32_t hi = rx->u.demod.h_im[c];
-        int32_t dr = yr * hr + yi * hi;
-        int32_t di = yi * hr - yr * hi;
+        int32_t yrr = (yr * rx->rot_re - yi * rx->rot_im + 16384l) >> 15;
+        int32_t yri = (yr * rx->rot_im + yi * rx->rot_re + 16384l) >> 15;
+        int32_t dr = yrr * hr + yri * hi;
+        int32_t di = yri * hr - yrr * hi;
         int32_t v;
         uint16_t j = (uint16_t)(sym * 112u + c * 2u);
         uint16_t pos;
@@ -663,6 +845,7 @@ static void m0_demap_header_symbol(m0_rx_t *rx, uint8_t sym)
         nv = (int32_t)rx->l.llr[pos] + m0_clamp_i8(v);
         rx->l.llr[pos] = m0_clamp_i8(nv);
     }
+    m0_advance_rot(rx);
 }
 
 static void m0_demap_payload_symbol(m0_rx_t *rx, uint8_t sym)
@@ -681,12 +864,15 @@ static void m0_demap_payload_symbol(m0_rx_t *rx, uint8_t sym)
         int32_t yi = rx->u.demod.fft_im[bin];
         int32_t hr = rx->u.demod.h_re[c];
         int32_t hi = rx->u.demod.h_im[c];
-        int32_t dr = yr * hr + yi * hi;
+        int32_t yrr = (yr * rx->rot_re - yi * rx->rot_im + 16384l) >> 15;
+        int32_t yri = (yr * rx->rot_im + yi * rx->rot_re + 16384l) >> 15;
+        int32_t dr = yrr * hr + yri * hi;
         int32_t v = -(dr >> rx->llr_shift);
         uint16_t pos = tx_index[base + c];
         int32_t nv = (int32_t)rx->l.llr[pos] + m0_clamp_i8(v);
         rx->l.llr[pos] = m0_clamp_i8(nv);
     }
+    m0_advance_rot(rx);
 }
 
 static int m0_ldpc_syndrome(const m0_ldpc_desc_t *d, const int8_t *llr)
@@ -1125,7 +1311,6 @@ static void m0_rx_try_lock(m0_rx_t *rx, uint16_t peak_base, int16_t current_samp
     if (!m0_training_detect(rx)) {
         return;
     }
-    memset(&rx->l.train, 0, sizeof(rx->l.train));
     m0_accumulate_training(rx, 0u);
     sample0 = rx->ring[m0_ring_index((uint16_t)(peak_base + M0_OFDM_SYMBOL_SAMPLES))];
     sample1 = current_sample;

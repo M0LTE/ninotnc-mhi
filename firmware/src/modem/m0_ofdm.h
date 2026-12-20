@@ -114,6 +114,8 @@ typedef struct {
             int16_t fft_im[512];
             int16_t h_re[OFDM_CARRIERS];
             int16_t h_im[OFDM_CARRIERS];
+            int16_t train_re[6][OFDM_CARRIERS];
+            int16_t train_im[6][OFDM_CARRIERS];
         } demod;
         int8_t chk[M0_OFDM_PAYLOAD_EDGES * M0_OFDM_PAYLOAD_Z];
     } u;
@@ -123,6 +125,10 @@ typedef struct {
     uint16_t filled;
     uint16_t collect_count;
     int32_t best_score;
+    int16_t rot_re;
+    int16_t rot_im;
+    int16_t step_re;
+    int16_t step_im;
     uint8_t state;
     uint8_t symbol_index;
     uint8_t llr_shift;

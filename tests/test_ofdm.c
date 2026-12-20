@@ -305,6 +305,31 @@ static void test_reference_short_fixture(void)
           "short reference datagram");
 }
 
+static void test_reference_cfo_fixture(void)
+{
+    FILE *f = fopen("tests/fixtures/m0_ref_var12_cfo5_12k.raw", "rb");
+    size_t got;
+    rx_capture_t cap;
+    int16_t fixture[23u * M0_OFDM_SYMBOL_SAMPLES];
+
+    CHECK(f != NULL, "could not open CFO fixture");
+    if (f == NULL) {
+        return;
+    }
+    got = fread(fixture, sizeof(int16_t), sizeof(fixture) / sizeof(fixture[0]), f);
+    fclose(f);
+    CHECK(got == sizeof(fixture) / sizeof(fixture[0]),
+          "CFO fixture read %lu samples", (unsigned long)got);
+    if (got != sizeof(fixture) / sizeof(fixture[0])) {
+        return;
+    }
+    decode_samples(fixture, (uint32_t)got, &cap);
+    CHECK(cap.count == 1, "CFO fixture frame count %d", cap.count);
+    CHECK(cap.from_key == 0x3ccb0a96ul && cap.protocol == 0xF0u &&
+          cap.addressing == 1u, "CFO fixture fields");
+    CHECK(cap.len == 1u && cap.data[0] == 'X', "CFO fixture datagram");
+}
+
 static void test_variable_sizes(void)
 {
     m0_tx_t tx;
@@ -413,6 +438,7 @@ int main(void)
     test_reference_waveform_fixture();
     test_hardware_capture_fixture();
     test_reference_short_fixture();
+    test_reference_cfo_fixture();
     test_variable_sizes();
     test_limits();
     printf("%d checks, %d failures\n", checks, failures);
