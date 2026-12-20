@@ -158,17 +158,31 @@ Both are IL2P+CRC. `pdn-soundmodem`'s source describes `qpsk600` as the
 - `pdn-soundmodem` is the primary oracle. Its `qpsk600` and `qpsk3600`
   modes, IL2P+CRC framing and test fixtures can generate reference audio,
   decode our transmissions and produce deterministic pass/fail results in
-  CI without hardware.
-- `pdn-soundmodem`'s own mode documentation marks `qpsk600` as bench-level
-  with caveats and `qpsk3600` as bench/corpus not yet on air, so a stock
-  NinoTNC remains the interoperability confirmation.
+  CI without hardware. `qpsk600` has been in on-air use for months and is
+  widely proven; `qpsk3600` is bench/corpus proven at the time of writing,
+  so a stock NinoTNC remains the interoperability confirmation.
 - The closed sound-card loop can inject frequency offset, drift, AWGN,
   level changes and band limiting, and capture our output for OBW/EVM
   analysis. It cannot sign off RF effects.
 
 ## 4. Bench board on pi@radio3
 
-Not inspected yet. Before touching it, agree access and recovery rules.
+Read-only inspection on 2026-12-20, without flashing:
+
+- `/dev/ttyACM0` is the MCP2221A bridge on the NinoTNC; no process held it.
+- KISS GETVER returned `3.44` (`C0 E0 33 2E 34 34 C0`).
+- KISS GETALL returned `=FirmwareVr:3.44=SerialNmbr:(blank)=UptimeMilS:...=BrdSwchMod:040F0002=...`
+  with no RX/TX counters.
+- Firmware 3.xx means a dsPIC33EP256GP502 (256GP, board revision 04). It
+  matches the current repository image and 256GP bootloader blob. A 512GP
+  would report 4.xx and use the 512GP bootloader at PC 0x054400.
+- A CP2102 USB-UART is also present on `/dev/ttyUSB0` (identity and wiring
+  not yet established). No USB sound card was enumerated at inspection;
+  `/proc/asound/cards` showed only the Pi onboard headphone and HDMI
+  outputs. The sound-card loop needs that connection confirmed.
+- No radio is connected. No bootloader entry or flashing was attempted;
+  bootloader version and chip package marking remain unverified.
+
 Inspection without flashing can establish the variant:
 
 - Stock firmware version via KISS GETVER/GETALL: 3.xx indicates 256GP,
@@ -178,7 +192,6 @@ Inspection without flashing can establish the variant:
 - Package marking on the dsPIC, and the stock hex target signature line:
   256GP uses `:102800002f08...` under extended address 5; 512GP uses
   `:108800002f08...` under extended address 0x0A.
-- Current repository image and bootloader blob are 256GP only.
 
 The ZIF-socket board with populated ICSP pins is useful for last-resort
 recovery, but there is currently no PIC programmer; keep the stock
@@ -197,5 +210,5 @@ bootloader and a tested entry path intact.
 5. Which mode is implemented first. Mode 5 (FM 3600) is the easier DSP
    path; mode 9 (SSB 600) carries the frequency-tolerance and 500 Hz
    compliance requirements and has more immediate radio value.
-6. Bench access and flashing permission for the spare TNC on pi@radio3,
-   plus its chip variant.
+6. Flashing permission for the spare 256GP TNC on pi@radio3, confirmation
+   of the sound-card wiring, and what the CP2102 adapter is for.

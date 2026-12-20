@@ -8,7 +8,8 @@
 `pdn-soundmodem` already implements the NinoTNC-lineage PSK modes as
 software modems: its `qpsk600` is NinoTNC mode 9 (300 baud, 1500 Hz centre,
 QPSK, IL2P+CRC) and `qpsk3600` is mode 5 (1800 baud, 1650 Hz centre, QPSK,
-IL2P+CRC). It can render and decode frames through a sound-card or file
+IL2P+CRC). Its `qpsk600` has been in on-air use for months and is widely
+proven. It can render and decode frames through a sound-card or file
 interface and has regression fixtures and tests. It is much easier to
 automate and instrument than a physical NinoTNC.
 
