@@ -317,6 +317,52 @@ NinoTNC ADC, host-to-modem audio receive testing and calibrated
 voltage/deviation/spectrum measurements still need a bidirectional audio
 interface.
 
+### All implemented modes captured from real hardware (2026-12-20)
+
+Each prebuilt single-mode image was flashed onto the same N9600A4r2 and
+its standard `HELLO>CQ: hello world` burst (27-byte AX.25 UI frame, MHI
+protocol byte 0) was captured through the same capture-only USB
+microphone rig at 48 kHz while the board transmitted through MHI. All four
+images decoded their captured burst: `pdn-decode` read `afsk1200` (FCS ok)
+from the mule, `qpsk600` and `qpsk3600` (IL2P+CRC ok) from modes 9 and 5,
+and the firmware OFDM receiver read the v0.6.0 format 192 bursts.
+
+Levels are relative to the uncalibrated microphone path. Noise floor AC
+RMS was about 17 LSB (-65.7 dBFS) after removing the -131 LSB DC offset.
+99% OBW was measured with the ITU definition, Welch Hann 4096-point FFT,
+50% overlap at 48 kHz, active burst only (excluding lead/tail), with the
+quiet noise PSD subtracted; the 11.72 Hz bin differs from the 14.06 Hz bin
+used for the 57.6 kHz host WAVs above.
+
+| Image / mode | MHI format | Decode | Burst AC RMS (dBFS) | Peak (LSB) | Crest | 99% OBW (edges) |
+|---|---:|---|---:|---:|---:|---|
+| Mule, 1200 AFSK | 6 | `afsk1200`, FCS ok | 1384 (-27.5) | 2038 | 3.4 dB | 2320 Hz (562.5..2882.8 Hz) |
+| Mode 9, 600 bit/s QPSK | 9 | `qpsk600`, IL2P+CRC ok | 870 (-31.5) | 1860 | 6.6 dB | 351.6 Hz (1324.2..1675.8 Hz) |
+| Mode 5, 3600 bit/s QPSK | 5 | `qpsk3600`, IL2P+CRC ok | 760 (-32.7) | 1732 | 7.1 dB | 1992 Hz (644.5..2636.7 Hz) |
+| OFDM-FM v0.6.0, format 192 | 192 | firmware OFDM receiver | 153.5 (-46.6) | 553 | 11.1 dB | 1746 Hz (199.2..1945.3 Hz) |
+
+- **The 600 bit/s implemented mode is mode 9, 300-baud QPSK, not BPSK.**
+  Its measured 99% OBW is 351.6 Hz, matching the 351.56 Hz synthetic
+  result in the table above and leaving 148 Hz inside the 500 Hz chunk
+  requirement. No 600 bit/s BPSK mode is
+  implemented in these images; NinoTNC's 300 bit/s BPSK mode 8 has no
+  image here.
+- Mode 5 measures 1992 Hz with the 4096-point FFT and 1968.8 Hz with a
+  2048-point FFT, consistent with the 1968.75 Hz synthetic result and well
+  inside the 3 kHz FM voice-channel target. The mule measures 2320 Hz,
+  with its Bell 202 tones and HDLC transitions inside a 3 kHz voice
+  channel.
+- **OFDM-FM output level is low.** Its burst AC RMS (153.5 LSB) is about
+  15 dB below mode 9 and 19 dB below the mule, and its peak occupies only
+  about 1.7% of full scale into the 8-bit PWM. The resulting quantisation
+  noise and slight spectral widening show in the 1746 Hz OBW and the
+  14.8 dB aligned SNR of the OFDM waveform comparison above. The OFDM PWM
+  gain (`v * 375 >> 15`) is the place to address this; the format 192 raw
+  waveform peaks at 2445 of 32767, so there is headroom to raise it without
+  clipping the PWM range.
+- The board was restored to `N9600A-ofdm-v0.6.0.hex` after the mode 5/9
+  captures and answered `info` as firmware 0.6.0.
+
 ## Web flasher validation
 
 The static flasher in `web/` was exercised on 2026-12-20:

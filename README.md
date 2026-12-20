@@ -55,7 +55,7 @@ Pin map, signal paths and bootloader details are in
 | Flashable images | mule v0.4.0 (2386 hex lines), mode 5/9 v0.4.0 (5763/5762 lines) and OFDM v0.6.0 (4728 lines); prebuilt copies in `prebuilt/` |
 | Bootloader checks | exact `flashtnc.py` 256GP signature line, stock bootloader bytes, config words, reset/vector checks pass |
 | Host library and flasher | `tools/ninotnc_host.py`, `tools/ninotnc_flash.py`; 38 host/flasher tests pass |
-| Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; v0.4.0 mode 9 and experimental OFDM v0.5.0/v0.6.0 images verified for protocol 2 handshake/features/capabilities, metadata, transmit timing, TX config, protocol-byte send and native/legacy reflash; web flasher core restored stock v3.44 and flashed custom OFDM images back through the stock bootloader; hardware audio capture of v0.6.0 OFDM TX verified for decode and waveform quality with a capture-only rig; audio RX/loopback and stock interoperability still pending; see [docs/validation.md](docs/validation.md) |
+| Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; v0.4.0 mode 9 and experimental OFDM v0.5.0/v0.6.0 images verified for protocol 2 handshake/features/capabilities, metadata, transmit timing, TX config, protocol-byte send and native/legacy reflash; web flasher core restored stock v3.44 and flashed custom OFDM images back through the stock bootloader; hardware audio captures of all four implemented images decoded and measured (OBW, levels, crest) with a capture-only rig; audio RX/loopback and stock interoperability still pending; see [docs/validation.md](docs/validation.md) |
 
 ## What it does
 
