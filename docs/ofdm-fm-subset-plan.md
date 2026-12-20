@@ -1,6 +1,6 @@
 # Reduced OFDM-FM subset: implementation plan
 
-Status: proposed research plan, companion to ADR 0006 and ADR 0004. No
+Status: proposed research plan, companion to ADR 0006. No
 OFDM code is part of the delivered v0.4.0 images. This is a
 single-mode spike, separate from the mule and NinoTNC modes 5/9.
 

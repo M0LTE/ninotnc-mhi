@@ -1,7 +1,7 @@
 # ADR 0002: Bootloader entry and flasher compatibility
 
 - Date: 2026-12-20
-- Status: Accepted and implemented in firmware v0.2.0 and later (current v0.4.0); both entry
+- Status: Accepted and implemented in current firmware v0.4.0; both entry
   paths were exercised on the N9600A4r2 (see `docs/validation.md`).
 
 ## Context
@@ -17,7 +17,7 @@ socket and populated ICSP pins exists. Avoiding a stranded custom image is
 therefore more important than removing every trace of KISS bytes from the
 firmware.
 
-Once KISS is removed from the host interface (ADR 0001), stock
+Once KISS is removed from the host interface (ADR 0007), stock
 `flashtnc.py` can no longer reflash the running custom firmware unless the
 firmware still recognises its entry handshake. The very first flash of a
 custom image from stock firmware requires that legacy entry handshake

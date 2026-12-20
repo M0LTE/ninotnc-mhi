@@ -90,12 +90,11 @@ Expected:
 - `Z` / firmware update successful; the TNC resets and the PKT LED (D4)
   blinks once for about 250 ms.
 
-Once v0.4.0 or another v2-protocol image is running, omit `--legacy` to
-use the native `ENTER_BOOTLOADER` path. To update a board still running
-the older v0.2.0/v0.3.0 v1-protocol firmware with v2 host tools, use
-`--legacy` once (the v2 HELLO will not handshake with v1 firmware). If the
-updater reports the wrong target or refuses the bootloader version, stop;
-do not force it.
+Once a v2-protocol image is running, omit `--legacy` to use the native
+`ENTER_BOOTLOADER` path. On a stock-firmware board, use `--legacy` for
+the first flash (the v2 HELLO will not handshake with stock firmware). If
+the updater reports the wrong target or refuses the bootloader version,
+stop; do not force it.
 
 ## 4. First native smoke test over USB
 

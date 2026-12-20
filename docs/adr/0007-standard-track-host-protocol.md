@@ -1,4 +1,4 @@
-# ADR 0007: Standard-track host wire protocol to replace KISS
+# ADR 0007: Native binary host interface and standard-track wire protocol
 
 - Date: 2026-12-20
 - Status: Accepted (direction); standard-track draft version 2 is
@@ -7,19 +7,40 @@
 
 ## Context
 
-The goal is for the native host wire protocol to become a global
-replacement for KISS, carrying the Packet.ModemHost contract over
-serial, USB and potentially network transports. The current version 1
-wire format is a working prototype implemented by the NinoTNC firmware
-and Python tools. It has NinoTNC-specific choices mixed into the core
-(bootloader recovery bytes, fixed baud/frame limits, NinoTNC metadata
-keys and mode tables, AX.25-shaped payloads) and two gaps against a
-general standard: accepted datagrams can be dropped without outcomes on
-session reset, and the protocol byte is not carried end to end.
+KISS carries frames and a handful of settings, but cannot express per-station
+rate, exact transmit timing, queue pressure, link state, cancellation or
+channel occupancy. The host interface target is `Packet.ModemHost` (see
+<https://m0lte.uk/posts/after-kiss-host-interface/> and the contract at
+<https://github.com/packet-net/modem-host/blob/main/docs/contract.md>).
+
+The native wire protocol is intended to become a global replacement for
+KISS, carrying the `Packet.ModemHost` contract over serial, USB and
+potentially network transports. The version 2 implementation still mixes
+NinoTNC-specific choices into the core (bootloader recovery bytes, fixed
+baud/frame limits, NinoTNC metadata keys and mode tables, AX.25-shaped
+payloads), so the core standard and the NinoTNC profile must be separated
+before this can be called a standard.
 
 ## Decision
 
-### 1. Layering
+### 1. Native host interface, no KISS
+
+- KISS is removed from the host interface as a total replacement, not
+  wrapped or shimmed inside the firmware. Hosts speak the native contract.
+- The serial transport is a compact binary protocol designed for the MCU:
+  length-delimited frames with CRC and resynchronisation, version and
+  capability exchange first, reliable ordered delivery with sequence
+  numbers and acknowledgements, and explicit session close and heartbeat
+  behaviour.
+- Modem timestamps come from the modem's sample clock and travel in events.
+- The plain-modem profile has fixed rate, fixed `LinkState` marked
+  `Configured`, exact `Transmitted`, `ChannelBusy`, optional cancel,
+  congestion, occupancy and snapshot. Adaptive features stay false unless
+  genuinely implemented.
+- The 1200 AFSK engine remains available as a protocol mule for the host
+  layer alongside the target modes.
+
+### 2. Layering
 
 The standard-track protocol is split into independent layers:
 
@@ -41,7 +62,7 @@ The standard-track protocol is split into independent layers:
    numbering, AX.25-shaped payload rules, timing defaults and device
    metadata keys belong here, not in the core standard.
 
-### 2. Mandatory lifetime and outcome semantics
+### 3. Mandatory lifetime and outcome semantics
 
 - Lifetime/close is a mandatory part of the core protocol, not an
   optional `ModemCapabilities` bit. Every accepted datagram ends in
@@ -57,7 +78,7 @@ The standard-track protocol is split into independent layers:
   session state so a reconnect starts clean. Exact wire exchange is a
   core specification item.
 
-### 3. Separate capability, feature and extension negotiation
+### 4. Separate capability, feature and extension negotiation
 
 - `ModemCapabilities` bits describe only Packet.ModemHost behaviour
   (Adaptive, Cancel, Quality, PathReport, and so on). They must not be
@@ -66,13 +87,12 @@ The standard-track protocol is split into independent layers:
   protocol services such as metadata, management/config, authentication
   and profile extensions. Unknown extensions are ignored unless required
   for the core session.
-- The prototype's bits 13 (`Closed/Lifetime`) and 14 (`Metadata`) are
-  legacy local extension bits. Under the standard, lifetime is core and
-  metadata is an optional separate interface/extension (for example an
-  optional `IModemMetadata` host interface if Packet.ModemHost adopts
-  one). Metadata never gates packet delivery or contract guarantees.
+- Lifetime is core. Metadata is an optional separate interface/extension
+  (for example an optional `IModemMetadata` host interface if
+  Packet.ModemHost adopts one) and never gates packet delivery or
+  contract guarantees.
 
-### 4. Payload neutrality, not AX.25
+### 5. Payload neutrality, not AX.25
 
 - Host datagrams are opaque byte strings, addresses are opaque, and the
   `protocol` byte is carried unchanged end to end without modem
@@ -82,7 +102,7 @@ The standard-track protocol is split into independent layers:
   or standard core. Future modes such as OFDM-FM must not be coupled to
   AX.25 (ADR 0006).
 
-### 5. Device-specific quarantine
+### 6. Device-specific quarantine
 
 - The idle `C0 0D 37 C0` stock bootloader escape, NinoTNC mode numbers
   and timing defaults, NinoTNC metadata/config keys and `ENTER_BOOTLOADER`
@@ -92,7 +112,7 @@ The standard-track protocol is split into independent layers:
   negotiated or profile-specified, with a minimal baseline every device
   can implement.
 
-### 6. Standardization requirements
+### 7. Standardization requirements
 
 - Publish a normative document with clear MUST/SHOULD/MAY rules, stable
   registries for message types, features/extensions, metadata keys and
@@ -106,9 +126,9 @@ The standard-track protocol is split into independent layers:
 - Define security expectations per transport; configuration and
   bootloader entry over non-local transports need authorization.
 - Until these steps complete, the protocol remains experimental and the
-  existing NinoTNC v2 implementation is a profile, not a standard.
+  NinoTNC v2 implementation is a profile, not a standard.
 
-## Open decisions before a standard version 1 freeze
+## Open decisions before the first standard version freeze
 
 - Framing and error detection: COBS + CRC-16 is the v2 baseline; compare
   against CRC-32 and other framing options and choose with measured
@@ -118,20 +138,28 @@ The standard-track protocol is split into independent layers:
   with negotiated limits and optional windowed/credit flow control for
   higher-rate or network transports.
 - Error responses: define normative `ERROR` behaviour for malformed,
-  unsupported and unauthorized requests (the prototype never emits one).
+  unsupported and unauthorized requests (v2 firmware never emits one).
 - Lifetime/reset wire behaviour and host adapter obligations.
 - Extension encoding and registries, metadata/config permission model,
   and authentication for non-local transports.
 
 ## Consequences
 
-- `docs/host-wire-format.md` documents both the standard-track target
-  requirements and the implemented version 2 baseline.
-- NinoTNC-specific wire details move to `docs/ninotnc-profile.md`.
+- A host-side transport and conformance harness is needed; the Python
+  library, flasher and unit tests fill that role for the NinoTNC profile.
+- Bootloader entry can no longer rely on the KISS entry frame in the host
+  API; see ADR 0002 for how stock flashing compatibility is handled.
+- The wire format is not specified by `Packet.ModemHost`; it is defined
+  and tested here. `docs/host-wire-format.md` documents both the
+  standard-track target requirements and the implemented version 2
+  baseline; NinoTNC-specific wire details are in
+  `docs/ninotnc-profile.md`.
 - Firmware v0.4.0 and the Python tools implement protocol version 2 with
   separate capabilities/features, payload/protocol-byte carriage and
   host-adapter lifetime reconciliation; final framing, flow control,
   error responses, registries and authentication remain open before
   standard compliance can be claimed.
+- Eliminating KISS keeps the protocol binary and compact at 57600 baud,
+  which matters for event bursts and future higher-rate modes.
 - ADR 0006's OFDM-FM subset uses a payload-agnostic host mode boundary
   built on this direction.

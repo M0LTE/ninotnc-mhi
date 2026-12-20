@@ -1,11 +1,11 @@
 /*
- * Application layer for the NinoTNC N9600A4r2 native-host bridge firmware.
+ * Application layer for the NinoTNC N9600A4r2 native-host firmware.
  *
- * v0.2.0 is the protocol mule: the same 1200 baud Bell 202 AFSK AX.25 modem
- * as v0.1.0, wrapped in the native binary Packet.ModemHost wire protocol
- * (docs/host-wire-format.md) instead of KISS. The plain-modem profile is
- * implemented. KISS only remains as an idle-state maintenance escape for
- * the stock bootloader so stock flashtnc.py can still reflash the board.
+ * Single-mode images wrap the AFSK mule or NinoTNC mode 5/9 PSK modem in
+ * the native binary Packet.ModemHost wire protocol
+ * (docs/host-wire-format.md) instead of KISS. KISS only remains as an
+ * idle-state maintenance escape for the stock bootloader so stock
+ * flashtnc.py can still reflash the board.
  */
 #include <xc.h>
 #include <stdint.h>
@@ -28,7 +28,7 @@
 #define DEFAULT_TXTAIL_MS 20u
 
 #if APP_MODE == 0
-/* v0.2.0 plain-profile mule: 1200 baud Bell 202 AFSK AX.25. */
+/* Plain-profile mule: 1200 baud Bell 202 AFSK AX.25. */
 #define APP_VERSION "0.4.0"
 #define APP_MODE_NAME "1200 AFSK AX.25 (native mule)"
 #define APP_MODULATION "AFSK Bell 202"

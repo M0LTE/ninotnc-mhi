@@ -39,7 +39,7 @@ Pin map, signal paths and bootloader details are in
 | Flashable images | mule v0.4.0 (2383 hex lines) and mode 5/9 v0.4.0 (5762/5761 lines); prebuilt copies in `prebuilt/` |
 | Bootloader checks | exact `flashtnc.py` 256GP signature line, stock bootloader bytes, config words, reset/vector checks pass |
 | Host library and flasher | `tools/ninotnc_host.py`, `tools/ninotnc_flash.py`; 38 host/flasher tests pass |
-| Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; v0.4.0 mode 9 verified for protocol 2 handshake/features/capabilities, metadata, transmit timing, TX config, protocol-byte send, close and native/legacy reflash; earlier mule/mode 5 checks recorded in validation; hardware audio RX/loopback, stock interoperability and stock restore still pending; see [docs/validation.md](docs/validation.md) |
+| Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; v0.4.0 mode 9 verified for protocol 2 handshake/features/capabilities, metadata, transmit timing, TX config, protocol-byte send, close and native/legacy reflash; hardware audio RX/loopback, stock interoperability and stock restore still pending; see [docs/validation.md](docs/validation.md) |
 
 ## What it does
 
@@ -179,14 +179,14 @@ troubleshooting and recovery are in
 | [docs/bootloader.md](docs/bootloader.md) | stock bootloader layout, entry paths, flasher and recovery |
 | [docs/bringup.md](docs/bringup.md) | build, flash, smoke test, receive test, timing config and troubleshooting checklist |
 | [docs/ofdm-fm-subset-plan.md](docs/ofdm-fm-subset-plan.md) | proposed staged plan, gates and host mode boundary for a reduced OFDM-FM subset (ADR 0006) |
-| [docs/adr/](docs/adr/README.md) | architecture decision records 0001 to 0007 |
+| [docs/adr/](docs/adr/README.md) | architecture decision records |
 
 ## Repository layout
 
 ```
 firmware/
   src/main.c, board.c/h, app.c/h     application, peripherals and mode integration
-  src/host/                          prototype native wire framing codec and constants
+  src/host/                          native wire framing codec and constants
   src/modem/                         AX.25, HDLC, AFSK, KISS (host tests only), IL2P+CRC, QPSK TX/RX
   linker/p33EP256GP502_app.gld       application capped below PC 0x029400
 bootloader/
@@ -196,13 +196,13 @@ tools/
   build_image.py                     app hex + bootloader + config -> final hex
   verify_image.py                    bootloader contract checks
   extract_bootloader.py              regenerate the blob from stock hex
-  ninotnc_host.py                    prototype host library and CLI
+  ninotnc_host.py                    native host library and CLI
   ninotnc_flash.py                   native/legacy flasher over the stock bootloader
   bench_exercise.py                  live protocol exercise against a real modem
   gen_hello_wav.c                    builds the hello-world AFSK WAV
   gen_qpsk_wav.c                     builds mode 5/9 QPSK WAV samples
   qpsk_rx_decode.c, qpsk_rx_fixtures.py  QPSK RX decoder and oracle fixture runner
-  kiss_demo.py                       legacy v0.1.0 KISS helper, kept for stock firmware
+  kiss_demo.py                       KISS helper for stock firmware
 prebuilt/                            prebuilt hex images and hello-world.wav
 tests/
   test_modem.c, test_wire.c, test_il2p.c, test_qpsk_tx.c, test_qpsk_rx.c

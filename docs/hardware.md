@@ -124,7 +124,7 @@ Two single-mode image families exercise the same board hardware:
   1800 and 300 baud respectively, using the same PWM TX filter and ADC RX
   path.
 
-The host interface is the prototype native binary protocol, not KISS;
+The host interface is the native binary protocol, not KISS;
 see `docs/design.md`, `docs/host-wire-format.md` and `docs/mode-5-9.md`.
 The analog chain was analysed from the schematic and stock firmware; its
 measured RF/audio performance (PWM spurs, deviation, filter response) has

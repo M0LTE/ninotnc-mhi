@@ -36,9 +36,6 @@ Generated with `make qpsk-wav` (57600 Hz, 16-bit mono, 500 ms lead-in,
 | 9 | `HELLO>CQ: hello world` | 27 | 62 | 552 / 276 | 55873 / 0.970 s | 0.732 FS |
 | 5 | `Q0AAA>TEST: NinoTNC QPSK mode 5/9 fixed-point TX` | 52 | 87 | 900 / 450 | 14881 / 0.258 s | 0.723 FS |
 
-An earlier 300 ms preamble run gave 70081 / 29281 audio samples and the
-same pdn decode results.
-
 `pdn-decode --modes qpsk600,qpsk3600` on the generated 57600 Hz WAVs:
 
 ```
@@ -122,7 +119,7 @@ Date: 2026-12-20. Board: NinoTNC N9600A4r2 on `pi@radio3`,
 dsPIC33EP256GP502 and board revision 04. The unrelated `/dev/ttyUSB0`
 CP2102 was not touched.
 
-Final prebuilt images (byte-identical to the `make` outputs):
+Prebuilt images (byte-identical to the `make` outputs):
 
 | Image | Hex lines | Application bytes | SHA-256 |
 |---|---:|---:|---|
@@ -132,9 +129,9 @@ Final prebuilt images (byte-identical to the `make` outputs):
 
 ### Flashing
 
-- Stock firmware to custom v0.2.0: `ninotnc_flash.py --legacy` (drain,
-  GETALL flush, `C0 0D 37 C0`, bootloader `K`, `V` -> `d`, line transfer)
-  succeeded.
+- The legacy path (`ninotnc_flash.py --legacy`: drain, GETALL flush,
+  `C0 0D 37 C0`, bootloader `K`, `V` -> `d`, line transfer) worked and
+  remains the stock-compatible recovery route.
 - Native `ENTER_BOOTLOADER` reflash and legacy `C0 0D 37 C0` recovery
   reflash were verified from running custom firmware, using the stock
   bootloader protocol (`V` -> `d` for 256GP).
@@ -142,42 +139,16 @@ Final prebuilt images (byte-identical to the `make` outputs):
   host. The flasher falls back to probing `V`; a real bootloader answered
   `d` and the transfer completed. The fallback has a regression test in
   `tests/test_ninotnc_host.py`.
-- v0.4.0 migration: an earlier mode 9 v0.4.0 build was flashed from the
-  earlier v0.3.0 v1-protocol firmware with `--legacy` because the v2 host
-  tools do not handshake with v1 firmware; a native v2
-  `ENTER_BOOTLOADER` reflash of that v0.4.0 image then succeeded
-  (bootloader `d`). The final mode 9 v0.4.0 image (5761 lines) was then
-  natively reflashed from the earlier v0.4.0 build. Users updating from
-  v0.2.0/v0.3.0 must use `--legacy` or stock `flashtnc.py` once.
+- The mode 9 v0.4.0 image (5761 lines) was natively reflashed with
+  `ENTER_BOOTLOADER` (5761/5761 lines, bootloader `d`).
 - Restoring stock v3.44 end to end was not run on hardware. The upstream
   stock hex is available from the flashtnc repository and the stock
   bootloader's `V` reply was verified.
-
-### Earlier bring-up checks (v0.2.0 mule, v0.3.0 mode 5/9)
-
-- v0.2.0 mule protocol checks: `info`/`status` capabilities `0x0000670e`,
-  19 metadata items, `send-hello` format 6 / rate 1200 /
-  `airtime_ticks=18048`; `tools/bench_exercise.py` passed identity
-  Accepted/Different, snapshot, LinkState Bob (1200/6/512 Configured),
-  key-only/Everyone addresses, TooLarge 513, 512-byte transmit, queue
-  fill and QueueFull, congestion false, cancel tag/address, close
-  ordering and one-outcome invariant. Those v0.2.0 capabilities included
-  the old local extension bits 13/14 superseded in v0.4.0.
-- v0.3.0 mode 5 and mode 9 images were flashed and verified for metadata
-  (22 items including RX offset and timing settings), mode 9 hello
-  airtime 55873 ticks at the 50 ms default preamble, 100 ms preamble
-  giving 60 bits and 58561 ticks, 512-byte mode 9 frame 467137 ticks at
-  the earlier 300 ms preamble (8.11 s airtime; 8.24 s wall-clock wait
-  with heartbeat alive), key-up 0 -> 100 ms adding about 98 ms before
-  `TRANSMITTED`, tail 20 -> 250 ms moving `CHANNEL_BUSY(false)` from
-  about 95 ms to 245 ms, and idle monitor showing no false channel-busy
-  edges after the DCD/energy split. Mode 5 default 50 ms hello airtime
-  was model-derived as 11681 ticks.
 - The AFSK audio waveform and receive path were verified in host
   simulation (1047 checks; `make direwolf-test` decodes the generated
   AFSK hello WAV), not captured on the hardware bench.
 
-### v0.4.0 standard-track protocol checks
+### Mode 9 v0.4.0 protocol checks
 
 On the mode 9 v0.4.0 image on `pi@radio3`:
 
@@ -200,16 +171,12 @@ On the mode 9 v0.4.0 image on `pi@radio3`:
   synthetic `DROPPED(LinkClosed)` for 0x55 and `CLOSED`, then completed
   protocol 2 `HELLO`/`HELLO_ACK`; a fresh send, `config` (management
   feature) and `close_session` (closed event observed) all worked.
-- The final mode 9 v0.4.0 image (5761 lines, SHA-256 above) was
-  natively reflashed and re-verified: `info` and `status` gave the same
-  protocol/capability/feature/metadata values, `send-hello` gave
-  `airtime_ticks=55873`, the 0xCC protocol-byte send/reconnect/close
-  check passed again, and `tools/bench_exercise.py` passed the address,
-  snapshot, TooLarge/QueueFull, congestion, cancel and close ordering
-  checks with the accepted-datagram outcome invariant satisfied.
-- v0.4.0 mode 5 and mule images were built and host-tested but not
-  separately re-flashed on hardware; the shared host layer changes are
-  identical and mode 9 hardware exercised them.
+- `tools/bench_exercise.py` passed the identity, snapshot, TooLarge and
+  QueueFull, congestion, cancel and close ordering checks with the
+  accepted-datagram outcome invariant satisfied.
+- The mode 5 and mule images were built and host-tested but not
+  separately re-flashed on hardware; they share the host layer exercised
+  on mode 9.
 
 ### Not yet verified on hardware
 
@@ -223,23 +190,3 @@ On the mode 9 v0.4.0 image on `pi@radio3`:
 - PTT electrical timing, PWM spectrum, Bessel filter response, 8-bit PWM
   quantisation and deviation calibration.
 - Measured QPSK RX CPU load and TX+RX coexistence on the target.
-
-### Defects found during bring-up and fixed
-
-- UART TX interrupt start: `U1TXIF` had been cleared at shutdown and never
-  re-set until `U1TXREG` was written; the TX ring now primes `U1TXREG`
-  with the first byte.
-- 8-bit copy loop in `handle_send` hung on datagrams of 256 bytes or more;
-  the loop index is now 16-bit.
-- Pulse deadline zero sentinel appeared active in the upper half of the
-  16-bit millisecond clock wrap, corrupting idle channel-busy/occupancy;
-  zero deadlines are now expired.
-- Receiver energy-busy chatter on idle noise flooded `CHANNEL_BUSY`;
-  DCD now drives channel-busy/DCD edges and DCD or energy drives
-  occupancy.
-- Protocol review fixes: repeated delimiter tolerance and parser reset,
-  Everyone cancel sentinel, event-ring outcome reservation and deferred
-  reliable requests, HDLC shared-flag buffer rebind, transmitted event at
-  audio end with exact airtime, short-frame RX, full ACK drain before
-  bootloader handoff, RX slot clearing on new session, closing request
-  handling, 32-bit queue order and occupancy clamps.
