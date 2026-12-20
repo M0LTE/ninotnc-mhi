@@ -14,9 +14,9 @@ single-mode images. Technical details are in `docs/design.md`,
   HDLC, AX.25, KISS, shared-flag HDLC rebind and AFSK loopback),
   `tests/test_wire.c` (COBS and wire framing), `tests/test_il2p.c` (5336
   checks against IL2P v0.6/M0LTE vectors and error cases),
-  `tests/test_ofdm.c` (584 checks for the M0LTE format 192 codec,
-  reference bit vectors, streaming receiver, reference waveform fixture and
-  limits), `tests/test_qpsk_tx.c` (138623 checks) and
+  `tests/test_ofdm.c` (592 checks for the M0LTE format 192 codec,
+  reference bit vectors, streaming receiver, reference and bench-capture
+  waveform fixtures and limits), `tests/test_qpsk_tx.c` (138623 checks) and
   `tests/test_qpsk_rx.c` (614 checks).
 - `make image-test`: `tools/verify_image.py`, `tests/test_image.py` (13
   checks on the built hex, bootloader bytes, signature line, config words
@@ -261,14 +261,61 @@ stock bootloader:
   `Transmitted ... format=192 rate_bps=1273 airtime_ticks=108979` (43
   symbols of 528 samples at 12 kHz, resampled 24/5 to the 57.604 kHz board
   clock, about 1.892 s).
-- The board was left running the v0.6.0 image. Hardware audio loopback,
-  ADC receive, occupied-bandwidth/crest/level measurements and over-air
-  tests with `M0LTE.OfdmFm` are not yet possible because no audio
-  interface is attached.
+- The board was left running the v0.6.0 image. A capture-only USB
+  microphone rig was then attached to the board's audio output and the
+  transmitter audio path was checked (see the bench audio capture section
+  below). Hardware audio injection/ADC receive, bidirectional loopback,
+  calibrated level measurements and over-air tests with `M0LTE.OfdmFm`
+  remain pending a bidirectional audio interface.
 
 The earlier v0.5.0 custom-format prototype (IL2P+CRC payload, two repeated
 header symbols) was flashed and exercised before this format; it was
 superseded by the format 192 codec and is not an interoperability target.
+
+### Bench audio capture of OFDM-FM v0.6.0 (capture-only USB microphone)
+
+On 2026-12-20 a hastily arranged capture-only USB microphone rig was
+plugged into `pi@radio3` and wired to capture the NinoTNC audio output.
+The device appeared as ALSA card 1, `Generic USB Microphone` (USB
+2034:0105), capture only, 48 kHz stereo/mono S16_LE, microphone capture
+gain 93% (+10.5 dB). Recordings were made with `arecord -D plughw:1,0 -f
+S16_LE -r 48000 -c 1` while the v0.6.0 board transmitted through MHI.
+Levels are relative to this microphone path and are not calibrated in
+volts, deviation or FM deviation.
+
+- Noise floor after removing the microphone's -131 LSB DC offset: AC RMS
+  16.8 LSB (-65.8 dBFS). Captured OFDM burst AC RMS 149.9 LSB (-46.8
+  dBFS), peak 552 LSB (-35.5 dBFS), crest 11.1 dB; no clipping.
+- Burst 5, a 23-byte datagram to `QSO` with a For item (protocol `0xCC`),
+  was recorded and decimated 4x from 48 kHz to the 12 kHz representation.
+  The firmware receiver decoded it as from key `3ccb0a96`, for key
+  `f2285d71`, protocol `0xCC`, addressing `ForAddressNotYetLocated`, all
+  23 bytes. A trimmed 12 kHz copy of this capture is committed as
+  `tests/fixtures/m0_bench_capture_12k.raw` and tested by
+  `tests/test_ofdm.c`.
+- Bursts 6 and 7, queued back to back to Everyone (protocols `0x11` and
+  `0x22`, 12 and 18 bytes, burst 6 then burst 7), were captured in one
+  recording; the receiver decoded both. Active audio spans measured
+  1.81 s each (41 active symbols, expected 1.804 s) with a 105 ms gap
+  between active portions (expected about 110 ms from the MHI event tick
+  difference, including the 88 ms silent lead).
+- Per-symbol comparison against the ideal host format 192 waveform gave
+  correlation mean 0.984 (min 0.966, max 0.994), with aligned residual RMS
+  27.4 against 151.1 signal RMS (14.8 dB SNR). Measured timing drift was
+  -171.6 ppm across the burst (about -0.09 samples per 528-sample symbol
+  at 12 kHz, 3.7 samples over the 41 active symbols), absorbed by the
+  16-sample cyclic prefix and decoded without tracking.
+- Noise-subtracted 99% occupied bandwidth measured 1.75 kHz (edges about
+  199 to 1945 Hz) against 1.54 kHz for the ideal reference through the
+  same Welch measurement; 97.9% of energy was at or below 1500 Hz against
+  98.7% for the ideal waveform. No out-of-band signal or spurs stood above
+  the microphone noise floor in this uncalibrated capture.
+
+The USB microphone has no playback endpoint, so this checked the NinoTNC
+transmitter audio path and receiver decode only. Injecting audio into the
+NinoTNC ADC, host-to-modem audio receive testing and calibrated
+voltage/deviation/spectrum measurements still need a bidirectional audio
+interface.
 
 ## Web flasher validation
 

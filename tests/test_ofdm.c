@@ -239,6 +239,39 @@ static void test_reference_waveform_fixture(void)
           "fixture datagram mismatch");
 }
 
+static void test_hardware_capture_fixture(void)
+{
+    FILE *f = fopen("tests/fixtures/m0_bench_capture_12k.raw", "rb");
+    size_t got;
+    rx_capture_t cap;
+    int16_t fixture[M0_OFDM_BURST_SAMPLES];
+
+    CHECK(f != NULL, "could not open bench capture fixture");
+    if (f == NULL) {
+        return;
+    }
+    got = fread(fixture, sizeof(int16_t), M0_OFDM_BURST_SAMPLES, f);
+    fclose(f);
+    CHECK(got == M0_OFDM_BURST_SAMPLES, "bench fixture read %lu samples",
+          (unsigned long)got);
+    if (got != M0_OFDM_BURST_SAMPLES) {
+        return;
+    }
+    decode_samples(fixture, M0_OFDM_BURST_SAMPLES, &cap);
+    CHECK(cap.count == 1, "bench capture frame count %d", cap.count);
+    CHECK(cap.from_key == 0x3ccb0a96ul, "bench capture from key %08lx",
+          (unsigned long)cap.from_key);
+    CHECK(cap.for_key == 0xf2285d71ul && cap.has_for == 1u,
+          "bench capture for key %08lx", (unsigned long)cap.for_key);
+    CHECK(cap.protocol == 0xCCu, "bench capture protocol %02x",
+          (unsigned)cap.protocol);
+    CHECK(cap.addressing == 2u, "bench capture addressing %u",
+          (unsigned)cap.addressing);
+    CHECK(cap.len == 23u &&
+          memcmp(cap.data, "0123456789abcdefghijklm", 23u) == 0,
+          "bench capture datagram mismatch");
+}
+
 static void test_limits(void)
 {
     m0_tx_t tx;
@@ -279,6 +312,7 @@ int main(void)
     test_roundtrip_to_everyone();
     test_roundtrip_to_one();
     test_reference_waveform_fixture();
+    test_hardware_capture_fixture();
     test_limits();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
