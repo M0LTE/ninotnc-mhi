@@ -127,6 +127,8 @@ Two single-mode image families exercise the same board hardware:
 The host interface is the native binary protocol, not KISS;
 see `docs/design.md`, the MHI wire protocol in `packet-net/modem-host`
 (`docs/wire-format.md`) and `docs/mode-5-9.md`.
-The analog chain was analysed from the schematic and stock firmware; its
-measured RF/audio performance (PWM spurs, deviation, filter response) has
-not been characterised on the bench yet.
+The analog chain was analysed from the schematic and stock firmware.
+Capture-only TX audio measurements (levels, crest and 99% OBW for all four
+images through the microphone rig) are in `docs/validation.md`; calibrated
+voltage/deviation, PWM spurs and the Bessel filter response still need a
+calibrated audio interface.

@@ -105,8 +105,10 @@ channel-busy and occupancy time.
   sine table indexed by the top 10 bits. Increments are 111848107 (1500
   Hz) and 123032917 (1650 Hz) at nominal 57600 Hz.
 - The output sample is int16 full scale (32767 = 1.0). Firmware maps it to
-  PWM as `BOARD_PWM_MID + (sample * 125 >> 15)`, clamping to the PWM
-  period; the stock 4th-order 8.16 kHz Bessel filter follows.
+  PWM as `pwm_duty_scaled(sample, 156)`, which maps the worst-case 0.8
+  int16 envelope (26214 counts) to the common +/-125-count peak deviation
+  around `BOARD_PWM_MID` = 128 (duty 3..253) for all firmware modes; the
+  stock 4th-order 8.16 kHz Bessel filter follows.
 - For N symbols the engine emits `(N + 15) * samples_per_symbol + 1`
   samples, flushing the RRC pulse through the +16 symbol tail. The
   firmware records the last audio sample tick, raises `TRANSMITTED`, then

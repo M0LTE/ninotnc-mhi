@@ -21,7 +21,7 @@ make qpsk-rx-oracle      # host QPSK RX against pdn-soundmodem fixtures
 
 Outputs:
 
-- `firmware/build/N9600A-native-v0.4.0.hex` (mule, 2386 lines)
+- `firmware/build/N9600A-native-v0.4.0.hex` (mule, 2394 lines)
 - `firmware/build/app.elf`, `app.hex`, `app.map` (application only)
 
 Single-mode QPSK images are selected at build time:
@@ -31,8 +31,8 @@ make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode9 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode5 firmware
 ```
 
-They produce `firmware/build/N9600A-mode9-v0.4.0.hex` (5762 lines) and
-`firmware/build/N9600A-mode5-v0.4.0.hex` (5763 lines); prebuilt copies are
+They produce `firmware/build/N9600A-mode9-v0.4.0.hex` (5771 lines) and
+`firmware/build/N9600A-mode5-v0.4.0.hex` (5772 lines); prebuilt copies are
 in `prebuilt/`. The default `MODE` is `mule`; switching modes forces a
 rebuild through `firmware/build/.mode-*`.
 
@@ -86,7 +86,7 @@ Expected:
 - bootloader entered and answers `K` (or a `V` probe fallback if `K` is
   missed)
 - bootloader version `d` (v3.44 256GP)
-- expected number of hex lines accepted (2386 mule, 5762 mode 9, 5763 mode 5 and
+- expected number of hex lines accepted (2394 mule, 5771 mode 9, 5772 mode 5 and
   4191 OFDM in the final prebuilt images)
 - `Z` / firmware update successful; the TNC resets and the PKT LED (D4)
   blinks once for about 250 ms.

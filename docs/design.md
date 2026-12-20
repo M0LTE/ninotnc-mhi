@@ -238,8 +238,10 @@ and PTT high, transmits each bit at 48 samples per bit using 32-bit
 phase accumulators into a 256-entry signed sine table with NRZI tone
 changes (`mark 1200 Hz`, `space 2200 Hz`), and holds PTT for
 `tx_tail_ms` before dropping it. PWM is
-`OC1R = 128 + (sample * 100 >> 7)` on RB10 and passes through the stock
-4th-order 8.16 kHz Bessel filter. There is no CSMA.
+`pwm_duty_scaled(sample, 32252)` on RB10 (the +/-127 sine table mapped to
+the common +/-125-count peak deviation around `BOARD_PWM_MID` = 128) and
+passes through the stock 4th-order 8.16 kHz Bessel filter. There is no
+CSMA.
 
 The audio start and end ticks are captured around the bit stream; the
 main loop raises `TRANSMITTED` when `TX_BITS` ends (during `TX_TAIL`)
@@ -298,7 +300,9 @@ TX:
    non-zero protocol adds the 2-byte profile wrapper, first failing at
    410 ms mode 5 and 2455 ms mode 9).
 3. `qpsk_tx_init()` loads the modulator state and maps its int16 output
-   to PWM with `BOARD_PWM_MID + (sample * 125 >> 15)`. After the
+   to PWM with `pwm_duty_scaled(sample, 156)`, putting the worst-case
+   0.8-full-scale shaped envelope (26214 counts) at the common +/-125
+   peak deviation. After the
    configured silent `tx_keyup_ms` lead, the Timer3 ISR calls
    `qpsk_tx_next()` once per 57.604 kHz tick. `TX_TAIL` holds PTT for
    `tx_tail_ms`.

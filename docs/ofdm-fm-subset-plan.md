@@ -288,7 +288,7 @@ fixed-format subset and is the interoperability target.
   message array and demod workspace) or the TX codeword plus two 528-sample
   ISR slots. `m0_ofdm.c` encodes directly into the codeword, computes LDPC
   rows without a separate lambda array and reads a flash interleaver map.
-  The v0.6.0 map reports 45450 bytes program memory, 23634 bytes static
+  The v0.6.0 map reports 45513 bytes program memory, 23634 bytes static
   data and 5038 bytes stack headroom; `MODE=ofdm` compiles out AFSK, HDLC
   and QPSK/IL2P engines. Max host datagram is 23 bytes for an addressed
   For-item burst (29 bytes to Everyone without For, 27 bytes for a to-one

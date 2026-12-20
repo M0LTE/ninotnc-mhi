@@ -126,10 +126,10 @@ Prebuilt images (byte-identical to the `make` outputs):
 
 | Image | Hex lines | Application bytes | SHA-256 |
 |---|---:|---:|---|
-| `prebuilt/N9600A-native-v0.4.0.hex` | 2386 | 23768 | `4c553274f7a0b897edff67138ba59655faa6e8b46ff5fab29fa1223520acb6d2` |
-| `prebuilt/N9600A-mode5-v0.4.0.hex` | 5763 | 77788 | `b55a78fad3ed230a4d75bc7ff0d407922f7b4951610048b6d274f0ca57bc6b5e` |
-| `prebuilt/N9600A-mode9-v0.4.0.hex` | 5762 | 77768 | `5999fb7256f1afdb201bb3d939cf421b2c1fd3cc7bcd6770f50edf566c5129cb` |
-| `prebuilt/N9600A-ofdm-v0.6.0.hex` | 4728 | 61244 | `26c405d9fa9f3b69f53fdb972b5ab9b40fbf7264bb2dd73aeb78fd2c4cbfa6dc` |
+| `prebuilt/N9600A-native-v0.4.0.hex` | 2394 | 23908 | `df102e5962b7f46ca7f1a6b3b9a781afee24eed8ed94e0785a24aa1a51a38b8b` |
+| `prebuilt/N9600A-mode5-v0.4.0.hex` | 5772 | 77940 | `e9b20ff2fc9c0920c409bdb14bf8d014540078b63b68b126e44f26b78075a259` |
+| `prebuilt/N9600A-mode9-v0.4.0.hex` | 5771 | 77920 | `a7ae294172ef7a2571b076736ddb510b395ecf4dda6870e7449afba4c45db6e9` |
+| `prebuilt/N9600A-ofdm-v0.6.0.hex` | 4733 | 61328 | `236a6e9b69318387c9d51d57ef9e0a1a7a3d1d19b5445022ba26a2beb66f8bcb` |
 
 ### Flashing
 
@@ -242,8 +242,8 @@ header symbols, 32 payload symbols):
 
 ### OFDM-FM v0.6.0 image
 
-The fixed format 192 single-mode image was built (`MODE=ofdm`, 4728 hex
-lines, 61244 application bytes in the hex, 45450 bytes program memory,
+The fixed format 192 single-mode image was built (`MODE=ofdm`, 4733 hex
+lines, 61328 application bytes in the hex, 45513 bytes program memory,
 23634 bytes static data and 5038 bytes stack headroom per the linker map)
 and flashed on `pi@radio3` from v0.5.0 through the web flasher core and
 stock bootloader:
@@ -284,32 +284,35 @@ Levels are relative to this microphone path and are not calibrated in
 volts, deviation or FM deviation.
 
 - Noise floor after removing the microphone's -131 LSB DC offset: AC RMS
-  16.8 LSB (-65.8 dBFS). Captured OFDM burst AC RMS 149.9 LSB (-46.8
-  dBFS), peak 552 LSB (-35.5 dBFS), crest 11.1 dB; no clipping.
-- Burst 5, a 23-byte datagram to `QSO` with a For item (protocol `0xCC`),
+  17.3 LSB (-65.5 dBFS). With the final PWM gain, captured OFDM burst AC
+  RMS 1156 LSB (-29.1 dBFS), peak 2752 LSB (-21.5 dBFS), crest 7.5 dB;
+  the waveform is peak-limited at its reference drive ceiling by the PWM
+  scaling, while the microphone and capture do not clip.
+- Burst 1, a 23-byte datagram to `QSO` with a For item (protocol `0xCC`),
   was recorded and decimated 4x from 48 kHz to the 12 kHz representation.
   The firmware receiver decoded it as from key `3ccb0a96`, for key
   `f2285d71`, protocol `0xCC`, addressing `ForAddressNotYetLocated`, all
   23 bytes. A trimmed 12 kHz copy of this capture is committed as
   `tests/fixtures/m0_bench_capture_12k.raw` and tested by
   `tests/test_ofdm.c`.
-- Bursts 6 and 7, queued back to back to Everyone (protocols `0x11` and
-  `0x22`, 12 and 18 bytes, burst 6 then burst 7), were captured in one
-  recording; the receiver decoded both. Active audio spans measured
-  1.81 s each (41 active symbols, expected 1.804 s) with a 105 ms gap
-  between active portions (expected about 110 ms from the MHI event tick
-  difference, including the 88 ms silent lead).
-- Per-symbol comparison against the ideal host format 192 waveform gave
-  correlation mean 0.984 (min 0.966, max 0.994), with aligned residual RMS
-  27.4 against 151.1 signal RMS (14.8 dB SNR). Measured timing drift was
-  -171.6 ppm across the burst (about -0.09 samples per 528-sample symbol
-  at 12 kHz, 3.7 samples over the 41 active symbols), absorbed by the
-  16-sample cyclic prefix and decoded without tracking.
-- Noise-subtracted 99% occupied bandwidth measured 1.75 kHz (edges about
-  199 to 1945 Hz) against 1.54 kHz for the ideal reference through the
-  same Welch measurement; 97.9% of energy was at or below 1500 Hz against
-  98.7% for the ideal waveform. No out-of-band signal or spurs stood above
-  the microphone noise floor in this uncalibrated capture.
+- Bursts 2 and 3, queued back to back to Everyone (protocols `0x11` and
+  `0x22`, 12 and 18 bytes), were captured in one recording; the receiver
+  decoded both. Active audio spans measured 1.81 s each (41 active
+  symbols, expected 1.804 s) with a 105 ms gap between active portions
+  (expected about 110 ms from the MHI event tick difference, including the
+  88 ms silent lead).
+- Per-symbol comparison against the expected gain-limited host format 192
+  waveform gave correlation mean 0.989 (min 0.967, max 0.999), with aligned
+  residual RMS 172.9 against 1143.2 signal RMS (16.4 dB SNR). The earlier
+  gain-independent capture measured a timing drift of -171.6 ppm across
+  the burst (about -0.09 samples per 528-sample symbol at 12 kHz, 3.7
+  samples over the 41 active symbols), absorbed by the 16-sample cyclic
+  prefix and decoded without tracking.
+- Noise-subtracted 99% occupied bandwidth measured 1.39 kHz (edges about
+  199 to 1594 Hz), down from 1.75 kHz before gain normalisation (edges to
+  1945 Hz): the earlier width was largely PWM quantisation noise. No
+  out-of-band signal or spurs stood above the microphone noise floor in
+  this uncalibrated capture.
 
 The USB microphone has no playback endpoint, so this checked the NinoTNC
 transmitter audio path and receiver decode only. Injecting audio into the
@@ -336,10 +339,10 @@ used for the 57.6 kHz host WAVs above.
 
 | Image / mode | MHI format | Decode | Burst AC RMS (dBFS) | Peak (LSB) | Crest | 99% OBW (edges) |
 |---|---:|---|---:|---:|---:|---|
-| Mule, 1200 AFSK | 6 | `afsk1200`, FCS ok | 1384 (-27.5) | 2038 | 3.4 dB | 2320 Hz (562.5..2882.8 Hz) |
-| Mode 9, 600 bit/s QPSK | 9 | `qpsk600`, IL2P+CRC ok | 870 (-31.5) | 1860 | 6.6 dB | 351.6 Hz (1324.2..1675.8 Hz) |
-| Mode 5, 3600 bit/s QPSK | 5 | `qpsk3600`, IL2P+CRC ok | 760 (-32.7) | 1732 | 7.1 dB | 1992 Hz (644.5..2636.7 Hz) |
-| OFDM-FM v0.6.0, format 192 | 192 | firmware OFDM receiver | 153.5 (-46.6) | 553 | 11.1 dB | 1746 Hz (199.2..1945.3 Hz) |
+| Mule, 1200 AFSK | 6 | `afsk1200`, FCS ok | 1741 (-25.5) | 2562 | 3.4 dB | 2332 Hz (562.5..2894.5 Hz) |
+| Mode 9, 600 bit/s QPSK | 9 | `qpsk600`, IL2P+CRC ok | 1086 (-29.6) | 2288 | 6.5 dB | 351.6 Hz (1324.2..1675.8 Hz) |
+| Mode 5, 3600 bit/s QPSK | 5 | `qpsk3600`, IL2P+CRC ok | 950 (-30.8) | 2152 | 7.1 dB | 1980 Hz (644.5..2625.0 Hz) |
+| OFDM-FM v0.6.0, format 192 | 192 | firmware OFDM receiver | 1156 (-29.1) | 2752 | 7.5 dB | 1394 Hz (199.2..1593.8 Hz) |
 
 - **The 600 bit/s implemented mode is mode 9, 300-baud QPSK, not BPSK.**
   Its measured 99% OBW is 351.6 Hz, matching the 351.56 Hz synthetic
@@ -347,19 +350,33 @@ used for the 57.6 kHz host WAVs above.
   requirement. No 600 bit/s BPSK mode is
   implemented in these images; NinoTNC's 300 bit/s BPSK mode 8 has no
   image here.
-- Mode 5 measures 1992 Hz with the 4096-point FFT and 1968.8 Hz with a
-  2048-point FFT, consistent with the 1968.75 Hz synthetic result and well
-  inside the 3 kHz FM voice-channel target. The mule measures 2320 Hz,
+- Mode 5 measures 1980 Hz with the 4096-point FFT (1992 Hz before gain
+  normalisation), consistent with the 1968.75 Hz synthetic result and well
+  inside the 3 kHz FM voice-channel target. The mule measures 2332 Hz,
   with its Bell 202 tones and HDLC transitions inside a 3 kHz voice
   channel.
-- **OFDM-FM output level is low.** Its burst AC RMS (153.5 LSB) is about
-  15 dB below mode 9 and 19 dB below the mule, and its peak occupies only
-  about 1.7% of full scale into the 8-bit PWM. The resulting quantisation
-  noise and slight spectral widening show in the 1746 Hz OBW and the
-  14.8 dB aligned SNR of the OFDM waveform comparison above. The OFDM PWM
-  gain (`v * 375 >> 15`) is the place to address this; the format 192 raw
-  waveform peaks at 2445 of 32767, so there is headroom to raise it without
-  clipping the PWM range.
+- These are the recaptured levels after the PWM gain normalisation below.
+  Peaks now span 2152 to 2752 LSB (within about 2 dB) and RMS 950 to 1741
+  LSB; the RMS spread is the modes' own crest-factor difference (3.4 dB
+  mule, 6.5 to 7.1 dB QPSK, 7.5 dB peak-limited OFDM). Every captured
+  burst still decoded and all OBWs stayed inside their limits.
+- **PWM transmit gain normalisation.** The earlier captures showed
+  OFDM-FM about 15 dB below mode 9 and using only about 1.7% of the PWM
+  range (peak deviation 33 counts). All modes now go through one
+  `pwm_duty_scaled()` mapping clamped to a common peak deviation of 125
+  counts around `BOARD_PWM_MID` = 128 (duty 3..253, two counts to each
+  rail): mule gain 32252 Q15 maps the +/-127 sine table to +/-125 counts;
+  QPSK gain 156 maps the qpsk_tx worst-case 0.8 int16 envelope (26214) to
+  +/-125 counts; OFDM gain 2904 maps the format 192 reference drive (RMS
+  -6.8 dBFS, 0.95 FS peak limit) so the peak limit is +/-125 counts, with
+  larger peaks clipped as in the reference renderer. After rebuilding
+  all four images, OFDM burst RMS rose from 153.5 to 1156 LSB (+17.5 dB),
+  peak from 553 to 2752 LSB, crest from 11.1 to 7.5 dB, OBW from 1746 to
+  1394 Hz and aligned SNR from 14.8 to 16.4 dB; mode 9 RMS rose from 870
+  to 1086 LSB and peak from 1860 to 2288 LSB; mode 5 RMS from 760 to 950
+  and peak from 1732 to 2152; mule RMS from 1384 to 1741 and peak from
+  2038 to 2562. The prebuilt images and the bench-capture fixture were
+  rebuilt from this source.
 - The board was restored to `N9600A-ofdm-v0.6.0.hex` after the mode 5/9
   captures and answered `info` as firmware 0.6.0.
 

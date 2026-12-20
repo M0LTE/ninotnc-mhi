@@ -105,8 +105,19 @@
 #define APP_NINO_MODE_NUMBER APP_FORMAT_ID
 #endif
 
-/* PWM audio deviation around mid-scale (BOARD_PWM_MID +/- about 100). */
-#define TX_AMPLITUDE 100
+/* PWM audio output scaling. All modes share the same peak deviation of
+ * 125 counts around BOARD_PWM_MID (128), leaving two counts to each rail
+ * of the 8-bit PWM (0..255). Each gain is in counts per full-scale sample
+ * in Q15 form:
+ * - mule: sine table full scale +/-127 -> 125 counts (32252/32768);
+ * - mode 5/9: qpsk_tx worst-case 0.8 int16 envelope (26214) -> 125 counts;
+ * - OFDM: format 192 reference drive (RMS -6.8 dBFS, 0.95 FS peak limit)
+ *   mapped so the peak limit is 125 counts and larger peaks clip there,
+ *   matching the reference renderer. */
+#define PWM_PEAK_DEVIATION 125
+#define PWM_MULE_GAIN 32252l
+#define PWM_QPSK_GAIN 156l
+#define PWM_OFDM_GAIN 2904l
 
 /* Host/UART rings. */
 #define URX_RING_SIZE 1024u
@@ -1962,6 +1973,23 @@ static void host_pump_tx(void)
     }
 }
 
+static uint16_t pwm_duty_scaled(int32_t sample, int32_t gain_q15)
+{
+    int32_t dev;
+
+    if (sample >= 0) {
+        dev = (sample * gain_q15 + 16384l) >> 15;
+    } else {
+        dev = -(((-sample) * gain_q15 + 16384l) >> 15);
+    }
+    if (dev > PWM_PEAK_DEVIATION) {
+        dev = PWM_PEAK_DEVIATION;
+    } else if (dev < -PWM_PEAK_DEVIATION) {
+        dev = -PWM_PEAK_DEVIATION;
+    }
+    return (uint16_t)((int32_t)BOARD_PWM_MID + dev);
+}
+
 static uint32_t ms_to_samples(uint16_t ms)
 {
     return ((uint32_t)ms * 576ul) / 10ul;
@@ -2768,8 +2796,7 @@ void __attribute__((interrupt, no_auto_psv)) _T3Interrupt(void)
             g_tx_bit_idx++;
         }
         s = afsk_mod_sample(&g_tx_mod, g_tx_tone);
-        duty = (uint16_t)((int16_t)BOARD_PWM_MID +
-                          (((int16_t)s * TX_AMPLITUDE) >> 7));
+        duty = pwm_duty_scaled((int32_t)s, PWM_MULE_GAIN);
         g_tx_bit_phase++;
         if (g_tx_bit_phase >= AFSK_SAMPLES_PER_BIT) {
             g_tx_bit_phase = 0u;
@@ -2782,7 +2809,6 @@ void __attribute__((interrupt, no_auto_psv)) _T3Interrupt(void)
             int16_t cur;
             int16_t next;
             int32_t v;
-            int32_t d;
 
             if (!g_ofdm_tx_active) {
                 g_tx_state = TX_TAIL;
@@ -2800,13 +2826,7 @@ void __attribute__((interrupt, no_auto_psv)) _T3Interrupt(void)
                 g_ofdm_tx_underruns++;
             }
             v = (int32_t)cur + ((((int32_t)next - (int32_t)cur) * (int32_t)g_ofdm_tx_phase) / 24);
-            d = (int32_t)BOARD_PWM_MID + ((v * 375L) >> 15);
-            if (d < 0) {
-                d = 0;
-            } else if (d > (int32_t)BOARD_PWM_PERIOD) {
-                d = (int32_t)BOARD_PWM_PERIOD;
-            }
-            duty = (uint16_t)d;
+            duty = pwm_duty_scaled(v, PWM_OFDM_GAIN);
             g_ofdm_tx_phase = (uint8_t)(g_ofdm_tx_phase + 5u);
             if (g_ofdm_tx_phase >= 24u) {
                 g_ofdm_tx_phase = (uint8_t)(g_ofdm_tx_phase - 24u);
@@ -2837,14 +2857,7 @@ void __attribute__((interrupt, no_auto_psv)) _T3Interrupt(void)
         {
             int16_t ps;
             if (qpsk_tx_next(&g_qpsk_tx, &ps) == 1) {
-                int32_t d = (int32_t)BOARD_PWM_MID +
-                            (((int32_t)ps * 125L) >> 15);
-                if (d < 0) {
-                    d = 0;
-                } else if (d > (int32_t)BOARD_PWM_PERIOD) {
-                    d = (int32_t)BOARD_PWM_PERIOD;
-                }
-                duty = (uint16_t)d;
+                duty = pwm_duty_scaled((int32_t)ps, PWM_QPSK_GAIN);
             } else {
                 g_tx_state = TX_TAIL;
                 g_tx_count = g_tx_tail_samples;
