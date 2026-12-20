@@ -6,13 +6,13 @@ the host interface and modem application.
 
 v0.2.0 is a working plain-profile modem: a **1200 baud AFSK AX.25**
 protocol mule behind the native binary host interface defined in
-[docs/host-wire-format.md](docs/host-wire-format.md). It implements the
-Packet.ModemHost contract over USB serial with framing, reliable delivery,
-metadata, queues and events, and has no KISS in the host API. The next
-wave adds NinoTNC mode 5 (3600 bit/s QPSK for FM) and mode 9 (600 bit/s
-QPSK for 40 m NVIS SSB), both IL2P+CRC, as single-mode images; see
-[docs/adr/](docs/adr/README.md) and
-[docs/research/host-contract-and-ofdm-fm-feasibility.md](docs/research/host-contract-and-ofdm-fm-feasibility.md).
+[docs/host-wire-format.md](docs/host-wire-format.md). v0.3.0 adds
+single-mode images for NinoTNC **mode 5** (3600 bit/s QPSK for FM) and
+**mode 9** (600 bit/s QPSK for 40 m NVIS SSB inside a 500 Hz chunk), both
+IL2P+CRC with fixed-point QPSK transmit and receive, the same native host
+protocol and no KISS in the host API. See [docs/adr/](docs/adr/README.md),
+[docs/research/mode-5-9-psk-waveform.md](docs/research/mode-5-9-psk-waveform.md)
+and [docs/mode-5-9-validation.md](docs/mode-5-9-validation.md).
 
 The baseline schematic is the published
 [2020-11-21 N9600A4r2 schematic](https://wiki.oarc.uk/_media/packet:2020-11-21-ninotnc-n9600a4r2-sch.pdf).
@@ -25,12 +25,13 @@ Current work and continuation notes are in [docs/status.md](docs/status.md).
 | Item | Result |
 |---|---|
 | Schematic pin/peripheral analysis | done, cross-checked against stock v3.44 PPS and GPIO setup |
-| Firmware builds with XC16 v2.10 | yes, -O2; 22632 bytes of application code |
-| Host modem simulation (`make host-test`) | 1047 AFSK checks, wire codec tests, 5336 IL2P checks and 138623 QPSK TX checks pass |
-| Flashable image (`make firmware`) | generated: app + stock bootloader + config, 2315 hex lines |
+| Firmware builds with XC16 v2.10 | yes, -O2; mule 22636 bytes, mode 5/9 images about 76.3 KB of application code and tables |
+| Host modem simulation (`make host-test`) | 1047 AFSK checks, wire codec tests, 5336 IL2P checks, 138623 QPSK TX checks and 614 QPSK RX checks pass |
+| pdn-soundmodem QPSK oracle | mode 9/5 TX WAVs decode with IL2P+CRC; mode 9 99% OBW 351.6 Hz, mode 5 1.87 kHz; RX decodes pdn 10/10, QtSM 10/10, stock NinoTNC 6/6 and 3/3, demo 1/1 |
+| Flashable images | mule v0.2.0 (2315 hex lines) and mode 5/9 v0.3.0 (5670/5669 lines); prebuilt copies committed |
 | Bootloader compatibility checks | exact `flashtnc.py` 256GP fingerprint line, stock bootloader bytes, config words, IVT/reset checks pass |
-| Host library and flasher | `tools/ninotnc_host.py`, `tools/ninotnc_flash.py`; 32 Python tests pass |
-| Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; native handshake, metadata, send, queue, cancel, snapshot, close and native/legacy reflash verified; see [docs/bench-log.md](docs/bench-log.md) |
+| Host library and flasher | `tools/ninotnc_host.py`, `tools/ninotnc_flash.py`; 33 Python tests pass |
+| Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; mule protocol suite, mode 5/9 metadata and transmit timing, native and legacy reflash verified; audio RX/closed loop awaits a sound card or radio; see [docs/bench-log.md](docs/bench-log.md) |
 
 ## What it does
 
@@ -55,14 +56,24 @@ Current work and continuation notes are in [docs/status.md](docs/status.md).
   scanner remains so stock `flashtnc.py` still works as a recovery path.
 - **Metadata**: firmware name/version, board/MCU, mode description, DIP
   switch nibble, PTT state and uptime.
-- **Prebuilt**: `prebuilt/N9600A-native-v0.2.0.hex` is ready to flash and
-  byte-identical to `make firmware`; `prebuilt/hello-world.wav` is a
-  decodable 1200 baud AFSK recording generated from the same modem code.
+- **Mode 5 and mode 9 images (v0.3.0)**: host datagrams are whole AX.25
+  frames without FCS; the modem applies IL2P+CRC framing and fixed-point
+  QPSK modulation (mode 9: 300 baud, 1500 Hz carrier, roll-off 0.35,
+  500 Hz chunk, OBW 351.6 Hz measured; mode 5: 1800 baud, 1650 Hz carrier,
+  roll-off 0.25, OBW 1.87 kHz). RX is a fixed-point differential receiver
+  feeding the IL2P deframer; metadata reports mode parameters and tracked
+  RX carrier offset.
+- **Prebuilt**: `prebuilt/N9600A-native-v0.2.0.hex`,
+  `prebuilt/N9600A-mode5-v0.3.0.hex` and
+  `prebuilt/N9600A-mode9-v0.3.0.hex` are ready to flash and byte-identical
+  to their `make` outputs; `prebuilt/hello-world.wav` is a decodable
+  1200 baud AFSK recording generated from the same modem code.
 
-Not implemented in v0.2.0: KISS on the host port, CSMA, IL2P+CRC, modes 5
-and 9 PSK, multi-mode operation, digipeating, connected-mode AX.25 (host
-side), sampling the TX delay pot RV2, and SW2 TEST TX. See
-[docs/design.md](docs/design.md) for the full design and limits.
+Not implemented: KISS on the host port, CSMA, multi-mode operation in one
+image, digipeating, connected-mode AX.25 (host side), sampling the TX
+delay pot RV2, SW2 TEST TX, an equaliser or timing diversity in the QPSK
+receiver, and hardware audio measurement. See [docs/design.md](docs/design.md)
+for the full design and limits.
 
 ## Quick start
 
@@ -87,9 +98,10 @@ make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode5 firmware
 
 They produce `firmware/build/N9600A-mode9-v0.3.0.hex` and
 `N9600A-mode5-v0.3.0.hex`, each with the same stock bootloader overlay and
-the same native host protocol. The QPSK transmit path is implemented and
-has been exercised on hardware; QPSK receive is being integrated, so
-these images do not yet decode audio.
+the same native host protocol. QPSK transmit and receive are integrated
+and host-validated against pdn-soundmodem, stock NinoTNC, QtSoundModem and
+demo WAV fixtures (`make qpsk-rx-oracle`); the hardware audio path and
+closed-loop interoperability still await a sound card or radio.
 
 `direwolf-test` decodes the generated `hello-world.wav` as
 `HELLO>CQ: hello world`; this independently checks the AFSK modulation,
@@ -137,7 +149,7 @@ outcomes and recovery notes are in [docs/bringup.md](docs/bringup.md).
 firmware/
   src/main.c, board.c/h, app.c/h     application and dsPIC peripherals
   src/host/                          native wire framing codec and constants
-  src/modem/                         portable AX.25, HDLC, AFSK, legacy KISS codec
+  src/modem/                         portable AX.25, HDLC, AFSK, IL2P+CRC, QPSK TX/RX
   linker/p33EP256GP502_app.gld       app capped below PC 0x029400
 bootloader/
   bootloader_256gp_v3.44.bin         stock v3.44 bootloader + config region

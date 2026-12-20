@@ -190,14 +190,18 @@ make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode5 firmware
 ```
 
 Flash the resulting `firmware/build/N9600A-mode9-v0.3.0.hex` or
-`N9600A-mode5-v0.3.0.hex` with the native flasher. `status` should report
-firmware 0.3.0, framing `IL2P+CRC`, the mode's bit/symbol rates, carrier
-and occupied bandwidth, and mode number 5 or 9. `send-hello` should raise
-`TRANSMITTED` with format 5/9, rate 3600/600, and airtime_ticks 26081 for
-mode 5 or 70081 for mode 9 (the 27-byte hello frame with 300 ms preamble
-and flushed RRC tail). These TX paths are implemented; QPSK receive is
-not yet wired into the images, so receive and closed-loop tests wait for
-that stage.
+`N9600A-mode5-v0.3.0.hex` (prebuilt copies are in `prebuilt/`) with the
+native flasher. `status` should report firmware 0.3.0, framing `IL2P+CRC`,
+the mode's bit/symbol rates, carrier and occupied bandwidth, an 18th
+metadata item `0x0200 rx_freq_offset`, and mode number 5 or 9.
+`send-hello` should raise `TRANSMITTED` with format 5/9, rate 3600/600,
+and airtime_ticks 26081 for mode 5 or 70081 for mode 9 (the 27-byte hello
+frame with 300 ms preamble and flushed RRC tail).
+
+The QPSK receiver is integrated and validated on host WAV fixtures (pdn,
+stock NinoTNC, QtSoundModem and demo recordings). A hardware RX audio test
+needs a sound card or second modem feeding DB9 RX; the current bench has
+none, so closed-loop audio and on-air checks remain open.
 
 ## 9. Scope reminders
 

@@ -355,6 +355,9 @@ IL2P+CRC framing (Type 0 with the RESERVED bit set, RS parity and
 Hamming-encoded CRC-16/X.25 trailer) instead of AX.25 HDLC/FCS. Airtime in
 `TRANSMITTED` covers the preamble, sync, IL2P bits and the flushed RRC
 tail; TXDELAY is carried as all-zero preamble bits rather than silent
-keyed lead. RX decoding in these images is still being integrated; the
-capability mask will stay unchanged unless a receiver-specific capability
-is genuinely added.
+keyed lead. RX uses the fixed-point QPSK demodulator plus the same IL2P+CRC
+deframer; valid frames raise `RECEIVED` with addressing Unknown and no
+from/for/quality fields, like the mule. Metadata key `0x0200` reports the
+last tracked RX carrier offset in 0.01 Hz units (i32) and is omitted by
+the mule. The capability mask stays unchanged unless a receiver-specific
+capability is genuinely added.

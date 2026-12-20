@@ -4,104 +4,95 @@ Updated: 2026-12-20.
 
 ## Current state
 
-- v0.2.0 native-host firmware is implemented, reviewed, flashed and
-  exercised on the physical N9600A4r2. It replaces KISS on UART1 with the
-  wire protocol in `docs/host-wire-format.md` and keeps the 1200 baud AFSK
-  AX.25 modem as the plain-profile protocol mule.
+- v0.2.0 native-host mule (1200 baud AFSK AX.25) is complete, committed,
+  flashed and exercised on the physical N9600A4r2.
+- v0.3.0 single-mode NinoTNC mode 5 (3600 bit/s QPSK, 1800 baud, 1650 Hz,
+  IL2P+CRC) and mode 9 (600 bit/s QPSK, 300 baud, 1500 Hz, IL2P+CRC,
+  500 Hz chunk) images are implemented with fixed-point QPSK TX and RX,
+  IL2P+CRC framing, the same native host protocol, mode metadata and
+  `0x0200 rx_freq_offset`. Both images have been flashed on the board and
+  their native protocol, metadata and transmit timing verified.
 - Tests: `make test` passes: 1047 AFSK/modem checks, C wire tests, 5336
-  IL2P+CRC checks, 138623 QPSK TX checks, image contract checks and 33
-  Python host/flasher tests.
-- Host tools: `tools/ninotnc_host.py` (standard-library library and CLI,
-  termios serial fallback when pyserial is absent),
-  `tools/ninotnc_flash.py` (native and `--legacy` bootloader entry),
-  `tools/bench_exercise.py` (live protocol exercise) and
-  `tests/test_ninotnc_host.py`.
-- Build command: `make XC16_BIN=/opt/microchip/xc16/v2.10/bin firmware`.
-- Artifacts: `firmware/build/N9600A-native-v0.2.0.hex` and byte-identical
-  `prebuilt/N9600A-native-v0.2.0.hex`: 2315 lines, 22632 bytes of
-  application code (hex addresses `0x0..0x59e3`), stock bootloader and
-  config overlaid. SHA-256
-  `bf6fe6af17907ffb6a7e42d45d7ea4bbfdbaa971b8d09501cd5b28cdfdb664f5`.
+  IL2P+CRC checks, 138623 QPSK TX checks, 614 QPSK RX checks, image
+  contract checks and 33 Python host/flasher tests. `make qpsk-rx-oracle`
+  passes the pdn, stock NinoTNC, QtSoundModem and demo fixtures (off-air
+  fixture XFAIL as documented).
+- Build commands: `make XC16_BIN=/opt/microchip/xc16/v2.10/bin firmware`
+  (mule v0.2.0), `MODE=mode5 firmware`, `MODE=mode9 firmware` (v0.3.0).
+- Prebuilt images: `prebuilt/N9600A-native-v0.2.0.hex` (SHA-256
+  `520b1df9...96`), `prebuilt/N9600A-mode5-v0.3.0.hex`
+  (`cdaa3c23...a0`), `prebuilt/N9600A-mode9-v0.3.0.hex`
+  (`cdde32f4...69`), each byte-identical to its `make` output and carrying
+  the stock bootloader and config.
 - ADRs 0001 to 0005 are recorded in `docs/adr/`. ADR 0001, 0002 and 0003
   are accepted; 0004 and 0005 are proposed.
 
-## Research and reusable cores
+## Documentation
 
-- `docs/research/mode-5-9-psk-waveform.md` is complete: exact mode 5/9
-  QPSK and IL2P+CRC framing details, local oracle vectors, dsPIC budgets
-  and a staged implementation plan.
-- Portable IL2P+CRC core (`firmware/src/modem/il2p.c/.h`) is implemented
-  with 5336 host checks passing: Type 0 TX with RESERVED bit set, Type 0
-  and Type 1 RX, Reed-Solomon, scrambler, Hamming CRC trailer, sync hunt
-  with 1-bit tolerance and complement, streaming deframer. Not yet wired
-  into firmware images.
-- Fixed-point QPSK TX modulator (`firmware/src/modem/qpsk_tx.c/.h`,
-  57600 Hz, RRC +/-16 symbols, mode 9 351.6 Hz 99% OBW, mode 5 1.87 kHz)
-  is implemented and decoded by pdn-soundmodem for both modes; see
-  `docs/mode-5-9-validation.md`.
-- Fixed-point QPSK TX is wired into compile-time single-mode v0.3.0
-  images (`make MODE=mode5 firmware`, `make MODE=mode9 firmware`):
-  IL2P+CRC encode, preamble/sync packing, GPSK TX sample generation in the
-  Timer3 ISR, mode metadata and host events. Both mode 5 and mode 9 images
-  have been flashed on the N9600A4r2 and their native protocol and
-  TRANSMITTED timing verified. RX in these images is still a placeholder
-  until the QPSK receiver is integrated.
-- Fixed-point QPSK RX is the active implementation task; oracle fixtures
-  are pdn, stock NinoTNC, QtSoundModem and off-air WAVs listed in the
-  research note.
+- `docs/host-wire-format.md`: native wire protocol and v0.3.0 mode image
+  metadata/behaviour.
+- `docs/design.md`: firmware design for mule and mode 5/9 images.
+- `docs/research/mode-5-9-psk-waveform.md`: waveform, IL2P+CRC and DSP
+  research from pdn-soundmodem and local sources.
+- `docs/mode-5-9-validation.md`: QPSK TX/RX host validation, pdn decode
+  results, OBW measurements, RX fixture table and sweeps.
+- `docs/bench-log.md`: hardware bring-up record, bugs found and all
+  flashing/protocol/transmit results.
+- `docs/bootloader.md`, `docs/bringup.md`: bootloader contract and bench
+  checklist.
 
 ## Hardware bench
 
-- The attached NinoTNC on `pi@radio3` at `/dev/ttyACM0` (MCP2221A) was
-  exercised with v0.2.0 and with the v0.3.0 mode 5 and mode 9 TX images.
-  Full evidence and commands are in `docs/bench-log.md`.
+- Attached NinoTNC on `pi@radio3` at `/dev/ttyACM0` (MCP2221A) is left
+  running the mode 5 v0.3.0 image. `/dev/ttyUSB0` is an unrelated CP2102;
+  do not touch it.
 - Verified on hardware: legacy flash from stock v3.44, native
-  `ENTER_BOOTLOADER` reflash, legacy `C0 0D 37 C0` recovery reflash,
-  handshake/capabilities/metadata, identity rules, send-hello transmit
-  event with exact 18048-tick airtime, link state/snapshot, key-only and
-  Everyone addresses, TooLarge, 512-byte datagram, 4-slot queue and
-  QueueFull, congestion false, cancel by tag and address, close ordering
-  and one-outcome-per-accepted-datagram.
-- `/dev/ttyUSB0` on `pi@radio3` is an unrelated CP2102; do not touch it.
-- No sound card and no radio are attached. The RX audio path, over-the-air
-  AFSK decode and stock restore flash are still untested on hardware.
-  Stock restore image is cached at `/tmp/ninotnc-bench/stock-v3.44.hex`
-  on radio3 and `/tmp/opencode/N9600A-v3-44.hex` locally.
-- Keep the stock bootloader intact. A board running stock firmware must
-  enter it through the legacy `C0 0D 37 C0` path (`--legacy` or stock
-  `flashtnc.py`); v0.2.0 boards can use the native `ENTER_BOOTLOADER`.
+  `ENTER_BOOTLOADER` reflash (with automatic V-probe fallback when the
+  bootloader ready K is missed), legacy `C0 0D 37 C0` recovery reflash,
+  mule protocol suite, identity/snapshot/key-only/Everyone/TooLarge/
+  queue/congestion/cancel/close invariants, and mode 5/9 metadata plus
+  `TRANSMITTED` timing (mode 9 hello 70081 ticks, 512-byte frame 467137
+  ticks; mode 5 hello 26081 ticks).
+- Not verified on hardware: ADC RX audio path, over-the-air AFSK or QPSK
+  decode, stock NinoTNC interoperability, PTT/audio spectrum, and a full
+  stock restore flash. A stock v3.44 restore hex is cached at
+  `/tmp/ninotnc-bench/stock-v3.44.hex` on radio3 and
+  `/tmp/opencode/N9600A-v3-44.hex` locally. A sound card or second modem
+  is needed for closed-loop audio tests.
 
-## Bugs found during bring-up (all fixed in the current image)
+## Known limitations
 
-- UART TX ring stalled on hardware because the TX ISR was never primed
-  after `U1TXIF` had been cleared; it now writes the first byte to
-  `U1TXREG` when enabling the interrupt from idle.
-- `handle_send` copied datagrams with an 8-bit loop index, hanging the
-  main loop (and resetting via watchdog) for datagrams of 256 bytes or
-  more; the index is now 16-bit and 512-byte datagrams pass.
-- Protocol review fixes in `app.c` and `hdlc.c`: repeated delimiter
-  tolerance and parser reset, Everyone cancel sentinel, event-ring
-  outcome reservation and reliable request deferral, HDLC shared-flag
-  buffer rebind, transmitted event at audio end with exact airtime,
-  FCS-valid frames from 3 bytes, full ACK drain before bootloader handoff,
-  RX slot clearing on new session, no ACK for requests while closing,
-  32-bit queue order, 16-bit demod energy snapshot, occupancy clamps and
-  suppression of busy/occupancy events while closing.
+- QPSK RX is single-branch, single timing phase, no equaliser and no
+  soft-erasure RS retry. The off-air TARPN beacon fixture needs 10-byte
+  correction (limit 8) and is XFAIL; pdn's 9-branch/7-phase receiver gets
+  6 corrections.
+- Mode 9 receiver offset tracking is tested to +/-35 Hz (stock tolerance
+  is about +/-13 Hz); mode 5 to +/-100 Hz. Sample clock error +/-1000 ppm
+  passes both.
+- The board runs at 57.604 kHz while the QPSK engines use nominal 57.6
+  kHz increments: +72 ppm, well inside tested tolerance.
+- QPSK TX output amplitude is fixed per mode (worst-case peak 0.8 FS);
+  8-bit PWM quantisation and the stock Bessel filter have not been
+  measured on hardware. Mode 9 host 99% OBW is 351.6 Hz against the 500 Hz
+  chunk limit.
+- `rx_freq_offset` metadata reflects the last tracker/seed value and can
+  be nonzero on idle noise before any burst.
 
 ## Next steps
 
-1. Finish and integrate fixed-point QPSK RX: mode 5 first for DSP
-   bring-up (on-frequency FM audio), then mode 9 with differential
-   detection and frequency-offset tracker (target at least +/-30 Hz).
-   Validate on the pdn, stock NinoTNC and QtSoundModem WAV fixtures listed
-   in the research note, then wire into the IL2P deframer and the mode 5/9
-   firmware images (ADC ISR sample path, DCD/occupancy, RECEIVED events,
-   rx frequency/quality metadata if available).
-2. Re-verify native protocol, events and host tools on the final mode 5
-   and mode 9 images once RX is wired in; restore or leave a complete
-   image on radio3 and optionally commit prebuilt mode 5/9 hex files.
-3. Host test tooling for the PSK modes (WAV encode/decode loop, OBW meter,
-   mode 9 chunk check) and closed-loop bench with stock NinoTNC once a
-   sound card is connected.
-4. Update docs and ADR statuses as mode 5/9 implementation lands; keep
-   this status file current for continuation.
+1. Connect a sound card or second modem to the bench NinoTNC: capture
+   mode 5/9 firmware TX audio for pdn decode and OBW/level/PTT checks, and
+   feed pdn/QtSoundModem stock and custom audio into DB9 RX to validate
+   the firmware RX path end to end. Test interoperability with stock
+   NinoTNC v3.44 in both directions and record evidence in
+   `docs/mode-5-9-validation.md` and `docs/bench-log.md`.
+2. Measure QPSK RX CPU load/ISR interaction and verify worst-case 512-byte
+   frames, continuous RX and TX/RX coexistence on the dsPIC. Optimise if
+   needed (e.g. RX ring budget, filter tables, main-loop scheduling).
+3. Optionally improve weak-signal/off-air RX (timing diversity, short
+   equaliser, soft-erasure RS, small frequency bank) if bench results
+   justify the RAM/CPU cost.
+4. Consider exposing RX quality in metadata (`0x0201`, 0.01 dB units) if a
+   suitable dB measure is derived from decision coherence; keep the
+   capability mask unchanged unless a capability is genuinely added.
+5. Keep prebuilt images, tests, and these docs updated as changes land.

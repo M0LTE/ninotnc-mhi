@@ -170,3 +170,32 @@ Timer3 ISR (one sample per 57.604 kHz tick).
 The audio waveform itself was not captured on hardware (no sound card or
 radio attached); host-side pdn-soundmodem decoding and OBW measurements
 for the same modulator are recorded in `docs/mode-5-9-validation.md`.
+
+
+## 2026-12-20: QPSK RX integrated into mode 9 and mode 5 images
+
+After host validation of `qpsk_rx.c` (614 checks and the pdn, stock
+NinoTNC, QtSoundModem and demo fixtures), the receiver was wired into the
+mode images: the ADC ISR pushes signed 16-bit samples into a 1024-sample
+ring, the main loop feeds up to 256 samples per pass to
+`qpsk_rx_push_sample`, CRC-valid IL2P frames enter the RX slots and raise
+`RECEIVED` events, DCD/energy-busy feed `CHANNEL_BUSY`, occupancy and the
+DCD LED, and `META_GET` adds `0x0200 rx_freq_offset` (i32, 0.01 Hz).
+
+- Mode 9 v0.3.0 with RX flashed through the native path (fallback V probe
+  because the ready K was missed again; 5669 lines in 52.4 s). `status`
+  reported 18 metadata items with mode 9 values and `rx_freq_offset`
+  reading 0 while idle. `send-hello` reported format 9 / 600 bps /
+  `airtime_ticks=70081`; a 512-byte datagram reported `airtime_ticks=467137`
+  after 8.24 s with the heartbeat session alive and a `CHANNEL_BUSY(true)`
+  event, showing the RX service loop and Timer3 TX ISR leave the main loop
+  responsive.
+- Mode 5 v0.3.0 with RX flashed the same way (5670 lines in 52.4 s).
+  `status` reported 18 metadata items with mode 5 values and an idle-noise
+  `rx_freq_offset` reading (86.68 Hz; the offset estimate is meaningful
+  only during a coherent burst). `send-hello` reported format 5 / 3600 bps
+  / `airtime_ticks=26081`.
+- The bench board was left running the mode 5 v0.3.0 image. No sound card
+  or radio is attached, so the ADC audio path and over-the-air decode
+  could not be exercised on hardware; RX validation is host-side only for
+  now. Prebuilt mode 5 and mode 9 hex files were added.

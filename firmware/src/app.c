@@ -46,6 +46,7 @@
 /* NinoTNC mode 5: 3600 bit/s QPSK, 1800 baud, 1650 Hz, IL2P+CRC. */
 #include "modem/il2p.h"
 #include "modem/qpsk_tx.h"
+#include "modem/qpsk_rx.h"
 #define APP_VERSION "0.3.0"
 #define APP_MODE_NAME "3600 QPSK IL2P+CRC (NinoTNC mode 5)"
 #define APP_MODULATION "QPSK 1800 Bd"
@@ -60,6 +61,7 @@
 /* NinoTNC mode 9: 600 bit/s QPSK, 300 baud, 1500 Hz, IL2P+CRC, 500 Hz chunk. */
 #include "modem/il2p.h"
 #include "modem/qpsk_tx.h"
+#include "modem/qpsk_rx.h"
 #define APP_VERSION "0.3.0"
 #define APP_MODE_NAME "600 QPSK IL2P+CRC (NinoTNC mode 9)"
 #define APP_MODULATION "QPSK 300 Bd"
@@ -161,15 +163,25 @@ static qpsk_tx_t g_qpsk_tx;
 static uint8_t g_psk_wire[IL2P_MAX_WIRE_BYTES];
 #endif
 
-/* RX state. */
+/* RX state shared by the AFSK and PSK paths. */
 static uint8_t g_rx_buf[RX_SLOTS][AX25_MAX_FRAME];
-static uint8_t g_rx_scratch[AX25_MAX_FRAME];
 static volatile uint8_t g_rx_full[RX_SLOTS];
 static volatile uint16_t g_rx_len[RX_SLOTS];
+#if APP_MODE == 0
+static uint8_t g_rx_scratch[AX25_MAX_FRAME];
 static uint8_t g_rx_active;
 static afsk_demod_t g_demod;
 static hdlc_rx_t g_hdlc;
 static volatile uint16_t g_demod_energy;
+#else
+#define PSK_ADC_RING_SIZE 1024u
+static qpsk_rx_t g_qpsk_rx;
+static volatile int16_t g_psk_adc_ring[PSK_ADC_RING_SIZE];
+static volatile uint16_t g_psk_adc_head;
+static volatile uint16_t g_psk_adc_tail;
+static volatile uint16_t g_psk_adc_drops;
+static uint32_t g_psk_last_failures;
+#endif
 
 /* LEDs and time. */
 static uint16_t g_pkt_led_until;
@@ -1073,6 +1085,21 @@ static uint8_t meta_append_num(uint8_t *b, uint16_t *p, uint16_t cap,
     return 1u;
 }
 
+#if APP_MODE != 0
+static uint8_t meta_append_i32(uint8_t *b, uint16_t *p, uint16_t cap,
+                               uint16_t key, int32_t v)
+{
+    if ((uint32_t)*p + 9u > cap) {
+        return 0u;
+    }
+    put16(b, p, key);
+    put8(b, p, META_TYPE_I32);
+    put16(b, p, 4u);
+    put32(b, p, (uint32_t)v);
+    return 1u;
+}
+#endif
+
 static uint8_t meta_append_key(uint8_t *b, uint16_t *p, uint16_t cap,
                                uint16_t key)
 {
@@ -1105,6 +1132,11 @@ static uint8_t meta_append_key(uint8_t *b, uint16_t *p, uint16_t cap,
         return meta_append_num(b, p, cap, key, META_TYPE_U16, APP_MAX_DATAGRAM, 2u);
     case META_NINO_MODE:
         return meta_append_num(b, p, cap, key, META_TYPE_U16, APP_FORMAT_ID, 2u);
+#if APP_MODE != 0
+    case META_RX_FREQ_OFFSET:
+        return meta_append_i32(b, p, cap, key,
+                               qpsk_rx_frequency_offset_centihz(&g_qpsk_rx));
+#endif
     case META_SWITCHES:
         return meta_append_num(b, p, cap, key, META_TYPE_U8, read_mode_switches(), 1u);
     case META_TX_PTT:
@@ -1122,7 +1154,8 @@ static const uint16_t k_all_meta_keys[] = {
     META_FW_NAME, META_FW_VERSION, META_HW_BOARD, META_HW_MCU, META_HW_FCY_HZ,
     META_MODE_NAME, META_MODULATION, META_FRAMING, META_BIT_RATE,
     META_SYMBOL_RATE, META_CARRIER_HZ, META_OCC_BW_HZ, META_MAX_DATAGRAM,
-    META_NINO_MODE, META_SWITCHES, META_TX_PTT, META_UPTIME_TICKS
+    META_NINO_MODE, META_SWITCHES, META_TX_PTT, META_UPTIME_TICKS,
+    META_RX_FREQ_OFFSET
 };
 
 /* ------------------------------------------------------------------ */
@@ -1889,13 +1922,24 @@ static uint8_t pulse_time_before(uint16_t now, uint16_t deadline)
     return (uint8_t)((int16_t)(now - deadline) < 0);
 }
 
+static uint8_t rx_busy_now(void)
+{
+#if APP_MODE == 0
+    return (uint8_t)(g_demod_energy > DCD_THRESHOLD);
+#else
+    qpsk_rx_stats_t st;
+    qpsk_rx_get_stats(&g_qpsk_rx, &st);
+    return (uint8_t)((st.dcd != 0u || st.energy_busy != 0u) ? 1u : 0u);
+#endif
+}
+
 static void service_channel_and_occupancy(void)
 {
     uint16_t now = g_ms_ticks;
     uint8_t own_now = (uint8_t)((g_tx_state != TX_IDLE) ||
                                 g_tx_active.active ||
                                 pulse_time_before(now, g_own_tail_until));
-    uint8_t rx_dcd = (uint8_t)(g_demod_energy > DCD_THRESHOLD);
+    uint8_t rx_dcd = rx_busy_now();
     uint8_t busy = (uint8_t)(own_now || rx_dcd);
     uint16_t dt;
 
@@ -2001,14 +2045,20 @@ static void service_rx_frames(void)
     for (i = 0u; i < RX_SLOTS; i++) {
         if (g_rx_full[i]) {
             uint16_t len = g_rx_len[i];
+#if APP_MODE == 0
             uint8_t valid = (uint8_t)(len >= 3u && len <= AX25_MAX_FRAME &&
                                       ax25_check_frame(g_rx_buf[i], len));
+            uint16_t out_len = (uint16_t)(len - 2u);
+#else
+            uint8_t valid = (uint8_t)(len >= 1u && len <= AX25_MAX_FRAME);
+            uint16_t out_len = len;
+#endif
             if (!g_session_active || g_closing) {
                 g_rx_full[i] = 0u;
             } else if (valid) {
                 if ((uint32_t)evt_free() >=
                     (uint32_t)3u + 10u + len + g_outcome_reserve) {
-                    if (emit_received(g_rx_buf[i], (uint16_t)(len - 2u))) {
+                    if (emit_received(g_rx_buf[i], out_len)) {
                         g_rx_packets++;
                         pulse_pkt_led();
                     }
@@ -2023,6 +2073,52 @@ static void service_rx_frames(void)
         }
     }
 }
+
+#if APP_MODE != 0
+static void psk_rx_frame_cb(void *user, const uint8_t *frame, uint16_t len)
+{
+    uint8_t i;
+
+    (void)user;
+    if (len == 0u || len > AX25_MAX_FRAME) {
+        return;
+    }
+    for (i = 0u; i < RX_SLOTS; i++) {
+        if (!g_rx_full[i]) {
+            memcpy(g_rx_buf[i], frame, len);
+            g_rx_len[i] = len;
+            g_rx_full[i] = 1u;
+            return;
+        }
+    }
+    g_rx_crc_errors++;
+}
+
+static void service_psk_rx(void)
+{
+    uint16_t budget = 256u;
+    qpsk_rx_stats_t st;
+    uint32_t fails;
+
+    while (budget-- > 0u && g_psk_adc_tail != g_psk_adc_head) {
+        int16_t sample = g_psk_adc_ring[g_psk_adc_tail];
+        g_psk_adc_tail++;
+        if (g_psk_adc_tail >= PSK_ADC_RING_SIZE) {
+            g_psk_adc_tail = 0u;
+        }
+        (void)qpsk_rx_push_sample(&g_qpsk_rx, sample);
+    }
+    qpsk_rx_get_stats(&g_qpsk_rx, &st);
+    fails = st.rs_failures + st.crc_failures + st.format_failures;
+    if (fails != g_psk_last_failures) {
+        if (fails > g_psk_last_failures) {
+            g_rx_crc_errors += fails - g_psk_last_failures;
+        }
+        g_psk_last_failures = fails;
+        pulse_crc_led();
+    }
+}
+#endif
 
 static void service_host_rx(void)
 {
@@ -2042,7 +2138,7 @@ static void service_host_rx(void)
 static void service_leds(void)
 {
     uint16_t now = g_ms_ticks;
-    uint8_t rx_dcd = (uint8_t)(g_demod_energy > DCD_THRESHOLD);
+    uint8_t rx_dcd = rx_busy_now();
 
     PIN_PKT_LAT = pulse_time_before(now, g_pkt_led_until) ? 1 : 0;
     PIN_CRC_LAT = pulse_time_before(now, g_crc_led_until) ? 1 : 0;
@@ -2082,10 +2178,18 @@ void app_init(void)
         g_rx_full[i] = 0u;
         g_rx_len[i] = 0u;
     }
+#if APP_MODE == 0
     g_rx_active = 0u;
     afsk_demod_init(&g_demod);
     hdlc_rx_init(&g_hdlc, g_rx_buf[0], AX25_MAX_FRAME);
     g_demod_energy = 0;
+#else
+    g_psk_adc_head = 0u;
+    g_psk_adc_tail = 0u;
+    g_psk_adc_drops = 0u;
+    g_psk_last_failures = 0ul;
+    (void)qpsk_rx_init(&g_qpsk_rx, (uint8_t)APP_MODE, psk_rx_frame_cb, 0);
+#endif
 
     g_rx_packets = 0ul;
     g_rx_crc_errors = 0ul;
@@ -2135,6 +2239,9 @@ void app_service(void)
     ClrWdt();
 
     service_host_rx();
+#if APP_MODE != 0
+    service_psk_rx();
+#endif
     service_tx_completion();
     tx_kickoff();
     service_rx_frames();
@@ -2337,22 +2444,19 @@ void __attribute__((interrupt, no_auto_psv)) _AD1Interrupt(void)
         g_demod_energy = (uint16_t)e;
     }
 #else
-    /* Placeholder until the QPSK receiver is wired in: band energy only. */
+    uint16_t next;
     int16_t sample;
-    int32_t d;
-    int32_t e;
     IFS0bits.AD1IF = 0;
-    sample = (int16_t)ADC1BUF0;
-    d = (int32_t)sample - 2048;
-    if (d < 0) {
-        d = -d;
+    sample = (int16_t)(((int32_t)ADC1BUF0 - 2048) << 4);
+    next = (uint16_t)(g_psk_adc_head + 1u);
+    if (next >= PSK_ADC_RING_SIZE) {
+        next = 0u;
     }
-    e = (int32_t)g_demod_energy + ((d - (int32_t)g_demod_energy) >> 4);
-    if (e < 0) {
-        e = 0;
-    } else if (e > 65535) {
-        e = 65535;
+    if (next != g_psk_adc_tail) {
+        g_psk_adc_ring[g_psk_adc_head] = sample;
+        g_psk_adc_head = next;
+    } else {
+        g_psk_adc_drops++;
     }
-    g_demod_energy = (uint16_t)e;
 #endif
 }

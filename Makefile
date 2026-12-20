@@ -49,7 +49,8 @@ FW_SOURCES := \
 	firmware/src/modem/afsk.c
 
 ifneq ($(APP_MODE_DEF),0)
-FW_SOURCES += firmware/src/modem/il2p.c firmware/src/modem/qpsk_tx.c
+FW_SOURCES += firmware/src/modem/il2p.c firmware/src/modem/qpsk_tx.c \
+	firmware/src/modem/qpsk_rx.c
 endif
 
 MODEM_SOURCES := \
@@ -58,7 +59,7 @@ MODEM_SOURCES := \
 	firmware/src/modem/kiss.c \
 	firmware/src/modem/afsk.c
 
-.PHONY: all firmware test host-test image-test python-test wav direwolf-test qpsk-wav clean
+.PHONY: all firmware test host-test image-test python-test wav direwolf-test qpsk-wav qpsk-rx-oracle clean
 
 all: firmware
 
@@ -74,7 +75,9 @@ $(APP_ELF): $(MODE_STAMP) $(FW_SOURCES) firmware/src/board.h firmware/src/app.h 
 		firmware/src/modem/hdlc.h firmware/src/modem/kiss.h \
 		firmware/src/modem/afsk.h firmware/src/modem/il2p.h \
 		firmware/src/modem/qpsk_tx.h firmware/src/modem/qpsk_tx_tables.inc \
+		firmware/src/modem/qpsk_rx.h firmware/src/modem/qpsk_rx_tables.inc \
 		firmware/src/modem/il2p.c firmware/src/modem/qpsk_tx.c \
+		firmware/src/modem/qpsk_rx.c \
 		firmware/linker/p33EP256GP502_app.gld
 	@mkdir -p $(BUILD_DIR)
 	$(XC16_GCC) $(CFLAGS_XC16) $(FW_SOURCES) -o $@
@@ -127,11 +130,22 @@ $(BUILD_DIR)/test_il2p: tests/test_il2p.c firmware/src/modem/il2p.c \
 	$(CC) -O2 -Wall -Wextra -std=c99 -Ifirmware/src -o $@ tests/test_il2p.c \
 		firmware/src/modem/il2p.c firmware/src/modem/ax25.c
 
-host-test: $(BUILD_DIR)/test_modem $(BUILD_DIR)/test_wire $(BUILD_DIR)/test_il2p $(BUILD_DIR)/test_qpsk_tx
+$(BUILD_DIR)/test_qpsk_rx: tests/test_qpsk_rx.c firmware/src/modem/qpsk_rx.c \
+		firmware/src/modem/qpsk_rx.h firmware/src/modem/qpsk_rx_tables.inc \
+		firmware/src/modem/qpsk_tx.c firmware/src/modem/il2p.c \
+		firmware/src/modem/ax25.c
+	@mkdir -p $(BUILD_DIR)
+	$(CC) -O2 -Wall -Wextra -std=c99 -Ifirmware/src -o $@ \
+		tests/test_qpsk_rx.c firmware/src/modem/qpsk_rx.c \
+		firmware/src/modem/qpsk_tx.c firmware/src/modem/il2p.c \
+		firmware/src/modem/ax25.c
+
+host-test: $(BUILD_DIR)/test_modem $(BUILD_DIR)/test_wire $(BUILD_DIR)/test_il2p $(BUILD_DIR)/test_qpsk_tx $(BUILD_DIR)/test_qpsk_rx
 	./$(BUILD_DIR)/test_modem
 	./$(BUILD_DIR)/test_wire
 	./$(BUILD_DIR)/test_il2p
 	./$(BUILD_DIR)/test_qpsk_tx
+	./$(BUILD_DIR)/test_qpsk_rx
 
 $(BUILD_DIR)/gen_qpsk_wav: tools/gen_qpsk_wav.c firmware/src/modem/qpsk_tx.c \
 		firmware/src/modem/qpsk_tx.h firmware/src/modem/qpsk_tx_tables.inc \
@@ -144,6 +158,17 @@ $(BUILD_DIR)/gen_qpsk_wav: tools/gen_qpsk_wav.c firmware/src/modem/qpsk_tx.c \
 qpsk-wav: $(BUILD_DIR)/gen_qpsk_wav
 	./$(BUILD_DIR)/gen_qpsk_wav 9 hello $(BUILD_DIR)/mode9-hello.wav
 	./$(BUILD_DIR)/gen_qpsk_wav 5 q0aaa $(BUILD_DIR)/mode5-q0aaa.wav
+
+$(BUILD_DIR)/qpsk_rx_decode: tools/qpsk_rx_decode.c firmware/src/modem/qpsk_rx.c \
+		firmware/src/modem/qpsk_rx.h firmware/src/modem/qpsk_rx_tables.inc \
+		firmware/src/modem/il2p.c firmware/src/modem/ax25.c
+	@mkdir -p $(BUILD_DIR)
+	$(CC) -O2 -Wall -Wextra -std=c99 -Ifirmware/src -o $@ \
+		tools/qpsk_rx_decode.c firmware/src/modem/qpsk_rx.c \
+		firmware/src/modem/il2p.c firmware/src/modem/ax25.c -lm
+
+qpsk-rx-oracle: $(BUILD_DIR)/qpsk_rx_decode
+	python3 tools/qpsk_rx_fixtures.py --decoder $(BUILD_DIR)/qpsk_rx_decode
 
 image-test: $(FW_HEX)
 	python3 tools/verify_image.py $(FW_HEX)

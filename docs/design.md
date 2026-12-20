@@ -280,10 +280,34 @@ PSK transmit path in the current images:
    the sample count exactly; the board's +72 ppm sample clock is not
    compensated and is well inside mode 9/5 symbol tolerances.
 
-Until the QPSK receiver is wired in, the mode 5/9 ADC ISR only maintains a
-crude energy estimate for the DCD input and no `RECEIVED` frames are
-decoded. The receiver will feed `il2p_deframer_t` from the same fixed
-point demodulator core validated on host WAVs.
+PSK receive path in v0.3.0:
+
+1. The ADC ISR converts the 12-bit unsigned sample to signed audio
+   centred on zero (`(ADC1BUF0 - 2048) << 4`) and writes it into a
+   1024-sample ring (`g_psk_adc_ring`); if the ring is full the new sample
+   is dropped.
+2. The main loop's `service_psk_rx()` feeds up to 256 samples per pass to
+   `qpsk_rx_push_sample()` (about 2 KB fixed state: DC blocker, NCO mixer,
+   CIC decimation, 97-tap Q15 RRC matched filter at 8 samples/symbol,
+   Gardner timing loop, fourth-power offset seed/tracker, decision-feedback
+   differential detector, DCD/energy detector and the IL2P+CRC streaming
+   deframer; 778 bytes of const tables and about 7.3 KB of XC16 code).
+   Mode 9 decodes offsets across +/-35 Hz and mode 5 across +/-100 Hz on
+   host sweeps; both tolerate +/-1000 ppm sample clock error.
+3. The receiver callback copies each CRC-valid AX.25 frame (without FCS)
+   into a free RX slot; `service_rx_frames()` queues `RECEIVED` events with
+   event-ring backpressure. RS/CRC/format failure counters pulse the CRC
+   LED and increment the error counter.
+4. `rx_busy_now()` combines `dcd` and in-band `energy_busy` for DCD LED,
+   `CHANNEL_BUSY` and RX occupancy.
+5. `META_GET` exposes the tracked carrier offset at key `0x0200` as i32
+   centi-Hz (zero until the offset window is coherent; it was observed
+   nonzero on bench noise without an audio source).
+
+Host validation covers the pdn, stock NinoTNC, QtSoundModem and demo WAV
+fixtures; see `docs/mode-5-9-validation.md`. The single-branch receiver
+does not decode the off-air TARPN beacon that needs pdn's timing/offset
+diversity and exceeds the 8-byte RS limit (10 bad bytes).
 
 ## LEDs and controls
 
@@ -322,10 +346,12 @@ wrap-safe 16-bit comparisons. The 64-bit clock tick counts Timer3 ticks at
 | `firmware/src/host/wire.c/.h` | COBS, CRC-16/X.25 wire frames, message and key constants |
 | `firmware/src/modem/ax25.c/.h` | CRC-16/X.25, AX.25 UI builder, hello frame |
 | `firmware/src/modem/il2p.c/.h` | portable IL2P+CRC encoder/decoder, RS, scrambler, Hamming trailer, streaming deframer (not yet wired into v0.2.0 images) |
-| `firmware/src/modem/qpsk_tx.c/.h` | fixed-point QPSK TX modulator for modes 9 and 5 with RRC tables (host-tested, not yet wired into v0.2.0 images) |
+| `firmware/src/modem/qpsk_tx.c/.h` | fixed-point QPSK TX modulator for modes 9 and 5 with RRC tables |
+| `firmware/src/modem/qpsk_rx.c/.h` | fixed-point QPSK RX demodulator and IL2P+CRC deframer for modes 9 and 5 |
 | `firmware/src/modem/hdlc.c/.h` | HDLC bit stuffing, flag detection, packed bits |
 | `firmware/src/modem/kiss.c/.h` | legacy KISS codec, host tests and WAV generator only |
 | `firmware/src/modem/afsk.c/.h` | AFSK modulator, quadrature demodulator, sine table |
 | `tests/test_wire.c` | host tests for COBS and wire frame codec |
 | `tests/test_il2p.c` | host tests for IL2P+CRC against spec vectors and error cases |
 | `tests/test_qpsk_tx.c` | host tests for the fixed-point QPSK TX modulator |
+| `tests/test_qpsk_rx.c` | host tests for the fixed-point QPSK RX demodulator |

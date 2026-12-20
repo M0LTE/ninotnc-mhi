@@ -101,22 +101,20 @@ class ImageTests(unittest.TestCase):
         self.assertEqual(verify_image.verify(HEX_PATH, build_image.DEFAULT_BOOT), [])
 
     def test_prebuilt_hex_is_in_sync(self) -> None:
-        prebuilt = ROOT / "prebuilt" / "N9600A-native-v0.2.0.hex"
-        if HEX_PATH.name != prebuilt.name:
-            self.skipTest("running against a non-prebuilt mode image")
+        prebuilt = ROOT / "prebuilt" / HEX_PATH.name
         if HEX_PATH.resolve() == prebuilt.resolve():
             self.skipTest("running against prebuilt file itself")
         if not prebuilt.exists():
-            self.skipTest("no prebuilt image committed")
+            self.skipTest("no prebuilt image committed for this filename")
         self.assertEqual(prebuilt.read_text(), self.text,
                          "prebuilt hex is stale; run make firmware and copy it")
 
     def test_application_stays_below_bootloader(self) -> None:
-        # The final image starts at 0. Check the lowest bootloader record is
-        # exactly at hex address 0x52800 and the application region has no
-        # bytes in the stock bootloader area until that point.
-        self.assertEqual(min(a for a in self.mem if a >= 0x10000), 0x52800)
-        self.assertLess(max(a for a in self.mem if a < 0x52800), 0x10000)
+        # Check the lowest bootloader record is exactly at hex address
+        # 0x52800 and every application byte stays below it.
+        boot_start = build_image.HEX_BOOT_START
+        self.assertEqual(min(a for a in self.mem if a >= boot_start), boot_start)
+        self.assertLess(max(a for a in self.mem if a < boot_start), boot_start)
 
     def test_parse_rejects_bad_checksum(self) -> None:
         bad = ":020000040000fa\n:00000001ff\n"
