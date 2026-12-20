@@ -1,8 +1,9 @@
 # Reduced OFDM-FM subset: implementation plan
 
-Status: proposed research plan, companion to ADR 0006. No
-OFDM code is part of the delivered v0.4.0 images. This is a
-single-mode spike, separate from the mule and NinoTNC modes 5/9.
+Status: research plan, companion to ADR 0006. First fixed-format
+host-side fixed-point prototype landed; no OFDM code is part of the
+delivered v0.4.0 images and no OFDM firmware image has been flashed yet.
+This is a single-mode spike, separate from the mule and NinoTNC modes 5/9.
 
 ## Goal
 
@@ -222,3 +223,103 @@ Only after fixed-format TX/RX is proven:
 - Bench: requires a sound card or second audio path and M0LTE.OfdmFm
   reference software; RF effects and radio ALC/splatter still need a
   radio and spectrum measurement.
+
+
+## First implementation slice (2026-12-20)
+
+The first bounded attempt chose a fixed-format, non-adaptive low-band
+OFDM-FM waveform and implemented its portable fixed-point DSP core on the
+host, with the firmware link next. It is deliberately honest about the
+compatibility gap: the carrier grid and symbol timing match the low-band
+OFDM-FM format family, but the outer code and header are the existing
+IL2P+CRC and a simple repeated header, not M0LTE.OfdmFm's LDPC/header
+codec. Interoperability with M0LTE.OfdmFm therefore remains a later gate,
+not a claim of this slice.
+
+### Selected fixed format 0
+
+- **Baseband:** 12 kHz real samples, 512-point complex FFT/IFFT. This is
+  equivalent to zero-padding the low 1.5 kHz of a 48 kHz / 2048-point
+  system: both have 23.4375 Hz carrier spacing, the same 2112/48000 s
+  symbol (528 samples at 12 kHz, 44 ms) and 16-sample cyclic prefix
+  (64 samples at 48 kHz). Keeping all payload energy at or below 1500 Hz
+  makes the 12 kHz representation exact; the board's 57.6 kHz sample clock
+  will later use a 24/5 rational resampler rather than a 2048-point FFT.
+- **Carriers:** 56 BPSK carriers in bins 9..64 (210.94 to 1500.00 Hz),
+  mapped with Hermitian symmetry to a real time-domain symbol. Each
+  symbol carries 56 hard bits, 56 * 12 / 528 = 1.273 kbit/s raw and
+  about 0.25 kbit/s information after IL2P+CRC overhead.
+- **Opening:** two identical known BPSK training symbols, then two
+  repeated 7-byte header symbols (version 1, format 0, IL2P wire length,
+  CRC-16/X.25 and a fixed tag). Both header copies are checked; the first
+  valid one is used.
+- **Payload:** the bytes of an IL2P+CRC Type 0 frame carrying the opaque
+  host frame `u8 protocol, u8 to_len, to[], u8 from_len, from[],
+  u16 datagram_len, datagram[]`. The protocol byte and addresses are
+  never parsed as AX.25. Datagrams are 1..477 bytes inside the 512-byte
+  raw host-frame cap; a burst streams as 4 + ceil(8 * wire_len / 56)
+  symbols.
+- **Receiver:** scan for the cyclic-prefix correlation, estimate per-bin
+  complex channel from the first training symbol, equalise the header and
+  payload carriers, decode header and IL2P+CRC. It is one timing
+  hypothesis and one frequency hypothesis, with no tracking and no
+  adaptive format field yet, as planned for the fixed spike.
+- **Fixed-point:** Q15 twiddles, int16 FFT butterflies with per-stage
+  normalisation, saturating int16 output, no allocation, no floating
+  point and no recursion. `ofdm.c` compiles standalone with XC16; the
+  host test links the existing IL2P codec and passes 145 checks covering
+  symbol mapping, cyclic prefix, encode/decode with leading offset and
+  amplitude loss, protocol byte 0, and malformed inputs (`make host-test`).
+
+### Resource budget check
+
+Host-side arrays for the prototype: FFT workspace two int16 arrays
+(2 KB), one 528-sample symbol (1.06 KB), IL2P wire and raw frame buffers
+(1.1 KB), plus small header/bit scratch. A firmware TX streaming path
+needs one symbol buffer for the ISR and one work symbol (~2.1 KB) plus
+the shared IL2P state (~1 KB) and the existing host layer; RX needs one
+FFT workspace plus a sample ring. The 512-point / 12 kHz choice is what
+makes the 32 KB RAM budget plausible; the 2048-point complex FFT would
+not fit comfortably beside the host layer and stack.
+
+### What this slice does not yet do
+
+- It does not run in a flashed NinoTNC image. Integrating a single-mode
+  `ofdm` target, the 57.6 kHz to 12 kHz 24/5 resampling path, TX streaming
+  and ADC RX capture is the next firmware step, after which the on-air
+  OBW/crest/loopback gates apply.
+- It does not interoperate with M0LTE.OfdmFm yet: replacing the custom
+  header and IL2P+CRC with the reference payload codec, header code and
+  LDPC encoder/decoder for the low-band format is the compatibility step.
+  The 12 kHz / 512-point representation of the low 1.5 kHz band is the
+  bridge that keeps that work inside the stock RAM budget.
+- It does not adapt: format 0 is fixed and `Adaptive=false` remains the
+  only honest capability claim.
+
+### Adaptive implementation plan
+
+The fixed format already reserves the header version and 6-bit format
+field so adaptation can be added without changing the host frame:
+
+1. **Format table:** add a small fixed set of low-band formats (same 56
+   or 42 carriers, BPSK and QPSK, two or three code/rate choices) with
+   their own opening lengths and symbol payload sizes. Header format
+   field selects the payload decode; the receiver always tries the
+   training/header first.
+2. **Measure and report:** per-carrier quality from training/header and
+   decoded payload; a compact report burst (header with no payload) can
+   carry recommended format, failure bit and capability word, following
+   the M0LTE.OfdmFm adaptation design at a much smaller scale.
+3. **Sender state:** a small per-neighbour table (format, report age,
+   margin, query state); start with last report obeyed and one-rung
+   step-down on failure, then add two-burst step-up and query backoff.
+   Keep the host interface payload-agnostic and expose `LinkState` only
+   with real configured/measured values.
+4. **Capabilities and metadata:** advertise `Adaptive=true`,
+   `ReplyWait`, `PathReport` and `BurstNotDecoded` only for the parts
+   that are genuinely implemented and tested; keep the format list,
+   opening duration and occupied bandwidth in mode metadata.
+5. **Compatibility gate:** before claiming the M0LTE.OfdmFm subset, port
+   the reference LDPC/header/payload codec for at least the fixed format
+   and prove bi-directional decode with the reference implementation,
+   then add the adaptive subset behind the same header/format machinery.

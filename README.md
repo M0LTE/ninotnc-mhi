@@ -34,7 +34,7 @@ Pin map, signal paths and bootloader details are in
 |---|---|
 | Schematic pin/peripheral analysis | done, cross-checked against stock v3.44 PPS and GPIO setup |
 | Firmware builds with XC16 v2.10 | yes, -O2; mule 23720 bytes application, mode 5/9 about 77.8 KB including QPSK tables |
-| Host tests (`make host-test`) | 1047 AFSK/modem checks, wire codec tests, 5336 IL2P checks, 138623 QPSK TX checks, 614 QPSK RX checks pass |
+| Host tests (`make host-test`) | 1047 AFSK/modem checks, wire codec tests, 5336 IL2P checks, 145 fixed-point OFDM checks, 138623 QPSK TX checks, 614 QPSK RX checks pass |
 | pdn-soundmodem QPSK oracle | mode 9/5 TX WAVs decode with IL2P+CRC; mode 9 99% OBW 351.6 Hz, mode 5 1.87 to 1.97 kHz; RX decodes pdn 10/10, QtSoundModem 10/10, stock NinoTNC 6/6 and 3/3, demo 1/1; off-air beacon XFAIL |
 | Flashable images | mule v0.4.0 (2383 hex lines) and mode 5/9 v0.4.0 (5762/5761 lines); prebuilt copies in `prebuilt/` |
 | Bootloader checks | exact `flashtnc.py` 256GP signature line, stock bootloader bytes, config words, reset/vector checks pass |

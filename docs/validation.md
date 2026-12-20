@@ -13,8 +13,9 @@ single-mode images. Technical details are in `docs/design.md`,
   HDLC, AX.25, KISS, shared-flag HDLC rebind and AFSK loopback),
   `tests/test_wire.c` (COBS and wire framing), `tests/test_il2p.c` (5336
   checks against IL2P v0.6/M0LTE vectors and error cases),
-  `tests/test_qpsk_tx.c` (138623 checks) and `tests/test_qpsk_rx.c` (614
-  checks).
+  `tests/test_ofdm.c` (145 checks for the fixed-format OFDM-FM fixed-point
+  prototype), `tests/test_qpsk_tx.c` (138623 checks) and
+  `tests/test_qpsk_rx.c` (614 checks).
 - `make image-test`: `tools/verify_image.py`, `tests/test_image.py` (13
   checks on the built hex, bootloader bytes, signature line, config words
   and prebuilt sync) and `tests/test_tools.py` (7 checks).

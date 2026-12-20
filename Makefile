@@ -116,6 +116,13 @@ $(BUILD_DIR)/test_wire: tests/test_wire.c firmware/src/host/wire.c \
 	$(CC) -O2 -Wall -Wextra -Ifirmware/src -o $@ tests/test_wire.c \
 		firmware/src/host/wire.c firmware/src/modem/ax25.c
 
+$(BUILD_DIR)/test_ofdm: tests/test_ofdm.c firmware/src/modem/ofdm.c \
+		firmware/src/modem/ofdm.h firmware/src/modem/ofdm_tables.inc \
+		firmware/src/modem/il2p.c firmware/src/modem/il2p.h
+	@mkdir -p $(BUILD_DIR)
+	$(CC) -O2 -Wall -Wextra -Ifirmware/src -o $@ tests/test_ofdm.c \
+		firmware/src/modem/ofdm.c firmware/src/modem/il2p.c firmware/src/modem/ax25.c
+
 $(BUILD_DIR)/test_qpsk_tx: tests/test_qpsk_tx.c firmware/src/modem/qpsk_tx.c \
 		firmware/src/modem/qpsk_tx.h firmware/src/modem/qpsk_tx_tables.inc \
 		firmware/src/modem/il2p.c firmware/src/modem/ax25.c
@@ -141,10 +148,11 @@ $(BUILD_DIR)/test_qpsk_rx: tests/test_qpsk_rx.c firmware/src/modem/qpsk_rx.c \
 		firmware/src/modem/qpsk_tx.c firmware/src/modem/il2p.c \
 		firmware/src/modem/ax25.c
 
-host-test: $(BUILD_DIR)/test_modem $(BUILD_DIR)/test_wire $(BUILD_DIR)/test_il2p $(BUILD_DIR)/test_qpsk_tx $(BUILD_DIR)/test_qpsk_rx
+host-test: $(BUILD_DIR)/test_modem $(BUILD_DIR)/test_wire $(BUILD_DIR)/test_il2p $(BUILD_DIR)/test_ofdm $(BUILD_DIR)/test_qpsk_tx $(BUILD_DIR)/test_qpsk_rx
 	./$(BUILD_DIR)/test_modem
 	./$(BUILD_DIR)/test_wire
 	./$(BUILD_DIR)/test_il2p
+	./$(BUILD_DIR)/test_ofdm
 	./$(BUILD_DIR)/test_qpsk_tx
 	./$(BUILD_DIR)/test_qpsk_rx
 

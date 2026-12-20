@@ -1,8 +1,9 @@
 # ADR 0006: Reduced OFDM-FM subset and host mode boundary
 
 - Date: 2026-12-20
-- Status: Proposed (research spike; separate from the delivered mule and
-  mode 5/9 images)
+- Status: Proposed (research spike in progress; a fixed-format host-side
+  fixed-point prototype exists, no OFDM firmware image yet, separate from
+  the delivered mule and mode 5/9 images)
 
 ## Context
 
