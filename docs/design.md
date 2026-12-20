@@ -2,10 +2,10 @@
 
 The firmware is bare-metal XC16 C for the NinoTNC N9600A4r2
 (dsPIC33EP256GP502), with a portable C99 modem core shared with host
-tests. It replaces the stock host interface with a native binary protocol
-while keeping the stock bootloader intact. The host protocol is a
-**standard-track draft with a version 2 baseline, not yet
-settled**; its definition is in `docs/host-wire-format.md`, its NinoTNC
+tests. It replaces the stock host interface with MHI (the Modem Host Interface), a
+native binary host interface, while keeping the stock bootloader intact.
+The MHI protocol is a **standard-track draft with a version 2 baseline, not
+yet settled**; its definition is in `docs/host-wire-format.md`, its NinoTNC
 profile in `docs/ninotnc-profile.md`, and standard-track direction in
 ADR 0007.
 

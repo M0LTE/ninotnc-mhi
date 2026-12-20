@@ -1,4 +1,4 @@
-# ADR 0007: Native binary host interface and standard-track wire protocol
+# ADR 0007: MHI (Modem Host Interface) and standard-track wire protocol
 
 - Date: 2026-12-20
 - Status: Accepted (direction); standard-track draft version 2 is
@@ -13,7 +13,8 @@ channel occupancy. The host interface target is `Packet.ModemHost` (see
 <https://m0lte.uk/posts/after-kiss-host-interface/> and the contract at
 <https://github.com/packet-net/modem-host/blob/main/docs/contract.md>).
 
-The native wire protocol is intended to become a global replacement for
+The concept is MHI, the Modem Host Interface: a native binary host
+interface and wire protocol intended to become a global replacement for
 KISS, carrying the `Packet.ModemHost` contract over serial, USB and
 potentially network transports. The version 2 implementation still mixes
 NinoTNC-specific choices into the core (bootloader recovery bytes, fixed

@@ -13,7 +13,7 @@ discussions. They sit alongside `docs/design.md` (firmware architecture),
 | [0003](0003-target-modes-5-and-9.md) | Accepted | Target NinoTNC modes 5 and 9, single-mode images, IL2P+CRC, SSB 500 Hz occupancy constraint |
 | [0005](0005-validation-oracle-and-closed-loop-bench.md) | Accepted | pdn-soundmodem as primary waveform oracle, stock NinoTNC for interoperability, sound-card closed loop |
 | [0006](0006-reduced-ofdm-fm-subset-and-host-mode-boundary.md) | Proposed | Reduced fixed-format OFDM-FM subset and payload-agnostic, non-AX.25 host mode boundary |
-| [0007](0007-standard-track-host-protocol.md) | Accepted | Native binary host interface and standard-track wire protocol replacing KISS: layering, mandatory lifetime, separate extensions, payload neutrality, governance |
+| [0007](0007-standard-track-host-protocol.md) | Accepted | MHI (Modem Host Interface), a native binary host interface and standard-track wire protocol replacing KISS: layering, mandatory lifetime, separate extensions, payload neutrality, governance |
 
 Status meanings: **Accepted** means the direction is settled and work may
 rely on it. **Proposed** means recorded as the recommended direction and

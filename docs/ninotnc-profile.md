@@ -3,7 +3,7 @@
 This document records the NinoTNC-specific profile and the exact wire
 behaviour implemented by firmware v0.4.0 (mule, mode 5 and mode 9) and
 the Python host tools. It is a **device profile implementing the version
-2 standard-track draft**, not a published standard. The generic encoding
+2 standard-track draft**, not a published standard. The generic MHI encoding
 and session rules are in `docs/host-wire-format.md`; the standard-track
 direction is ADR 0007.
 

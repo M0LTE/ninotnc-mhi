@@ -5,7 +5,7 @@ dsPIC33EP256GP502) that keeps the stock bootloader intact while replacing
 the host interface and modem application.
 
 - **v0.4.0 mule**: a 1200 baud Bell 202 AFSK AX.25 plain-profile modem
-  behind the version 2 standard-track draft native binary host protocol.
+  behind the version 2 standard-track draft MHI (Modem Host Interface) protocol.
 - **v0.4.0 mode 5 and mode 9**: single-mode NinoTNC **mode 5**
   (3600 bit/s QPSK for FM) and **mode 9** (600 bit/s QPSK for 40 m NVIS
   SSB inside a 500 Hz chunk), both IL2P+CRC with fixed-point QPSK

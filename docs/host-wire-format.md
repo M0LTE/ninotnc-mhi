@@ -1,8 +1,8 @@
-# Native host wire protocol: standard-track draft and version 2 implementation
+# MHI (Modem Host Interface): standard-track draft and version 2 implementation
 
-Status: **standard-track draft, not yet a published standard.** The goal
-is a global replacement for KISS that carries the `Packet.ModemHost`
-contract (ADR 0007). Part I records the required standard-track
+Status: **standard-track draft, not yet a published standard.** MHI (the
+Modem Host Interface) is the concept: a global replacement for KISS that
+carries the `Packet.ModemHost` contract (ADR 0007). Part I records the required standard-track
 architecture and mandatory semantics. Part II specifies the version 2
 draft wire encoding implemented by firmware v0.4.0 and
 `tools/ninotnc_host.py` / `tools/ninotnc_flash.py`; device-specific
