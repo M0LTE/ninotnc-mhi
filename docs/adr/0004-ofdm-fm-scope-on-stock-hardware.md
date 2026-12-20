@@ -13,8 +13,9 @@ multi-pass receiver, a 16.4 s receive ring (786,432 floats, about 3.1 MB in
 C#), per-neighbour carrier quality and adaptive drive/sounding, and
 multi-worker decode contexts.
 
-The stock NinoTNC CPU is a dsPIC33EP256GP502: 66.36 MIPS, 32 KB RAM, 256 KB
-flash with about 165 KB usable below the stock bootloader, no FPU. The
+The stock NinoTNC CPU is a dsPIC33EP256GP502: 66.36 MIPS, 32 KB RAM, no
+FPU, with the application linker region below the stock bootloader
+(PC 0x000200..0x293ff, about 168K instruction slots). The
 board has an 8.16 kHz 4th-order Bessel TX filter, a 12-bit ADC and no RX
 anti-alias filter.
 
@@ -48,3 +49,6 @@ anti-alias filter.
   `Adaptive = false`, no path reports or failed-burst hints unless a real
   adaptive engine exists.
 - No OFDM code or OFDM-sized buffers are added to the stock firmware now.
+- When OFDM-FM is revisited, `tx_keyup_ms` and `tx_tail_ms` remain common
+  radio settings, while each OFDM-FM format owns its acquisition preamble
+  and sync structure; see `docs/design.md`.

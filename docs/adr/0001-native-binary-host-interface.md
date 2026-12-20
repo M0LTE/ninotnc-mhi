@@ -1,7 +1,8 @@
 # ADR 0001: Native binary host interface, no KISS
 
 - Date: 2026-12-20
-- Status: Accepted (direction); wire encoding still to be settled
+- Status: Accepted (direction). The wire encoding is a proposed prototype
+documented in `docs/host-wire-format.md`; it is not settled.
 
 ## Context
 
@@ -34,12 +35,14 @@ NinoTNC host protocol. It is not the intended host interface for further work.
 
 ## Consequences
 
-- A new host-side transport and conformance harness are needed before the
-  firmware host layer can be tested.
+- A host-side transport and conformance harness were needed before the
+  firmware host layer could be tested; the Python library, flasher and
+  unit tests now fill that role for the prototype.
 - Bootloader entry can no longer rely on the KISS entry frame in the host
   API; see ADR 0002 for how stock flashing compatibility is handled.
 - The wire format is not specified by `Packet.ModemHost`; we must define it
-  and test it. A provisional sketch lives in
-  `docs/research/host-contract-and-ofdm-fm-feasibility.md`.
+  and test it. The proposed prototype is specified in
+  `docs/host-wire-format.md`, implemented by firmware v0.2.0/v0.3.0 and
+  the Python host tools, and remains open to revision.
 - Eliminating KISS lets the protocol stay binary and compact at 57600 baud,
   which matters for event bursts and future higher-rate modes.

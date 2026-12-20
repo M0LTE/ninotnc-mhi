@@ -30,8 +30,8 @@ convention.
 |---|---|---|
 | `0x000000..0x000003` | `0x00000..0x00007` | reset: `GOTO 0x000200` |
 | `0x000004..0x0001ff` | `0x00008..0x003ff` | interrupt vector table (T3, AD1, U1RX, U1TX populated) |
-| `0x000200..0x002e29` | `0x00400..0x05c53` | v0.2.0 mule XC16 startup, application code, ISRs, and initialized data image |
-| `0x002e2a..0x0293ff` | not in image | unused application flash, left as-is |
+| `0x000200..0x0097e9` | `0x00400..0x12fd3` | application region: v0.3.0 mode 5/9 images reach up to about `0x0097e9`; the v0.2.0 mule ends at `0x002e29` (hex `0x05c53`) |
+| after application end to `0x0293ff` | not in image | unused application flash, left as-is |
 | `0x029400..0x02afeb` | `0x52800..0x55fd7` | stock bootloader |
 | `0x02afec..0x02afef` | `0x55fd8..0x55fdf` | erased gap (stock hex omits these bytes; written as `0xff`) |
 | `0x02aff0..0x02affb` | `0x55fe0..0x55ff7` | stock config words: FICD, FPOR, FWDT, FOSC, FOSCSEL, FGS |
@@ -75,8 +75,10 @@ There are two host-visible entry paths. Both call
 (type `0x2b`, empty payload). The firmware sends the transport `MSG_ACK`,
 drains the UART TX ring and shift register while clearing the watchdog,
 and jumps to the stock bootloader. `tools/ninotnc_flash.py` uses this path
-by default once v0.2.0 firmware is running, then speaks the stock
-bootloader's ASCII and Intel HEX protocol.
+by default once custom firmware is running, then speaks the stock
+bootloader's ASCII and Intel HEX protocol. If the bootloader ready `K` is
+not seen, the flasher probes `V` and continues when a real bootloader
+answers with its version letter; this fallback covers missed prompts.
 
 ### Legacy escape (recovery)
 
@@ -87,7 +89,7 @@ on this host-visible trigger:
 C0 0D 37 C0    KISS frame: type 0x0D (BOOTLOADER), one payload byte 0x37
 ```
 
-v0.2.0 has no KISS parser. Instead, the native wire receiver
+The native firmware has no KISS parser. Instead, the native wire receiver
 (`host_rx_byte()` in `firmware/src/app.c`) scans raw non-zero bytes for
 that exact four-byte sequence whenever it is idle outside a native frame.
 Native frames are `0x00` + COBS bytes + `0x00`; COBS bytes are never zero,
@@ -130,7 +132,8 @@ At 57600 8N1, no flow control:
    flash was interrupted and the bootloader is already listening.
 3. Otherwise send three payload-less GETALL KISS frames (`C0 0B C0`) and
    drain them. Stock firmware replies with a diagnostic string on KISS
-   type `0xE0`; `flashtnc.py` discards it. v0.2.0 ignores those bytes.
+   type `0xE0`; `flashtnc.py` discards it. Custom firmware ignores those
+bytes.
 4. Send `C0 0D 37 C0`; wait for `K` (up to 15 s).
 5. Send `V`; one letter comes back (lowercase = dsPIC33EP256GP, uppercase
    = dsPIC33EP512GP). A hex target mismatch aborts.
@@ -139,19 +142,20 @@ At 57600 8N1, no flow control:
    accepted, `Z` means EOF reached and the bootloader is rebooting.
    `F`/`N`/`X` are flash/checksum/character failures.
 
-The firmware does not emit anything unsolicited on the host port, so it
-does not confuse the drain step. It also ignores a lone `R` byte outside
-KISS framing, exactly as the probe expects from an application.
+While no native session is open, the firmware emits nothing on the host
+port, so it does not confuse the drain step. It also ignores a lone `R`
+byte outside native framing, exactly as the probe expects from an
+application.
 
 ## Risk and recovery notes
 
 - Flashing any custom image carries the usual risk of a non-bootable
-  result if the application never reaches its KISS parser. The bootloader
-  itself is not erased until the transfer starts; once the transfer starts
-  the image is being replaced.
+  result if the application never reaches its host receiver. The
+  bootloader itself is not erased until the transfer starts; once the
+  transfer starts the image is being replaced.
 - If a future custom build hangs before its UART is running, software
   recovery via `C0 0D 37 C0` is unavailable and ICSP (J4) with a PICkit or
   equivalent is required. Keep a stock hex and a known-good build handy.
 - This repository's images were built and validated on the host and
-  flashed to a physical N9600A4r2 on `pi@radio3`; see `docs/bench-log.md`
-  for the bring-up record.
+  flashed to a physical N9600A4r2 on `pi@radio3`; see
+  `docs/validation.md` for the bring-up record.

@@ -1,49 +1,70 @@
 # Bench bring-up and tests
 
-This is the bench checklist for an N9600A4r2 (dsPIC33EP256GP502 in a
-28-pin SPDIP, stock bootloader v3.06 or later, ideally v3.44) running
-v0.2.0. Host-side builds and tests pass, and the first full bench run on
-`pi@radio3` is recorded in [bench-log.md](bench-log.md).
+Bench checklist for an N9600A4r2 (dsPIC33EP256GP502 in a 28-pin SPDIP,
+stock bootloader v3.06 or later, ideally v3.44). Current image families
+are the v0.2.0 1200 baud AFSK AX.25 mule and the v0.3.0 mode 5 and mode
+9 IL2P+CRC QPSK images. They keep the stock bootloader and use the
+prototype native host protocol in `docs/host-wire-format.md`. The latest
+hardware bench record is in `docs/validation.md`.
 
 ## 1. Build and check locally
 
 ```sh
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin firmware
 make test
+make wav direwolf-test   # optional Dire Wolf check of the AFSK hello WAV
+make qpsk-wav            # 50 ms default mode 5/9 WAV samples
+make qpsk-rx-oracle      # host QPSK RX against pdn-soundmodem fixtures
 ```
 
 Outputs:
 
-- `firmware/build/N9600A-native-v0.2.0.hex` (flashable, 2315 lines)
-- `firmware/build/app.elf`, `app.hex`, `app.map` (application only, for
-  inspection)
+- `firmware/build/N9600A-native-v0.2.0.hex` (mule, 2354 lines)
+- `firmware/build/app.elf`, `app.hex`, `app.map` (application only)
 
-`make test` runs the AFSK loopback simulation (1047 checks), the C wire
-and IL2P codec tests, image contract checks, and the Python tool tests. The image
-test confirms the stock bootloader bytes, config words, reset and vector
-entries, the exact `flashtnc.py` 256GP signature line, and lowercase
-canonical Intel HEX.
+Single-mode QPSK images are selected at build time:
+
+```sh
+make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode9 firmware
+make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode5 firmware
+```
+
+They produce `firmware/build/N9600A-mode9-v0.3.0.hex` (5737 lines) and
+`firmware/build/N9600A-mode5-v0.3.0.hex` (5739 lines); prebuilt copies are
+in `prebuilt/`. The default `MODE` is `mule`; switching modes forces a
+rebuild through `firmware/build/.mode-*`.
+
+`make test` runs the AFSK loopback simulation (1047 checks), C wire, IL2P
+(5336 checks) and QPSK TX/RX tests (138623 and 614 checks), image/build
+checks (13 and 7 tests) and 34 Python host/flasher tests. `make
+qpsk-rx-oracle` needs numpy and defaults to the pdn-soundmodem `samples`
+directory at `/home/tf/work124/pdn-soundmodem/samples`. To use another
+checkout, run
+`python3 tools/qpsk_rx_fixtures.py --decoder firmware/build/qpsk_rx_decode --samples <pdn>/samples`
+directly (the Makefile target does not forward `--samples`).
 
 ## 2. Before flashing
 
-- Keep the stock image to hand for restore:
+- Keep the stock image for restore:
   `https://raw.githubusercontent.com/ninocarrillo/flashtnc/master/N9600A-v3-44.hex`.
-- Use a bench radio or a dummy load. v0.2.0 transmits only when the host
-  sends a `SEND` request; SW2 does nothing.
-- Set SW3 **TDC open** (AC coupling). Set LVL and RG for your radio/audio
-  source. SW1 is ignored by v0.2.0 and its nibble is reported in metadata.
-- Do not run any other program on the TNC serial port during flashing.
-- The custom image targets dsPIC33EP256GP. Do not use it on a 512GP board.
-- On the current bench the TNC is `/dev/ttyACM0` on `pi@radio3`. The
-  separate `/dev/ttyUSB0` CP2102 is unrelated and must not be touched.
+- Use a bench radio or dummy load. The firmware transmits only when the
+  host sends `SEND`; SW2 does nothing.
+- Set SW3 **TDC open** (AC coupling). Set LVL and RG for the radio/audio
+  source. SW1 is ignored by all images and its nibble is reported in
+  metadata.
+- Run nothing else on the TNC serial port during flashing.
+- The images target dsPIC33EP256GP (256GP). Do not use them on a 512GP
+  board. On the current bench the TNC is `/dev/ttyACM0` on `pi@radio3`;
+  the separate `/dev/ttyUSB0` CP2102 is unrelated and must not be touched.
 
 ## 3. Flash from stock firmware
 
-The board is normally running stock NinoTNC firmware, which speaks KISS
-and only accepts the stock bootloader escape. Use the legacy path:
+Stock NinoTNC firmware speaks KISS and only accepts the bootloader
+escape, so first flash uses `--legacy` (or stock `flashtnc.py`):
 
 ```sh
 python3 tools/ninotnc_flash.py prebuilt/N9600A-native-v0.2.0.hex /dev/ttyACM0 --legacy
+python3 tools/ninotnc_flash.py prebuilt/N9600A-mode9-v0.3.0.hex /dev/ttyACM0 --legacy
 ```
 
 The stock updater also works unchanged:
@@ -52,17 +73,25 @@ The stock updater also works unchanged:
 python3 flashtnc/flashtnc.py prebuilt/N9600A-native-v0.2.0.hex /dev/ttyACM0
 ```
 
-Expected log shape:
+The `flashtnc/flashtnc.py` command requires a separate checkout of
+<https://github.com/ninocarrillo/flashtnc> (for example cloned as
+`flashtnc/` next to this repository); that directory is not part of this
+repo.
 
-- target identified as dsPIC33EP256GP via the bootloader signature line
-- bootloader entered and answers `K`
+Expected:
+
+- hex target identified as dsPIC33EP256GP via the bootloader signature
+- bootloader entered and answers `K` (or a `V` probe fallback if `K` is
+  missed)
 - bootloader version `d` (v3.44 256GP)
-- about 2315 hex lines accepted
-- `Z` / firmware update successful, the TNC resets and the PKT LED (D4)
+- expected number of hex lines accepted (2354 mule, 5737 mode 9, 5739
+  mode 5 in the final prebuilt images)
+- `Z` / firmware update successful; the TNC resets and the PKT LED (D4)
   blinks once for about 250 ms.
 
-If the updater reports the wrong target or refuses the bootloader
-version, stop; do not force it.
+Once custom firmware is running, omit `--legacy` to use the native
+`ENTER_BOOTLOADER` path. If the updater reports the wrong target or
+refuses the bootloader version, stop; do not force it.
 
 ## 4. First native smoke test over USB
 
@@ -73,26 +102,33 @@ python3 tools/ninotnc_host.py --port /dev/ttyACM0 meta
 
 Expected from `info`:
 
-- modem name `N9600A native modem`, firmware version `0.2.0`
+- modem name `N9600A native modem`, firmware `0.2.0` (mule) or `0.3.0`
+  (mode 5/9)
 - maximum frame 640, maximum datagram 512, clock 57604 Hz
 - lease 5000 ms, ACK timeout 400 ms
-- capabilities: ExactTransmitted, Cancel, ChannelBusy, Congestion,
-  Occupancy, ExpeditedFirstSlot, Closed, Metadata; not Adaptive,
-  ReplyWait, PathReport, BurstNotDecoded, SenderAddress, Quality or
-  ReceivingBracket.
+- capabilities `0x0000670e`: ExactTransmitted, Cancel, ChannelBusy,
+  Congestion, Occupancy, ExpeditedFirstSlot, Closed, Metadata; all other
+  defined capabilities false.
 
-Expected metadata entries include:
+Expected metadata:
 
-- firmware name `N9600A native modem`, version `0.2.0`
-- board `N9600A4r2`, MCU `dsPIC33EP256GP502`, Fcy 66360000 Hz
-- mode `1200 AFSK AX.25 (native mule)`, modulation `AFSK Bell 202`,
-  framing `AX.25 HDLC`
-- bit rate 1200, symbol rate 1200, carrier 0, occupied bandwidth 0
-- maximum datagram 512, NinoTNC mode 6
-- DIP switch nibble as wired, PTT state 0, uptime ticks increasing.
+- firmware name/version, board `N9600A4r2`, MCU `dsPIC33EP256GP502`, Fcy
+  66360000 Hz
+- mode description: mule `1200 AFSK AX.25 (native mule)` / `AFSK Bell
+  202` / `AX.25 HDLC` / 1200/1200 / carrier 0 / bandwidth 0 / mode 6;
+  mode 5 `3600 QPSK IL2P+CRC (NinoTNC mode 5)` / `QPSK 1800 Bd` /
+  `IL2P+CRC` / 3600/1800 / carrier 1650 / limit 3000 / mode 5; mode 9
+  `600 QPSK IL2P+CRC (NinoTNC mode 9)` / `QPSK 300 Bd` / `IL2P+CRC` /
+  600/300 / carrier 1500 / limit 500 / mode 9
+- max datagram 512, DIP switch nibble as wired, PTT state 0, rising
+  uptime ticks
+- mode 5/9 only: `0x0200 rx_freq_offset` (i32 centi-Hz; can be nonzero
+  on idle noise), `0x0301 tx_preamble_ms` and `0x0303 tx_preamble_bits`
+- all images: `0x0300 tx_keyup_ms`, `0x0302 tx_tail_ms`; 19 metadata
+  items on the mule, 22 on mode 5/9.
 
-If there is no reply, check UART PPS/baud, TX/RX orientation and that
-the board actually reset into v0.2.0 (PKT LED blink, D6 off).
+If there is no reply, check UART PPS/baud, TX/RX orientation and that the
+board reset into the expected image (PKT blink, D6 off on idle).
 
 ## 5. Identity, transmit and events
 
@@ -100,124 +136,136 @@ the board actually reset into v0.2.0 (PKT LED blink, D6 off).
 python3 tools/ninotnc_host.py --port /dev/ttyACM0 send-hello --identity M0LTE
 ```
 
-The helper sets the identity, sends the canned AX.25 UI frame
-`HELLO>CQ: hello world` to `Everyone`, and waits for its `TRANSMITTED`
-event. Expect:
+The helper sets the identity, sends the 27-byte AX.25 UI frame
+`HELLO>CQ: hello world` (without FCS) to `Everyone`, and waits for
+`TRANSMITTED`. Expected default airtime:
 
-- D6 (TX QUEUE) and D1 (TX) light while transmitting,
-- PTT line (DB9 pin 3) pulls low for roughly 0.64 s,
-- filtered 1200/2200 Hz AFSK audio on TP1 / DB9 pin 1,
-- audio airtime about 0.32 s: 16 preamble flags (107 ms) + 29-byte AX.25
-  frame with stuffing and flags (about 200 ms) + two tail flags, excluding
-  the 300 ms TXDELAY and 20 ms PTT tail,
-- a `TRANSMITTED` event with format 6, rate 1200 and nonzero end tick and
-  airtime.
+| Image | Format / rate | Preamble | TRANSMITTED airtime_ticks |
+|---|---|---|---|
+| mule (default key-up 300 ms) | 6 / 1200 | 16 HDLC flags + 2 tail flags | 18048 (0.313 s audio) |
+| mode 5 (50 ms preamble) | 5 / 3600 | 180 bits / 90 symbols | 11681 (0.203 s audio) |
+| mode 9 (50 ms preamble) | 9 / 600 | 32 bits / 16 symbols | 55873 (0.970 s audio) |
 
-Decode the transmission with a second TNC, a sound card running Dire Wolf
-or another 1200 baud AFSK AX.25 modem, or a radio. It should decode as:
+The mule also keys a 300 ms silent lead before flags; PSK key-up defaults
+to 0. All add a 20 ms PTT tail after audio. `TRANSMITTED` is raised at
+the last audio sample, before the tail finishes; key-up and tail count as
+own `CHANNEL_BUSY`/occupancy but not audio airtime.
 
-```
-HELLO>CQ: hello world
-```
+Observe D6 (TX QUEUE) and D1 (TX) lighting, PTT (DB9 pin 3) pulling low,
+filtered audio on TP1 / DB9 pin 1, and decode with another modem or sound
+card. The mule frame should decode as `HELLO>CQ: hello world` at 1200
+baud AFSK; PSK frames require an IL2P+CRC QPSK receiver (pdn-soundmodem
+or the same firmware mode).
 
-Other queue behaviour to try:
+Queue behaviour to try:
 
-- Send several datagrams quickly to fill the four-slot queue; the fifth
-  returns `QueueFull`, and `CONGESTION` reports writable false then true
-  as slots free.
+- Send datagrams quickly to fill the four-slot queue; the next returns
+  `QueueFull`, and `CONGESTION` reports writable false then true as slots
+  free.
 - `CANCEL_TAG` or `CANCEL_ADDRESS` before a queued burst keys produces
   `DROPPED(Cancelled)` in queue order.
 - `SNAPSHOT` after sending to an address returns one Configured link
   state per non-`Everyone` destination in first-sent order.
+- `tools/bench_exercise.py /dev/ttyACM0` runs the full protocol exercise
+  (it keys PTT, so connect a dummy load or radio first).
 
-## 6. Receive test
+## 6. TX timing configuration
+
+```sh
+python3 tools/ninotnc_host.py --port /dev/ttyACM0 config
+python3 tools/ninotnc_host.py --port /dev/ttyACM0 config --keyup-ms 10 --preamble-ms 50 --tail-ms 100
+```
+
+Values are 0..2550 ms; `tx_preamble_ms` is accepted only on mode 5/9
+images (mule returns Unsupported). Settings persist across sessions until
+reboot, apply from the next burst and appear in metadata. Examples:
+mode 9 preamble 100 ms gives `tx_preamble_bits` 60 and hello airtime
+58561 ticks; `tx_keyup_ms` delays `TRANSMITTED` by that lead;
+`tx_tail_ms` keys the transmitter for that long after audio; `CHANNEL_BUSY`
+clears for the longer of `tx_tail_ms` and the fixed 100 ms own-busy tail
+after `TRANSMITTED` (20 ms tail gives about a 100 ms busy tail, 250 ms
+gives about 250 ms). Key-up and tail also appear in occupancy `own`. The TX bit buffer is
+fixed at 768 bytes, so very large preamble settings can make long
+datagrams fail packing at kickoff and be dropped with `NoLongerFits`; for
+a 512-byte frame the first failing settings are 414 ms (mode 5) and
+2482 ms (mode 9).
+
+## 7. Mode 5 and mode 9 receive test
 
 ```sh
 python3 tools/ninotnc_host.py --port /dev/ttyACM0 monitor --seconds 30
 ```
 
-Feed a 1200 baud AFSK AX.25 signal into the TNC DB9 RX pin (TP3) from
-another TNC, a sound card interface or a signal generator. Keep the input
-within 0 to 3.3 V at TP3 (the stock U1D stage is biased at 1.65 V; AC
-couple into RXA). The TNC should raise DCD (D3) while the carrier is
-present, pulse PKT (D4) on a good frame, and print a `RECEIVED` event with
-the datagram bytes. A bad FCS pulses CRC (D5) and produces no event.
+For mode 5/9, feed a matching QPSK+IL2P+CRC signal into DB9 RX (TP3),
+AC coupled and roughly 0.1 to 1 V p-p at TP3 without clipping (C16 blocks
+DC; U1D and the ADC input sit at an internal 1.65 V bias). On a good
+frame DCD (D3) should assert during the burst, PKT (D4) should pulse and
+a `RECEIVED` event should carry the 1..512 byte AX.25 datagram without
+FCS. Bad RS/CRC frames pulse CRC (D5). `0x0200` metadata reports the
+tracked carrier offset.
 
-There is no sound card on the current bench, so a full audio loopback
-needs one wired up or a second 1200 baud modem.
+The current bench has no sound card or radio attached, so the hardware
+RX audio path is not yet verified there; host validation against pdn,
+stock NinoTNC, QtSoundModem and demo WAV fixtures is in
+`docs/validation.md`.
 
-## 7. Reflash tests
-
-Native path (v0.2.0 running): the flasher handshakes, sends
-`ENTER_BOOTLOADER`, drains the transport ACK, then uses the stock
-bootloader protocol.
+## 8. AFSK receive test (mule)
 
 ```sh
-python3 tools/ninotnc_flash.py prebuilt/N9600A-native-v0.2.0.hex /dev/ttyACM0
+python3 tools/ninotnc_host.py --port /dev/ttyACM0 monitor --seconds 30
 ```
 
-Legacy escape (v0.2.0 running, as stock `flashtnc.py` would do):
+Feed a 1200 baud AFSK AX.25 signal into DB9 RX (TP3), AC coupled and
+roughly 0.1 to 1 V p-p without clipping (C16 blocks DC; stock U1D and the
+ADC input sit at an internal 1.65 V bias). DCD (D3) should assert, PKT
+(D4) pulse and a `RECEIVED` event carry the datagram. Bad FCS pulses CRC
+(D5) and raises no event.
+
+## 9. Reflash tests
+
+Native path from any running custom image (mule or mode 5/9):
+
+```sh
+python3 tools/ninotnc_flash.py prebuilt/N9600A-mode9-v0.3.0.hex /dev/ttyACM0
+```
+
+Legacy recovery path (also what stock `flashtnc.py` uses):
 
 ```sh
 python3 tools/ninotnc_flash.py prebuilt/N9600A-native-v0.2.0.hex /dev/ttyACM0 --legacy
 ```
 
-Both should reach `K`, answer `V` with `d`, accept the image and reset
-into v0.2.0 again. Restoring stock with the upstream `flashtnc.py` and
-`N9600A-v3-44.hex` should also work, after which stock GETVER (KISS
-`0x08`) returns `3.44`.
+Both should enter the bootloader (`K` or `V` probe fallback), read `d`
+from `V`, accept the image and reset into it. Restoring stock with the
+upstream `flashtnc.py` and `N9600A-v3-44.hex` should also work; after
+that stock GETVER (KISS `0x08`) returns `3.44`. Stock restore was not run
+end to end during the latest bench session.
 
-## 8. If something does not work
+## 10. If something does not work
 
 | Symptom | Things to check |
 |---|---|
 | No USB serial device | USB cable, MCP2221A enumeration; board 3.3 V rail (U2, C3) |
-| No `HELLO_ACK` | UART PPS/baud, TX/RX orientation (MCP2221A URx pin 5 from RB6, UTx pin 6 to RB5), crystal, board running v0.2.0 not stock v3.44 |
+| No `HELLO_ACK` | UART PPS/baud, TX/RX orientation (MCP2221A URx pin 5 from RB6, UTx pin 6 to RB5), crystal, correct image running (not stock v3.44) |
 | TX LED/PTT works but no audio | OC1 PWM on RB10, SW3 TDC open, level pot RV1, Bessel filter supplies |
-| Audio but no decode by receiver | TX deviation too high/low (RV1/LVL), radio not FM discriminator-friendly at 1200 AFSK, TXDELAY/settling |
-| RX never decodes | Signal level at TP3 (roughly 0.1 to 1 V p-p around 1.65 V, not clipping), RG gain switch, ADC input on RA0 |
-| Native flasher cannot enter bootloader | Confirm the board is running v0.2.0 and `info` works; `ENTER_BOOTLOADER` needs a live session |
-| Legacy flash fails at bootloader entry | Check that the app reached its main loop (PKT blink), then check UART1 PPS and baud |
+| Audio but no decode by receiver | radio/audio level and deviation, mode match (5, 9 or AFSK), 50 ms default preamble/settling, receiver carrier offset |
+| AFSK RX never decodes | AC-coupled signal at TP3 (roughly 0.1 to 1 V p-p, not clipping; internal 1.65 V bias), RG gain, ADC RA0 |
+| QPSK RX never decodes | mode image match, IL2P+CRC source, signal level, frequency offset beyond +/-35 Hz mode 9 / +/-100 Hz mode 5, `0x0200` offset while receiving |
+| Native flasher cannot enter bootloader | Confirm custom firmware is running and `info` works; `ENTER_BOOTLOADER` needs a live session; flasher probes `V` if `K` is missed |
+| Legacy flash fails at bootloader entry | Check app reached main loop (PKT blink), UART1 PPS/baud, and that the legacy scanner sees idle bytes |
 | Bricked before UART responds | Recover with ICSP on J4 and a PICkit-compatible programmer |
 
-## 8a. Mode 5 and mode 9 single-mode images (v0.3.0)
+## 11. Scope and known limits
 
-Build the single-mode QPSK images with:
-
-```sh
-make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode9 firmware
-make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode5 firmware
-```
-
-Flash the resulting `firmware/build/N9600A-mode9-v0.3.0.hex` or
-`N9600A-mode5-v0.3.0.hex` (prebuilt copies are in `prebuilt/`) with the
-native flasher. `status` should report firmware 0.3.0, framing `IL2P+CRC`,
-the mode's bit/symbol rates, carrier and occupied bandwidth, an 18th
-metadata item `0x0200 rx_freq_offset`, and mode number 5 or 9.
-`send-hello` should raise `TRANSMITTED` with format 5/9, rate 3600/600,
-and default airtime_ticks 14881 for mode 5 or 55873 for mode 9 (the
-27-byte hello frame with 50 ms preamble and flushed RRC tail). TX timing
-is read and set with `ninotnc_host.py config` (`--keyup-ms`,
-`--preamble-ms`, `--tail-ms`, each 0..2550 ms); metadata reports the
-effective `tx_preamble_bits`, and settings persist until reboot. Changing
-the mode 9 preamble from 50 ms to 100 ms changes `tx_preamble_bits` from
-32 to 60 and hello airtime ticks to 58561. Key-up and tail show up in
-`CHANNEL_BUSY` timing, not in airtime.
-
-The QPSK receiver is integrated and validated on host WAV fixtures (pdn,
-stock NinoTNC, QtSoundModem and demo recordings). A hardware RX audio test
-needs a sound card or second modem feeding DB9 RX; the current bench has
-none, so closed-loop audio and on-air checks remain open.
-
-## 9. Scope reminders
-
-This is a proving-grounds firmware, not a daily driver. Known limits of
-v0.2.0:
-
-- fixed 1200 baud AFSK AX.25 plain-profile mule only; no IL2P, modes 5
-  or 9 PSK, multi-mode, CSMA/persistence, connected-mode AX.25 (host's
-  job) or digipeating;
-- TX delay pot RV2 is not sampled; TXDELAY is fixed at 300 ms;
-- SW1 is read for metadata only; SW2 is unused; DCD threshold is fixed;
-- the queue holds four datagrams and the address table holds eight;
-- no sound-card calibration or frequency/quality measurement events yet.
+- Single-mode images only: v0.2.0 mule 1200 AFSK AX.25; v0.3.0 mode 5
+  or mode 9 QPSK+IL2P+CRC. No multi-mode image, CSMA/persistence,
+  digipeating or connected-mode AX.25 (host side) and no KISS host API.
+- TX timing key-up/tail/preamble is set through the host protocol; RV2 is
+  not sampled and SW2 is unused. Configuration is volatile across reboot.
+- The queue holds four datagrams plus the active burst; eight non-
+  `Everyone` addresses are remembered.
+- QPSK RX is single-branch, single timing phase, without equaliser,
+  timing diversity or soft-erasure RS. The off-air beacon fixture needs
+  more than its 8-byte RS correction limit. RX quality is not reported.
+- Hardware RX audio, over-the-air decode, stock NinoTNC interoperability,
+  PTT/audio spectrum and deviation measurements are still pending.

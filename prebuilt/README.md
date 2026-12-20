@@ -4,7 +4,7 @@ Built from the commits in this repository with XC16 v2.10 (`make firmware`,
 `make MODE=mode5 firmware`, `make MODE=mode9 firmware`, `make wav`).
 
 - `N9600A-native-v0.2.0.hex`: v0.2.0 1200 baud AFSK AX.25 protocol mule
-  behind the native binary host interface. SHA-256
+  behind the proposed prototype native binary host protocol. SHA-256
   `0aca41d1690d7e0b7bf8ecef675f98e6303b36d375fe2e61e3b91d649cdc1973`.
 - `N9600A-mode5-v0.3.0.hex`: v0.3.0 NinoTNC mode 5 single-mode image
   (3600 bit/s QPSK, 1800 baud, 1650 Hz carrier, IL2P+CRC, fixed-point TX
@@ -20,7 +20,7 @@ Built from the commits in this repository with XC16 v2.10 (`make firmware`,
   decodes it.
 
 All three hex images contain the stock v3.44 bootloader and config words,
-so they can be flashed with the stock `flashtnc.py` or
-`tools/ninotnc_flash.py` and reflashed afterwards. Verify with
+so they can be reflashed with `tools/ninotnc_flash.py` (native or
+`--legacy`) or with the stock `flashtnc.py` recovery path. Verify with
 `tools/verify_image.py`. Rebuild and compare with `make firmware`,
 `make MODE=mode5 firmware`, `make MODE=mode9 firmware` and `make wav`.

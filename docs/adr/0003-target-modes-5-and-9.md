@@ -1,11 +1,12 @@
 # ADR 0003: Target modes 5 and 9, single-mode images
 
 - Date: 2026-12-20
-- Status: Accepted
+- Status: Accepted; implemented as single-mode v0.3.0 images (see
+  `docs/mode-5-9.md` and `docs/validation.md`).
 
 ## Context
 
-The next firmware targets are two stock NinoTNC IL2P+CRC modes:
+The firmware targets two stock NinoTNC IL2P+CRC modes:
 
 | NinoTNC mode | Switches | Modulation | Rate | Carrier / shaping | Radio path |
 |---|---|---|---|---|---|
@@ -42,7 +43,8 @@ the practical FM voice-channel limit.
 - Target **mode 5** (3600 bit/s, FM) and **mode 9** (600 bit/s, 40 m NVIS
   SSB) with IL2P+CRC.
 - Build **single-mode images**, with the mode fixed at build time and
-  reported through the host handshake and the plain-modem `LinkState`.
+  reported through metadata and the plain-modem `LinkState` (the HELLO
+  handshake carries no mode field).
 - Use the plain-modem profile of the host contract for both, with fixed
   rate/room, exact transmit timing, carrier sense and no adaptive claims.
 - Do not couple mode 5/9 delivery to OFDM-FM, KISS or multi-mode support.

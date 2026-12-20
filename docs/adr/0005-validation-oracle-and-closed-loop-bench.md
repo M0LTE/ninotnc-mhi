@@ -1,7 +1,8 @@
 # ADR 0005: Validation oracle and closed-loop bench
 
 - Date: 2026-12-20
-- Status: Proposed
+- Status: Accepted (pdn oracle used for host TX/RX validation; stock
+  NinoTNC and sound-card loop still pending on the bench).
 
 ## Context
 
@@ -18,7 +19,7 @@ audio, frequency offset, noise, band limiting and recordings. There is no
 radio on that bench, so RF effects (SSB ALC/compression/splatter, FM
 deviation, spurs, VOX/PTT timing, NVIS fading) cannot be signed off there.
 
-## Decision (recommended)
+## Decision
 
 - Use `pdn-soundmodem` as the **primary waveform and framing oracle**:
   generate its `qpsk600`/`qpsk3600` signals for receiver tests, decode our
@@ -30,16 +31,18 @@ deviation, spurs, VOX/PTT timing, NVIS fading) cannot be signed off there.
 - Do not rely on the bench loop for RF cleanliness or regulatory
   compliance; plan a radio and spectrum measurement for mode 9 and mode 5
   before on-air use.
-- Do not touch the NinoTNC attached to `pi@radio3` until access, firmware
-  variant, flashing/restore rules and recovery options are agreed.
+- Bench access, firmware variant, flashing/restore rules and recovery
+  options were agreed; the 256GP board on `pi@radio3` was identified and
+  used for bring-up.
 
 ## Open items
 
-- The bench board may be a 256GP (3.xx firmware) or 512GP (4.xx firmware).
-  Inspect via stock GETVER/bootloader version letter and package marking
-  before flashing. The current image only targets 256GP.
-- Primary oracle testing can start without the physical board, using
-  `pdn-soundmodem` and recorded/synthetic audio.
+- The bench board is a 256GP (stock 3.44, board revision 04); 512GP
+  images are not targeted.
+- Host validation uses `pdn-soundmodem`, stock NinoTNC, QtSoundModem and
+  demo WAV fixtures. The wired stock NinoTNC interoperability check and
+  sound-card closed loop still need a sound card or radio connection on
+  the bench.
 
 ## Consequences
 

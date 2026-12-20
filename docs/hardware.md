@@ -39,7 +39,7 @@ stock v3.44 firmware's peripheral setup and PPS writes.
 |---|---|---|---|
 | 1 | /MCLR | MCLR | reset, 47 k pull-up R11, ICSP J4-1 |
 | 2 | RA0 / AN0 | U1D output | RX audio ADC input |
-| 3 | RA1 / AN1 | RV2 wiper | TX Delay pot, not sampled (firmware uses KISS TXDELAY) |
+| 3 | RA1 / AN1 | RV2 wiper | TX delay pot, not sampled (TX timing is configured through the host protocol) |
 | 4 | RB0 | PTT | output high keys Q1 and lights D1 TX LED |
 | 5 | RB1 | MODE2 | DIP switch input, pull-down on |
 | 6 | RB2 / PGEC1 | MODE1 | DIP switch input (also ICSP) |
@@ -73,8 +73,9 @@ stock v3.44 firmware's peripheral setup and PPS writes.
   RP37, matching the wiring to the MCP2221A and confirming the typo.
 - The stock v3.44 firmware contains a helper at `0x01b0ae` that samples
   RB3, RB4, RB2 and RB15, whereas the A4r2 schematic wires MODE0/1/2/3 to
-  RB3/RB2/RB1/RB15 and puts INH2 on RB4. This proof-of-concept follows the
-  schematic for its status readout and does not use SW1 to choose a mode.
+  RB3/RB2/RB1/RB15 and puts INH2 on RB4. This firmware follows the
+  schematic for the metadata switch readout and does not use SW1 to
+  choose a mode; the mode is fixed at build time.
 - D4 PKT shares its anode node with the ID net (RB8/RB9). The firmware
   configures RB8/RB9 as inputs and drives RB12 as an output; RB12 high
   lights D4 and is read back high on RB8/RB9.
@@ -105,16 +106,26 @@ RB0 low releases PTT.
   DC on the radio TX pin.
 - **SW3 LVL, RG, INH**: set for the radio as usual (LVL selects the level
   range, RG selects 1x/11x RX gain, INH is unused by this firmware).
-- **SW1 MODE**: ignored for mode selection. The status reply reports the
-  raw nibble; setting `0110` matches the stock NinoTNC 1200 AFSK AX.25
-  switch position.
-- **SW2 TEST TX**: press to transmit the built-in `HELLO>CQ` AX.25 UI
-  frame carrying `hello world`.
+- **SW1 MODE**: ignored for mode selection in all images. Metadata key
+  `0x0202` reports the raw nibble; setting `0110` matches the stock
+  NinoTNC 1200 AFSK AX.25 switch position.
+- **SW2 TEST TX**: unused in all current images; there is no built-in
+  button transmit. The canned `HELLO>CQ` frame is built by
+  `ax25_build_hello()` in `firmware/src/modem/ax25.c` and used only by
+  host tests and the host WAV generators.
 
-## Why a 1200 baud AFSK AX.25 modem
+## Firmware modes and the analog path
 
-It is the smallest end-to-end demonstration that exercises the real
-hardware and the stock bootloader contract: USB KISS in and out, the
-dsPIC ADC and PWM audio paths, PTT, the DIP/test button and LEDs, and over
-the air HDLC/AX.25 framing with a real, decodable signal. It is a single
-fixed mode, not a replacement for the multi-mode stock firmware.
+Two single-mode image families exercise the same board hardware:
+
+- v0.2.0 mule: 1200 baud Bell 202 AFSK AX.25 with HDLC framing, 48
+  samples per bit at the 57.6 kHz ADC/PWM rate.
+- v0.3.0 mode 5 and mode 9: fixed-point QPSK with IL2P+CRC framing at
+  1800 and 300 baud respectively, using the same PWM TX filter and ADC RX
+  path.
+
+The host interface is the prototype native binary protocol, not KISS;
+see `docs/design.md`, `docs/host-wire-format.md` and `docs/mode-5-9.md`.
+The analog chain was analysed from the schematic and stock firmware; its
+measured RF/audio performance (PWM spurs, deviation, filter response) has
+not been characterised on the bench yet.

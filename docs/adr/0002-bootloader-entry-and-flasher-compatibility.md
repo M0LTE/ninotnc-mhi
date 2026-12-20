@@ -1,7 +1,8 @@
 # ADR 0002: Bootloader entry and flasher compatibility
 
 - Date: 2026-12-20
-- Status: Proposed (recommended for discussion)
+- Status: Accepted and implemented in firmware v0.2.0/v0.3.0; both entry
+  paths were exercised on the N9600A4r2 (see `docs/validation.md`).
 
 ## Context
 
@@ -19,8 +20,10 @@ firmware.
 Once KISS is removed from the host interface (ADR 0001), stock
 `flashtnc.py` can no longer reflash the running custom firmware unless the
 firmware still recognises its entry handshake. The very first flash of a
-custom image from stock firmware also still requires stock `flashtnc.py`
-(or ICSP), because the stock application only understands that handshake.
+custom image from stock firmware requires that legacy entry handshake
+(either stock `flashtnc.py` or `tools/ninotnc_flash.py --legacy`), because
+the stock application only understands those bytes; ICSP is the hardware
+fallback.
 
 ## Options
 
@@ -34,10 +37,10 @@ custom image from stock firmware also still requires stock `flashtnc.py`
    idle, then calls the stock bootloader exactly as now. The escape is not
    part of the host API and does not make the interface KISS.
 
-## Recommendation
+## Decision
 
-Choose **option 2 (dual path)** while the custom host transport is young and
-there is no programmer:
+Option 2 (dual path) was chosen and implemented while the custom host
+transport is young and there is no programmer:
 
 - Keep the stock bootloader and config region unmodified at
   PC `0x029400..0x02affb`.
@@ -49,8 +52,9 @@ there is no programmer:
   board. Native frames must start in a way that cannot collide with it: for
   example every native frame begins with a `0x00` COBS delimiter, while
   idle bytes are scanned for the literal legacy sequence.
-- Test both entry paths on hardware before relying on either, and keep a
-  stock hex and the 512GP/256GP target details at hand.
+- Both entry paths were tested on hardware before relying on either; the
+  native flasher also probes `V` if the bootloader's ready `K` is missed.
+  Keep a stock hex and the 512GP/256GP target details at hand.
 - With no PIC programmer, ICSP on the ZIF board is a last-resort recovery
   route, not the plan A.
 
@@ -63,6 +67,7 @@ there is no programmer:
 - The native flasher must match the stock bootloader's protocol and chip
   checks (lowercase bootloader letter = 256GP, uppercase = 512GP; target
   signature line in the image).
-- The first flash onto a stock-firmware board still uses stock
-  `flashtnc.py`, which is acceptable because that is the bootloader-era
-  tool, not part of the new host interface.
+- The first flash onto a stock-firmware board uses the legacy entry
+  handshake via stock `flashtnc.py` or `ninotnc_flash.py --legacy`, which
+  is acceptable because that is the bootloader-era transport, not part of
+  the new host API.
