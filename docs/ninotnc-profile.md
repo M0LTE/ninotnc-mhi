@@ -1,8 +1,9 @@
 # NinoTNC wire profile (version 2 standard-track draft implementation)
 
 This document records the NinoTNC-specific profile and the exact wire
-behaviour implemented by firmware v0.4.0 (mule, C4FSK modes 3 and 1 and
-PSK modes 5, 8, 9, 10 and 11), the experimental v0.6.0 OFDM-FM format 192
+behaviour implemented by firmware v0.4.0 (mule, C4FSK modes 3 and 1,
+PSK modes 5, 8, 9, 10 and 11, GFSK modes 0, 2 and 4 and AFSK modes 7, 12
+and 14), the experimental v0.6.0 OFDM-FM format 192
 image, and the Python host tools. It is a **device profile implementing the version
 2 standard-track draft**, not a published standard. The generic MHI encoding
 and session rules are in the modem-host repository
@@ -15,12 +16,20 @@ direction is ADR 0007.
   57600 8N1 in the current profile.
 - Firmware v0.4.0 mule: 1200 baud Bell 202 AFSK AX.25, format 6, rate
   1200 bit/s.
+- Firmware v0.4.0 mode 0: 9600 baud GFSK AX.25 HDLC baseband, format 0,
+  rate 9600 bit/s, 20000 Hz occupied-bandwidth limit.
 - Firmware v0.4.0 mode 1: 19200 bit/s C4FSK, 9600 baud, baseband,
   format 1, rate 19200 bit/s, 20000 Hz occupied-bandwidth limit.
+- Firmware v0.4.0 mode 2: 9600 baud GFSK IL2P+CRC baseband, format 2,
+  rate 9600 bit/s, 20000 Hz occupied-bandwidth limit.
 - Firmware v0.4.0 mode 3: 9600 bit/s C4FSK, 4800 baud, baseband, format
   3, rate 9600 bit/s, 10000 Hz occupied-bandwidth limit.
+- Firmware v0.4.0 mode 4: 4800 baud GFSK IL2P+CRC baseband, format 4,
+  rate 4800 bit/s, 10000 Hz occupied-bandwidth limit.
 - Firmware v0.4.0 mode 5: 3600 bit/s QPSK, 1800 baud, 1650 Hz carrier,
   format 5, rate 3600 bit/s.
+- Firmware v0.4.0 mode 7: 1200 baud Bell 202 AFSK IL2P+CRC, format 7,
+  rate 1200 bit/s, 3000 Hz occupied-bandwidth limit.
 - Firmware v0.4.0 mode 8: 300 bit/s BPSK, 300 baud, 1500 Hz carrier,
   format 8, rate 300 bit/s, 500 Hz occupied-bandwidth limit.
 - Firmware v0.4.0 mode 9: 600 bit/s QPSK, 300 baud, 1500 Hz carrier,
@@ -29,6 +38,10 @@ direction is ADR 0007.
   format 10, rate 1200 bit/s, 2400 Hz occupied-bandwidth limit.
 - Firmware v0.4.0 mode 11: 2400 bit/s QPSK, 1200 baud, 1500 Hz carrier,
   format 11, rate 2400 bit/s, 2400 Hz occupied-bandwidth limit.
+- Firmware v0.4.0 mode 12: 300 baud 1600/1800 Hz AFSK AX.25 HDLC, format
+  12, rate 300 bit/s, 500 Hz occupied-bandwidth limit.
+- Firmware v0.4.0 mode 14: 300 baud 1600/1800 Hz AFSK IL2P+CRC, format
+  14, rate 300 bit/s, 500 Hz occupied-bandwidth limit.
 - Firmware v0.6.0 experimental OFDM-FM: M0LTE.OfdmFm standard format 192
   for host TX (56 BPSK carriers, 1500 Hz top, 12 kHz baseband, 4-32 symbol
   payload bursts selected by length), format 192 in events/link state,
@@ -54,10 +67,13 @@ but this is a property of these profiles, not of the host interface:
 - **Protocol 0 (`Ax25Frame`) is stock AX.25-shaped:** for protocol 0 the
   mule treats the opaque datagram as a whole AX.25 frame without FCS,
   appends FCS and sends HDLC/flags/bit stuffing/NRZI over Bell 202 AFSK;
-  the C4FSK modes (3 and 1) and PSK modes (5, 8, 9, 10 and 11) wrap it in
-  IL2P+CRC Type 0 with their mode preamble and sync (`5D 57 DF 7F` for
-  C4FSK, `0xF15E48` for PSK). RX validates FCS (mule) or IL2P, accepts
-  Type 0/1, and reports the frame/payload with protocol 0.
+  modes 0 (GFSK AX.25) and 12 (300 AFSK AX.25) do the same with their
+  pulse shaping and NRZI (mode 0 also G3RUH scrambles); the C4FSK modes
+  (3 and 1), PSK modes (5, 8, 9, 10 and 11), GFSK modes 2 and 4 and AFSK
+  modes 7 and 14 wrap it in IL2P+CRC Type 0 with their mode preamble and
+  sync (`5D 57 DF 7F` for C4FSK, `0xF15E48` for PSK/GFSK/AFSK). RX
+  validates FCS (mule/modes 0/12) or IL2P, accepts Type 0/1, and reports
+  the frame/payload with protocol 0.
 - **Non-zero protocol profile encapsulation:** for any `protocol != 0`
   the host payload is wrapped on air as `0xFF`, protocol byte, opaque
   datagram and unwrapped by a receiving NinoTNC v0.4.0 profile. The
@@ -96,6 +112,16 @@ but this is a property of these profiles, not of the host interface:
   2-byte wrapper around a 512-byte non-zero-protocol datagram; stock
   protocol 0 frames remain up to 512 bytes. Default 50 ms preamble bits:
   mode 5 180, mode 8 24, mode 9 32, mode 10 60, mode 11 120.
+- **GFSK timings (modes 0, 2, 4):** 0 ms key-up, 50 ms preamble, 20 ms
+  tail; metadata 21 items (no RX offset). Frame limit 514 bytes as for
+  the other wrapped modes. Default 50 ms preamble: mode 0 60 opening HDLC
+  flags (480 bits), mode 2 480 alternating IL2P preamble bits, mode 4
+  240 bits.
+- **AFSK new timings (modes 7, 12, 14):** 0 ms key-up, 50 ms preamble,
+  20 ms tail; metadata 21 items (no RX offset). Frame limit 514 bytes.
+  Default 50 ms preamble: mode 7 60 alternating IL2P preamble bits, mode
+  12 8 training zero bits plus two opening flags (metadata reports 24
+  leading bits), mode 14 16 alternating IL2P preamble bits.
 
 ## NinoTNC metadata keys
 
@@ -114,23 +140,24 @@ metadata request/response (section 9 of the MHI wire protocol, <https://github.c
 | 0x0102 | string | all | framing (`AX.25 HDLC` or `IL2P+CRC`) |
 | 0x0103 | u32 | all | bit rate, bit/s |
 | 0x0104 | u32 | all | symbol rate, baud |
-| 0x0105 | u32 | all | carrier centre, Hz (0 for mule) |
-| 0x0106 | u32 | all | occupied bandwidth limit, Hz (0 mule, 3000 mode 5, 500 modes 8/9, 2400 modes 10/11, 10000 mode 3, 20000 mode 1, 1500 OFDM) |
+| 0x0105 | u32 | all | carrier centre, Hz (0 for mule/baseband; 1700 for modes 7/12/14; 1500/1650 for PSK) |
+| 0x0106 | u32 | all | occupied bandwidth limit, Hz (0 mule, 3000 modes 5/7, 500 modes 8/9/12/14, 2400 modes 10/11, 10000 modes 3/4, 20000 modes 0/1/2, 1500 OFDM) |
 | 0x0107 | u16 | all | maximum datagram bytes (512; 23 for OFDM v0.6.0) |
-| 0x0108 | u16 | all | NinoTNC mode number (6 mule; 1, 3, 5, 8, 9, 10 or 11 PSK/C4FSK; 0 for OFDM format 192) |
+| 0x0108 | u16 | all | NinoTNC mode number (6 mule; 0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12 or 14 single-mode; 0 for OFDM format 192) |
 | 0x0200 | i32 | PSK only | last tracked RX carrier offset, 0.01 Hz units (omitted on C4FSK) |
 | 0x0201 | i32 | none yet | RX quality, 0.01 dB units (defined, not emitted) |
 | 0x0202 | u8 | all | DIP switch nibble as wired |
 | 0x0203 | u8 | all | PTT state 0/1 |
 | 0x0204 | u64 | all | modem clock ticks (Timer3 uptime) |
 | 0x0300 | u16 | all | `tx_keyup_ms` |
-| 0x0301 | u16 | PSK/C4FSK | `tx_preamble_ms` |
+| 0x0301 | u16 | PSK/C4FSK/AFSK/GFSK | `tx_preamble_ms` |
 | 0x0302 | u16 | all | `tx_tail_ms` |
-| 0x0303 | u16 | PSK/C4FSK | effective `tx_preamble_bits` (read-only) |
+| 0x0303 | u16 | PSK/C4FSK/AFSK/GFSK | effective `tx_preamble_bits` (read-only) |
 
 The mule and OFDM image emit 19 items (0x0301 and 0x0303 are omitted
-along with 0x0200/0x0201); C4FSK images (1, 3) emit 21 items (0x0200 and
-0x0201 omitted); PSK images (5, 8, 9, 10, 11) emit 22. Dynamic values are
+along with 0x0200/0x0201); C4FSK images (1, 3) and AFSK/GFSK modes
+(0, 2, 4, 7, 12, 14) emit 21 items (0x0200 and 0x0201 omitted); PSK
+images (5, 8, 9, 10, 11) emit 22. Dynamic values are
 sampled when `META_GET` is answered. `0x0200` reflects the last
 tracker/seed value and can be nonzero on idle noise before any burst. Metadata is negotiated
 by protocol feature bit 0; the Python host refuses `meta_get` if it was
@@ -141,10 +168,10 @@ not negotiated.
 The v2 `SET_CONFIG` request (section 10 of the MHI wire protocol, <https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md>)
 accepts the following profile keys, all 0..2550 ms:
 
-| Key | Meaning | Mule default | PSK/C4FSK default |
+| Key | Meaning | Mule default | Single-mode v0.4.0 default |
 |---|---|---|---|
 | 0x0300 | silent PTT key-up lead before audio | 300 ms | 0 ms |
-| 0x0301 | NinoTNC preamble TXDELAY (PSK bits or C4FSK 0x77 bytes) | unsupported | 50 ms |
+| 0x0301 | NinoTNC preamble TXDELAY (mode-specific flags/bits/bytes) | unsupported | 50 ms |
 | 0x0302 | PTT tail after audio | 20 ms | 20 ms |
 
 For QPSK PSK modes (5, 9, 11) `bits = floor(tx_preamble_ms * bit_rate /
@@ -153,15 +180,21 @@ For QPSK PSK modes (5, 9, 11) `bits = floor(tx_preamble_ms * bit_rate /
 parity rounding. For C4FSK modes (3, 1) `bytes = max(symbol_rate / 50 /
 4, floor(tx_preamble_ms * bit_rate / 1000 / 8))` and `bits = bytes * 8`.
 At 50 ms: mode 5 gives 180 bits, mode 8 24, mode 9 32, mode 10 60, mode
-11 120, mode 3 480 (60 bytes) and mode 1 960 (120 bytes). Values persist
+11 120, mode 3 480 (60 bytes), mode 1 960 (120 bytes), mode 7 60, mode
+2 480, mode 4 240, mode 12 24 (8 training zeros + two opening flags) and
+mode 14 16. Mode 0 and mode 12 AX.25 packing depends on the frame's
+bit stuffing; over-long preamble settings are refused and dropped with
+`NoLongerFits` at kickoff. Values persist
 across sessions until reboot, apply atomically from the next burst and
 are readable in metadata 0x0300..0x0303. The preamble uses the shared
 768-byte TX stream/bit buffer: a full 512-byte protocol-0 frame first
 fails packing at 414 ms preamble in mode 5, 2482 ms mode 9, 1241 ms mode
-10, 621 ms mode 11, 155 ms mode 3 and 78 ms mode 1 (mode 8 fits all
-configured preamble values up to 2550 ms); a non-zero protocol adds the
-2-byte wrapper, first failing at 410 ms mode 5, 2455 ms mode 9, 1228 ms
-mode 10, 614 ms mode 11, 154 ms mode 3 and 77 ms mode 1. Such a frame is
+10, 621 ms mode 11, 155 ms mode 3, 78 ms mode 1, 1241 ms mode 7,
+156 ms mode 2 and 311 ms mode 4 (mode 8 and mode 14 fit all configured
+preamble values up to 2550 ms); a non-zero protocol adds the 2-byte
+wrapper, first failing at 410 ms mode 5, 2455 ms mode 9, 1228 ms mode
+10, 614 ms mode 11, 154 ms mode 3, 77 ms mode 1, 1228 ms mode 7,
+154 ms mode 2 and 307 ms mode 4. Such a frame is
 dropped with `DROPPED(NoLongerFits)` at kickoff even though `SEND` was
 accepted earlier. Config is negotiated by protocol feature bit 1;
 requests without it are ignored.

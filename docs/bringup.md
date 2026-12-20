@@ -4,7 +4,9 @@ Bench checklist for an N9600A4r2 (dsPIC33EP256GP502 in a 28-pin SPDIP,
 stock bootloader v3.06 or later, ideally v3.44). Current image families
 are the v0.4.0 1200 baud AFSK AX.25 mule, the v0.4.0 C4FSK modes 1 and 3
 (9600 and 19200 bit/s IL2P+CRC), the v0.4.0 PSK modes 5, 8, 9, 10 and 11
-(QPSK and BPSK IL2P+CRC), and the experimental v0.6.0 OFDM-FM image
+(QPSK and BPSK IL2P+CRC), the v0.4.0 GFSK modes 0, 2 and 4 (9600/4800
+baud AX.25 or IL2P+CRC), the v0.4.0 AFSK modes 7, 12 and 14 (1200/300
+baud IL2P+CRC or AX.25), and the experimental v0.6.0 OFDM-FM image
 (format 192 host TX, bounded 192-198 codec). They keep the stock bootloader and use the
 version 2 standard-track draft native host protocol in
 the modem-host repo (`docs/wire-format.md`, <https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md>) and
@@ -19,7 +21,12 @@ make test
 make wav direwolf-test   # optional Dire Wolf check of the AFSK hello WAV
 make qpsk-wav            # 50 ms default PSK mode 5/8/9/10/11 WAV samples
 make c4fsk-wav           # 50 ms default C4FSK mode 3/1 WAV samples
+make afsk-wav            # 50 ms default AFSK mode 7/12/14 WAV samples
+make gfsk-wav            # 50 ms default GFSK mode 0/2/4 WAV samples
 make c4fsk-rx-decode     # standalone host C4FSK RX decoder
+make afsk-rx-decode      # standalone host AFSK RX decoder
+make gfsk-rx-decode      # standalone host GFSK RX decoder
+make perf-test           # deterministic XC16 sim30 receiver cycle benchmark
 make qpsk-rx-oracle      # host PSK RX against pdn-soundmodem fixtures
 ```
 
@@ -28,29 +35,38 @@ Outputs:
 - `firmware/build/N9600A-native-v0.4.0.hex` (mule, 2394 lines)
 - `firmware/build/app.elf`, `app.hex`, `app.map` (application only)
 
-Single-mode C4FSK and PSK images are selected at build time:
+Single-mode C4FSK, PSK, GFSK and AFSK images are selected at build time:
 
 ```sh
+make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode0 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode1 firmware
+make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode2 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode3 firmware
+make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode4 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode5 firmware
+make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode7 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode8 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode9 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode10 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode11 firmware
+make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode12 firmware
+make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode14 firmware
 ```
 
-They produce `firmware/build/N9600A-mode1-v0.4.0.hex` (3554 lines),
-`mode3` (3554), `mode5` (6425), `mode8` (5659), `mode9` (6424), `mode10`
-(5659) and `mode11` (6423); prebuilt copies are in `prebuilt/`. The
+They produce `firmware/build/N9600A-mode0-v0.4.0.hex` (3676 lines),
+`mode1` (3554), `mode2` (3681), `mode3` (3554), `mode4` (3682), `mode5`
+(6425), `mode7` (4448), `mode8` (5659), `mode9` (6424), `mode10` (5659),
+`mode11` (6423), `mode12` (4446) and `mode14` (4451); prebuilt copies are
+in `prebuilt/`. The
 default `MODE` is `mule`; switching modes forces a rebuild through
 `firmware/build/.mode-*`. `MODE=ofdm` builds the experimental v0.6.0
 OFDM image (5173 lines).
 
 `make test` runs the AFSK loopback simulation (1047 checks), C wire, C4FSK
 TX/RX (250 checks), IL2P (5336 checks), M0LTE bounded formats 192-198
-OFDM (772 checks), QPSK TX (168204), BPSK TX (288685) and PSK RX (1662) tests,
-image/build checks (13 and 7 tests) and 38 Python host/flasher tests. `make
+OFDM (772 checks), QPSK TX (168204), BPSK TX (288685), PSK RX (1662),
+AFSK modes (152) and GFSK modes (547) tests, image/build checks (13 and
+7 tests) and 38 Python host/flasher tests. `make
 qpsk-rx-oracle` needs numpy and defaults to the pdn-soundmodem `samples`
 directory at `/home/tf/work124/pdn-soundmodem/samples`. To use another
 checkout, run
@@ -98,8 +114,10 @@ Expected:
 - bootloader entered and answers `K` (or a `V` probe fallback if `K` is
   missed)
 - bootloader version `d` (v3.44 256GP)
-- expected number of hex lines accepted (2394 mule, 3554 modes 1/3, 6425
-  mode 5, 5659 mode 8, 6424 mode 9, 5659 mode 10, 6423 mode 11, 5173 OFDM)
+- expected number of hex lines accepted (2394 mule, 3676 mode 0, 3554
+  modes 1/3, 3681 mode 2, 3682 mode 4, 6425 mode 5, 4448 mode 7, 5659
+  mode 8, 6424 mode 9, 5659 mode 10, 6423 mode 11, 4446 mode 12, 4451
+  mode 14, 5173 OFDM)
 - `Z` / firmware update successful; the TNC resets and the PKT LED (D4)
   blinks once for about 250 ms.
 
@@ -146,16 +164,27 @@ Expected metadata:
   (NinoTNC mode 10)` / `BPSK 1200 Bd` / `IL2P+CRC` / 1200/1200 /
   carrier 1500 / limit 2400 / mode 10; mode 11 `2400 QPSK IL2P+CRC
   (NinoTNC mode 11)` / `QPSK 1200 Bd` / `IL2P+CRC` / 2400/1200 /
-  carrier 1500 / limit 2400 / mode 11
+  carrier 1500 / limit 2400 / mode 11; mode 0 `9600 GFSK AX.25
+  (NinoTNC mode 0)` / `GFSK 9600 Bd` / `AX.25 HDLC` / 9600/9600 /
+  carrier 0 / limit 20000 / mode 0; mode 2 `9600 GFSK IL2P+CRC (NinoTNC
+  mode 2)` / `GFSK 9600 Bd` / `IL2P+CRC` / 9600/9600 / carrier 0 /
+  limit 20000 / mode 2; mode 4 `4800 GFSK IL2P+CRC (NinoTNC mode 4)` /
+  `GFSK 4800 Bd` / `IL2P+CRC` / 4800/4800 / carrier 0 / limit 10000 /
+  mode 4; mode 7 `1200 AFSK IL2P+CRC (NinoTNC mode 7)` / `AFSK Bell
+  202` / `IL2P+CRC` / 1200/1200 / carrier 1700 / limit 3000 / mode 7;
+  mode 12 `300 AFSK AX.25 (NinoTNC mode 12)` / `AFSK 300 Bd` / `AX.25
+  HDLC` / 300/300 / carrier 1700 / limit 500 / mode 12; mode 14 `300
+  AFSK IL2P+CRC (NinoTNC mode 14)` / `AFSK 300 Bd` / `IL2P+CRC` /
+  300/300 / carrier 1700 / limit 500 / mode 14
 - max datagram 512, DIP switch nibble as wired, PTT state 0, rising
   uptime ticks
 - PSK modes only: `0x0200 rx_freq_offset` (i32 centi-Hz; can be nonzero
   on idle noise), `0x0301 tx_preamble_ms` and `0x0303 tx_preamble_bits`
-- C4FSK modes: `0x0301 tx_preamble_ms` and `0x0303 tx_preamble_bits`
-  (no `0x0200 rx_freq_offset`)
+- C4FSK and AFSK/GFSK modes: `0x0301 tx_preamble_ms` and
+  `0x0303 tx_preamble_bits` (no `0x0200 rx_freq_offset`)
 - all images: `0x0300 tx_keyup_ms`, `0x0302 tx_tail_ms`; 19 metadata
-  items on the mule and OFDM image, 21 on C4FSK modes and 22 on PSK
-  modes.
+  items on the mule and OFDM image, 21 on C4FSK/AFSK/GFSK modes and 22
+  on PSK modes.
 - Protocol byte handling: host datagrams are opaque and `protocol` is
   carried unchanged. In NinoTNC stock modes, protocol 0 (`Ax25Frame`) is
   the stock AX.25-shaped payload; non-zero protocols use the profile
@@ -185,9 +214,16 @@ The helper sets the identity, sends the 27-byte AX.25 UI frame
 | mode 9 (50 ms preamble) | 9 / 600 | 32 bits / 16 symbols | 55873 (0.970 s audio) |
 | mode 10 (50 ms preamble) | 10 / 1200 | 60 bits / 60 symbols | 27840 (0.483 s audio) |
 | mode 11 (50 ms preamble) | 11 / 2400 | 120 bits / 60 symbols | 16081 (0.279 s audio) |
+| mode 0 (50 ms preamble) | 0 / 9600 | 60 flags / 480 bits | 4425 (0.077 s audio) |
+| mode 2 (50 ms preamble) | 2 / 9600 | 480 bits / 480 symbols | 6057 (0.105 s audio) |
+| mode 4 (50 ms preamble) | 4 / 4800 | 240 bits / 240 symbols | 9177 (0.159 s audio) |
+| mode 7 (50 ms preamble) | 7 / 1200 | 60 bits | 27840 (0.483 s audio) |
+| mode 12 (50 ms preamble) | 12 / 300 | 24 leading bits (8 training + 2 flags) | 54016 (0.938 s audio) |
+| mode 14 (50 ms preamble) | 14 / 300 | 16 bits | 104704 (1.818 s audio) |
 
-The mule also keys a 300 ms silent lead before flags; C4FSK and PSK
-key-up default to 0. All add a 20 ms PTT tail after audio. `TRANSMITTED` is raised at
+The mule also keys a 300 ms silent lead before flags; all single-mode
+v0.4.0 images default to 0 ms key-up. All add a 20 ms PTT tail after
+audio. `TRANSMITTED` is raised at
 the last audio sample, before the tail finishes; key-up and tail count as
 own `CHANNEL_BUSY`/occupancy but not audio airtime.
 
@@ -196,7 +232,8 @@ filtered audio on TP1 / DB9 pin 1, and decode with another modem or sound
 card. The mule frame should decode as `HELLO>CQ: hello world` at 1200
 baud AFSK; C4FSK frames require an IL2P+CRC C4FSK receiver (pdn-soundmodem
 or the same firmware mode); PSK frames require an IL2P+CRC QPSK or BPSK
-receiver (pdn-soundmodem or the same firmware mode).
+receiver; modes 0/2/4/7/12/14 require the matching GFSK or AFSK
+reference decoder (pdn-soundmodem or the same firmware mode).
 
 Queue behaviour to try:
 
@@ -217,9 +254,11 @@ python3 tools/ninotnc_host.py --port /dev/ttyACM0 config
 python3 tools/ninotnc_host.py --port /dev/ttyACM0 config --keyup-ms 10 --preamble-ms 50 --tail-ms 100
 ```
 
-Values are 0..2550 ms; `tx_preamble_ms` is accepted on all C4FSK and PSK
-images (mule returns Unsupported). Settings persist across sessions until
-reboot, apply from the next burst and appear in metadata. Examples:
+Values are 0..2550 ms; `tx_preamble_ms` is accepted on all C4FSK, PSK,
+GFSK and AFSK single-mode images (mule returns Unsupported). Settings
+persist across sessions until reboot, apply from the next burst and
+appear in metadata. Mode-specific preamble formulas and defaults are in
+`docs/design.md` and `docs/ninotnc-profile.md`. Examples:
 mode 9 preamble 100 ms gives `tx_preamble_bits` 60 and hello airtime
 58561 ticks; `tx_keyup_ms` delays `TRANSMITTED` by that lead;
 `tx_tail_ms` keys the transmitter for that long after audio; `CHANNEL_BUSY`
@@ -230,32 +269,32 @@ TX bit/stream buffer is fixed at 768 bytes, so very large preamble
 settings can make long datagrams fail packing at kickoff and be dropped
 with `NoLongerFits`; for a full 512-byte protocol-0 frame the first
 failing settings are 155 ms (mode 3), 78 ms (mode 1), 414 ms (mode 5),
-2482 ms (mode 9), 1241 ms (mode 10) and 621 ms (mode 11); non-zero
-protocol adds the 2-byte profile wrapper, first failing at 154 ms, 77 ms,
-410 ms, 2455 ms, 1228 ms and 614 ms respectively. Mode 8 fits every
-configured preamble up to 2550 ms.
+2482 ms (mode 9), 1241 ms (mode 10), 621 ms (mode 11), 1241 ms (mode 7),
+156 ms (mode 2) and 311 ms (mode 4); non-zero protocol adds the 2-byte
+profile wrapper, first failing at 154 ms, 77 ms, 410 ms, 2455 ms, 1228
+ms, 614 ms, 1228 ms, 154 ms and 307 ms respectively. Modes 8 and 14 fit
+every configured preamble up to 2550 ms.
 
-## 7. C4FSK and PSK mode receive test
+## 7. C4FSK, PSK, GFSK and AFSK mode receive test
 
 ```sh
 python3 tools/ninotnc_host.py --port /dev/ttyACM0 monitor --seconds 30
 ```
 
 For C4FSK modes 3 or 1, feed a matching C4FSK+IL2P+CRC baseband signal
-into DB9 RX (TP3); for PSK modes 5, 8, 9, 10 or 11, feed a matching
-QPSK/BPSK+IL2P+CRC signal. AC couple and keep roughly 0.1 to 1 V p-p at
-TP3 without clipping (C16 blocks DC; U1D and the ADC input sit at an
-internal 1.65 V bias). On a good frame DCD (D3) should assert during the
-burst, PKT (D4) should pulse and a `RECEIVED` event should carry the
-1..512 byte AX.25 datagram without FCS. Bad RS/CRC frames pulse CRC (D5).
-`0x0200` metadata reports the tracked carrier offset on PSK modes; C4FSK
-has no carrier-offset key. The C4FSK receiver is single timing phase
-with an energy-based DCD and was host-validated against pdn fixtures and
-hardware TX captures, not yet through the board ADC in closed loop.
-
-The current bench has no sound card or radio attached, so the hardware
-RX audio path is not yet verified there; host validation against pdn,
-stock NinoTNC, QtSoundModem and demo WAV fixtures is in
+into DB9 RX (TP3); for PSK modes 5, 8, 9, 10 or 11 feed a matching
+QPSK/BPSK+IL2P+CRC signal; for GFSK modes 0/2/4 feed baseband GFSK; for
+AFSK modes 7/12/14 feed the matching Bell 202 or 300 baud HF tones. AC
+couple and keep roughly 0.1 to 1 V p-p at TP3 without clipping (C16
+blocks DC; U1D and the ADC input sit at an internal 1.65 V bias). On a
+good frame DCD (D3) should assert during the burst, PKT (D4) should pulse
+and a `RECEIVED` event should carry the 1..512 byte AX.25 datagram
+without FCS. Bad RS/CRC/FCS frames pulse CRC (D5). `0x0200` metadata
+reports the tracked carrier offset on PSK modes; C4FSK/AFSK/GFSK have no
+carrier-offset key. All single-mode receivers use one timing phase; the
+ones with energy-gate DCD use the adaptive energy floor. Host validation
+against pdn, stock NinoTNC, QtSoundModem and demo WAV fixtures, plus
+bidirectional USB audio interface bench validation, is in
 `docs/validation.md`.
 
 ## 8. AFSK receive test (mule)

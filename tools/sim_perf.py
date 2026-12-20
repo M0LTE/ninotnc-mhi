@@ -31,13 +31,19 @@ CHUNK = 1024
 CYCLE_BUDGET = 1152.0  # 66.36 MHz / 57.604 kHz
 
 MODES = [
+    (0, "mode0", "gfsk"),
     (1, "mode1", "c4fsk"),
+    (2, "mode2", "gfsk"),
     (3, "mode3", "c4fsk"),
+    (4, "mode4", "gfsk"),
     (5, "mode5", "qpsk"),
+    (7, "mode7", "afsk"),
     (8, "mode8", "qpsk"),
     (9, "mode9", "qpsk"),
     (10, "mode10", "qpsk"),
     (11, "mode11", "qpsk"),
+    (12, "mode12", "afsk"),
+    (14, "mode14", "afsk"),
 ]
 
 
@@ -64,6 +70,8 @@ def make_wavs(work: Path) -> dict[str, Path]:
     targets = [
         "firmware/build/gen_qpsk_wav",
         "firmware/build/gen_c4fsk_wav",
+        "firmware/build/gen_afsk_wav",
+        "firmware/build/gen_gfsk_wav",
     ]
     subprocess.run(
         ["make", "-s", "-C", str(ROOT), *targets],
@@ -74,8 +82,15 @@ def make_wavs(work: Path) -> dict[str, Path]:
     wavs: dict[str, Path] = {}
     for mode, name, kind in MODES:
         out = work / f"{name}.wav"
-        gen = ROOT / "firmware" / "build" / (
-            "gen_c4fsk_wav" if kind == "c4fsk" else "gen_qpsk_wav")
+        if kind == "c4fsk":
+            gen_name = "gen_c4fsk_wav"
+        elif kind == "afsk":
+            gen_name = "gen_afsk_wav"
+        elif kind == "gfsk":
+            gen_name = "gen_gfsk_wav"
+        else:
+            gen_name = "gen_qpsk_wav"
+        gen = ROOT / "firmware" / "build" / gen_name
         subprocess.run(
             [str(gen), str(mode), "hello", str(out),
              "--txdelay-ms", "50"],
@@ -117,6 +132,7 @@ def ihex(base_addr: int, words: list[int]) -> str:
 
 
 def build_harness(xc16: Path, work: Path, mode: int, kind: str) -> dict:
+    extra_srcs = []
     if kind == "c4fsk":
         hdr = "modem/c4fsk_rx.h"
         typ = "c4fsk_rx_t"
@@ -128,6 +144,28 @@ def build_harness(xc16: Path, work: Path, mode: int, kind: str) -> dict:
         ]
         defs = ["-DIL2P_MAX_FRAME_BYTES=514",
                 "-DIL2P_SYNC_WORD=0x57DF7FUL"]
+    elif kind == "afsk":
+        hdr = "modem/afsk_rx.h"
+        typ = "afsk_rx_t"
+        init = f"afsk_rx_init(&rx, {mode}u, cb, 0);"
+        push = "afsk_rx_push_sample(&rx, bench_buf[i]);"
+        srcs = [
+            ROOT / "firmware" / "src" / "modem" / "afsk_rx.c",
+            ROOT / "firmware" / "src" / "modem" / "dsp_fir.s",
+        ]
+        extra_srcs = [ROOT / "firmware" / "src" / "modem" / "hdlc.c"]
+        defs = ["-DIL2P_MAX_FRAME_BYTES=514"]
+    elif kind == "gfsk":
+        hdr = "modem/gfsk_rx.h"
+        typ = "gfsk_rx_t"
+        init = f"gfsk_rx_init(&rx, {mode}u, cb, 0);"
+        push = "gfsk_rx_push_sample(&rx, bench_buf[i]);"
+        srcs = [
+            ROOT / "firmware" / "src" / "modem" / "gfsk_rx.c",
+            ROOT / "firmware" / "src" / "modem" / "dsp_fir.s",
+        ]
+        extra_srcs = [ROOT / "firmware" / "src" / "modem" / "hdlc.c"]
+        defs = ["-DIL2P_MAX_FRAME_BYTES=514"]
     else:
         hdr = "modem/qpsk_rx.h"
         typ = "qpsk_rx_t"
@@ -174,6 +212,7 @@ int main(void) {{
         f"-Wl,--script={LINKER}",
         "-Wl,--defsym=_stock_bootloader=0x29400",
         *defs, str(cpath), *map(str, srcs),
+        *map(str, extra_srcs),
         str(ROOT / "firmware" / "src" / "modem" / "il2p.c"),
         str(ROOT / "firmware" / "src" / "modem" / "ax25.c"),
         "-o", str(elf),

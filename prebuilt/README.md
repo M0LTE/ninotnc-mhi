@@ -1,14 +1,24 @@
 # Prebuilt artefacts
 
 Built from the commits in this repository with XC16 v2.10 (`make firmware`,
-`make MODE=mode1 firmware`, `make MODE=mode3 firmware`,
-`make MODE=mode5 firmware`, `make MODE=mode8 firmware`,
-`make MODE=mode9 firmware`, `make MODE=mode10 firmware`,
-`make MODE=mode11 firmware`, `make MODE=ofdm firmware`, `make wav`).
+`make MODE=mode0 firmware` through `make MODE=mode14 firmware` for the
+NinoTNC modes present here, `make MODE=ofdm firmware`, `make wav`).
 
 - `N9600A-native-v0.4.0.hex`: v0.4.0 1200 baud AFSK AX.25 protocol mule
   behind the version 2 standard-track draft host protocol. SHA-256
   `df102e5962b7f46ca7f1a6b3b9a781afee24eed8ed94e0785a24aa1a51a38b8b`.
+- `N9600A-mode0-v0.4.0.hex`: v0.4.0 NinoTNC mode 0 single-mode image
+  (9600 baud GFSK AX.25 HDLC with G3RUH scrambling, 57-tap pulse shaping,
+  3676 hex lines, 44420 application bytes). SHA-256
+  `856c0f3f3939e00d2d292ef6dab8acd9fe9278ceb77462e98564e953e4c84c57`.
+- `N9600A-mode2-v0.4.0.hex`: v0.4.0 NinoTNC mode 2 single-mode image
+  (9600 baud GFSK IL2P+CRC, 57-tap pulse shaping, 3681 hex lines, 44492
+  application bytes). SHA-256
+  `316332809b575ccf71e6125f3f52bb4f19ba847fd50d6b111de550bac35ffc8c`.
+- `N9600A-mode4-v0.4.0.hex`: v0.4.0 NinoTNC mode 4 single-mode image
+  (4800 baud GFSK IL2P+CRC, 57-tap pulse shaping, 3682 hex lines, 44508
+  application bytes). SHA-256
+  `36cda8cfdad27b733eea2ecd77ce3298fcb3780dbf07e9acb28207349ea3b1ff`.
 - `N9600A-mode1-v0.4.0.hex`: v0.4.0 NinoTNC mode 1 single-mode image
   (19200 bit/s C4FSK, 9600 baud, baseband, IL2P+CRC, fixed-point TX and
   RX, 3554 hex lines, 42460 application bytes). SHA-256
@@ -25,6 +35,10 @@ Built from the commits in this repository with XC16 v2.10 (`make firmware`,
   (600 bit/s QPSK, 300 baud, 1500 Hz carrier, IL2P+CRC, 500 Hz chunk,
   fixed-point TX and RX, 6424 hex lines, 88364 application bytes). SHA-256
   `d6f656b63f3c9eaf12202826cd99380b648bc3c75ce94f4b8acedb15328d96d9`.
+- `N9600A-mode7-v0.4.0.hex`: v0.4.0 NinoTNC mode 7 single-mode image
+  (1200 baud Bell 202 AFSK IL2P+CRC, 4448 hex lines, 56764 application
+  bytes). SHA-256
+  `7e03854b9c7d6780c2b13e7cfc61ee2837837c0bebcbaebf5549b2fd5d51c8be`.
 - `N9600A-mode8-v0.4.0.hex`: v0.4.0 NinoTNC mode 8 single-mode image
   (300 bit/s BPSK, 300 baud, 1500 Hz carrier, IL2P+CRC, 500 Hz chunk,
   fixed-point TX and RX, 5659 hex lines, 76120 application bytes). SHA-256
@@ -37,6 +51,14 @@ Built from the commits in this repository with XC16 v2.10 (`make firmware`,
   (2400 bit/s QPSK, 1200 baud, 1500 Hz carrier, IL2P+CRC, fixed-point TX
   and RX, 6423 hex lines, 88344 application bytes). SHA-256
   `461e60372bc6fc797d261a25eb0df1a3bb56fc0b8c1739914b4f643a8aef718e`.
+- `N9600A-mode12-v0.4.0.hex`: v0.4.0 NinoTNC mode 12 single-mode image
+  (300 baud 1600/1800 Hz AFSK AX.25 HDLC, linear-phase band-limited TX,
+  4446 hex lines, 56740 application bytes). SHA-256
+  `31a26aa5c12c027c7dc531bf6fc336576f7ab5d54c0383323705b3597bb177d4`.
+- `N9600A-mode14-v0.4.0.hex`: v0.4.0 NinoTNC mode 14 single-mode image
+  (300 baud 1600/1800 Hz AFSK IL2P+CRC, linear-phase band-limited TX,
+  4451 hex lines, 56816 application bytes). SHA-256
+  `2249bf501d8ae508baa8a33f46dfa34166f8c8b6e8d408ff2552923dec22bc17`.
 - `N9600A-ofdm-v0.6.0.hex`: v0.6.0 experimental M0LTE.OfdmFm OFDM-FM
   single-mode image (fixed format 192 host TX, 56 BPSK carriers at 12 kHz
   baseband, 4-32-symbol bursts selected by length; bounded codec formats
@@ -49,14 +71,17 @@ Built from the commits in this repository with XC16 v2.10 (`make firmware`,
   the same portable modem code. Dire Wolf's `atest -B 1200 hello-world.wav`
   decodes it.
 
-All nine images use the common 125-count peak PWM deviation (see
+All fifteen images use the common 125-count peak PWM deviation (see
 `docs/validation.md`).
 
-All nine hex images contain the stock v3.44 bootloader and config words,
+All fifteen hex images contain the stock v3.44 bootloader and config words,
 so they can be reflashed with `tools/ninotnc_flash.py` (native or
 `--legacy`) or with the stock `flashtnc.py` recovery path. Verify with
 `tools/verify_image.py`. Rebuild and compare with `make firmware`,
-`make MODE=mode1 firmware`, `make MODE=mode3 firmware`,
-`make MODE=mode5 firmware`, `make MODE=mode8 firmware`,
+`make MODE=mode0 firmware`, `make MODE=mode1 firmware`,
+`make MODE=mode2 firmware`, `make MODE=mode3 firmware`,
+`make MODE=mode4 firmware`, `make MODE=mode5 firmware`,
+`make MODE=mode7 firmware`, `make MODE=mode8 firmware`,
 `make MODE=mode9 firmware`, `make MODE=mode10 firmware`,
-`make MODE=mode11 firmware`, `make MODE=ofdm firmware` and `make wav`.
+`make MODE=mode11 firmware`, `make MODE=mode12 firmware`,
+`make MODE=mode14 firmware`, `make MODE=ofdm firmware` and `make wav`.

@@ -20,14 +20,14 @@
 #include "modem/afsk.h"
 
 #ifndef APP_MODE
-#define APP_MODE 0
+#define APP_MODE 6
 #endif
 
 #define APP_MODEM_NAME "N9600A native modem"
 #define APP_MAX_DATAGRAM 512u
 #define DEFAULT_TXTAIL_MS 20u
 
-#if APP_MODE == 0
+#if APP_MODE == 6
 /* Plain-profile mule: 1200 baud Bell 202 AFSK AX.25. */
 #define APP_VERSION "0.4.0"
 #define APP_MODE_NAME "1200 AFSK AX.25 (native mule)"
@@ -161,6 +161,106 @@
 #define APP_OCC_BW_HZ 20000ul
 #define DEFAULT_KEYUP_MS 0u
 #define DEFAULT_PREAMBLE_MS 50u
+#elif APP_MODE == 0
+/* NinoTNC mode 0: 9600 GFSK AX.25. */
+#include "modem/gfsk_tx.h"
+#include "modem/gfsk_rx.h"
+#define APP_VERSION "0.4.0"
+#define APP_MODE_NAME "9600 GFSK AX.25 (NinoTNC mode 0)"
+#define APP_MODULATION "GFSK 9600 Bd"
+#define APP_FRAMING "AX.25 HDLC"
+#define APP_FORMAT_ID 0u
+#define APP_RATE_BPS 9600ul
+#define APP_BIT_RATE 9600ul
+#define APP_SYMBOL_RATE 9600ul
+#define APP_CARRIER_HZ 0ul
+#define APP_OCC_BW_HZ 20000ul
+#define DEFAULT_KEYUP_MS 0u
+#define DEFAULT_PREAMBLE_MS 50u
+#elif APP_MODE == 2
+/* NinoTNC mode 2: 9600 GFSK IL2P+CRC. */
+#include "modem/il2p.h"
+#include "modem/gfsk_tx.h"
+#include "modem/gfsk_rx.h"
+#define APP_VERSION "0.4.0"
+#define APP_MODE_NAME "9600 GFSK IL2P+CRC (NinoTNC mode 2)"
+#define APP_MODULATION "GFSK 9600 Bd"
+#define APP_FRAMING "IL2P+CRC"
+#define APP_FORMAT_ID 2u
+#define APP_RATE_BPS 9600ul
+#define APP_BIT_RATE 9600ul
+#define APP_SYMBOL_RATE 9600ul
+#define APP_CARRIER_HZ 0ul
+#define APP_OCC_BW_HZ 20000ul
+#define DEFAULT_KEYUP_MS 0u
+#define DEFAULT_PREAMBLE_MS 50u
+#elif APP_MODE == 4
+/* NinoTNC mode 4: 4800 GFSK IL2P+CRC. */
+#include "modem/il2p.h"
+#include "modem/gfsk_tx.h"
+#include "modem/gfsk_rx.h"
+#define APP_VERSION "0.4.0"
+#define APP_MODE_NAME "4800 GFSK IL2P+CRC (NinoTNC mode 4)"
+#define APP_MODULATION "GFSK 4800 Bd"
+#define APP_FRAMING "IL2P+CRC"
+#define APP_FORMAT_ID 4u
+#define APP_RATE_BPS 4800ul
+#define APP_BIT_RATE 4800ul
+#define APP_SYMBOL_RATE 4800ul
+#define APP_CARRIER_HZ 0ul
+#define APP_OCC_BW_HZ 10000ul
+#define DEFAULT_KEYUP_MS 0u
+#define DEFAULT_PREAMBLE_MS 50u
+#elif APP_MODE == 7
+/* NinoTNC mode 7: 1200 AFSK IL2P+CRC. */
+#include "modem/il2p.h"
+#include "modem/afsk_tx.h"
+#include "modem/afsk_rx.h"
+#define APP_VERSION "0.4.0"
+#define APP_MODE_NAME "1200 AFSK IL2P+CRC (NinoTNC mode 7)"
+#define APP_MODULATION "AFSK Bell 202"
+#define APP_FRAMING "IL2P+CRC"
+#define APP_FORMAT_ID 7u
+#define APP_RATE_BPS 1200ul
+#define APP_BIT_RATE 1200ul
+#define APP_SYMBOL_RATE 1200ul
+#define APP_CARRIER_HZ 1700ul
+#define APP_OCC_BW_HZ 3000ul
+#define DEFAULT_KEYUP_MS 0u
+#define DEFAULT_PREAMBLE_MS 50u
+#elif APP_MODE == 12
+/* NinoTNC mode 12: 300 AFSK AX.25. */
+#include "modem/afsk_tx.h"
+#include "modem/afsk_rx.h"
+#define APP_VERSION "0.4.0"
+#define APP_MODE_NAME "300 AFSK AX.25 (NinoTNC mode 12)"
+#define APP_MODULATION "AFSK 300 Bd"
+#define APP_FRAMING "AX.25 HDLC"
+#define APP_FORMAT_ID 12u
+#define APP_RATE_BPS 300ul
+#define APP_BIT_RATE 300ul
+#define APP_SYMBOL_RATE 300ul
+#define APP_CARRIER_HZ 1700ul
+#define APP_OCC_BW_HZ 500ul
+#define DEFAULT_KEYUP_MS 0u
+#define DEFAULT_PREAMBLE_MS 50u
+#elif APP_MODE == 14
+/* NinoTNC mode 14: 300 AFSK IL2P+CRC. */
+#include "modem/il2p.h"
+#include "modem/afsk_tx.h"
+#include "modem/afsk_rx.h"
+#define APP_VERSION "0.4.0"
+#define APP_MODE_NAME "300 AFSK IL2P+CRC (NinoTNC mode 14)"
+#define APP_MODULATION "AFSK 300 Bd"
+#define APP_FRAMING "IL2P+CRC"
+#define APP_FORMAT_ID 14u
+#define APP_RATE_BPS 300ul
+#define APP_BIT_RATE 300ul
+#define APP_SYMBOL_RATE 300ul
+#define APP_CARRIER_HZ 1700ul
+#define APP_OCC_BW_HZ 500ul
+#define DEFAULT_KEYUP_MS 0u
+#define DEFAULT_PREAMBLE_MS 50u
 #elif APP_MODE == 192
 /* M0LTE.OfdmFm-compatible fixed format 192, 4 to 32-symbol bursts. */
 #include "modem/ofdm.h"
@@ -179,15 +279,21 @@
 #define DEFAULT_KEYUP_MS 0u
 #define DEFAULT_PREAMBLE_MS 0u
 #else
-#error "APP_MODE must be 0 (mule), 1/3 (C4FSK), 5/8/9/10/11 (PSK) or 192 (OFDM)"
+#error "APP_MODE must be 6 (mule), 0/2/4 (GFSK), 7/12/14 (AFSK), 1/3 (C4FSK), 5/8/9/10/11 (PSK) or 192 (OFDM)"
 #endif
 
+#define APP_IS_MULE (APP_MODE == 6)
 #define APP_IS_QPSK ((APP_MODE == 5) || (APP_MODE == 9) || (APP_MODE == 11))
 #define APP_IS_BPSK ((APP_MODE == 8) || (APP_MODE == 10))
 #define APP_IS_PSK (APP_IS_QPSK || APP_IS_BPSK)
 #define APP_IS_C4FSK ((APP_MODE == 1) || (APP_MODE == 3))
-#define APP_IS_IL2P (APP_IS_PSK || APP_IS_C4FSK)
-#define APP_HAS_PREAMBLE (APP_IS_PSK || APP_IS_C4FSK)
+#define APP_IS_GFSK ((APP_MODE == 0) || (APP_MODE == 2) || (APP_MODE == 4))
+#define APP_IS_AFSK_NEW ((APP_MODE == 7) || (APP_MODE == 12) || (APP_MODE == 14))
+#define APP_IS_GFSK_IL2P ((APP_MODE == 2) || (APP_MODE == 4))
+#define APP_IS_AFSK_NEW_IL2P ((APP_MODE == 7) || (APP_MODE == 14))
+#define APP_IS_NEW (APP_IS_GFSK || APP_IS_AFSK_NEW)
+#define APP_IS_IL2P (APP_IS_PSK || APP_IS_C4FSK || APP_IS_GFSK_IL2P || APP_IS_AFSK_NEW_IL2P)
+#define APP_HAS_PREAMBLE (APP_IS_PSK || APP_IS_C4FSK || APP_IS_NEW)
 
 #if APP_MODE == 192
 #undef APP_MAX_DATAGRAM
@@ -206,12 +312,18 @@
  * - modes 1/3: C4FSK TX shaper peak (about 32073 counts) -> 125 counts;
  * - OFDM: format 192 reference drive (RMS -6.8 dBFS, 0.95 FS peak limit)
  *   mapped so the peak limit is 125 counts and larger peaks clip there,
- *   matching the reference renderer. */
+ *   matching the reference renderer.
+ * - mode 7: full-scale Q15 sine (32767) -> 125 counts (125/32768);
+ * - modes 2/4/12/14: shaped output peaks near 0.8 int16 full scale
+ *   (about 26000 counts) -> 125 counts with gain 156. */
 #define PWM_PEAK_DEVIATION 125
 #define PWM_MULE_GAIN 32252l
 #define PWM_QPSK_GAIN 156l
 #define PWM_C4FSK_GAIN 128l
 #define PWM_OFDM_GAIN 2904l
+#define PWM_AFSK1200_GAIN 125l
+#define PWM_AFSK300_GAIN 156l
+#define PWM_GFSK_GAIN 156l
 
 /* Host/UART rings. */
 #define URX_RING_SIZE 1024u
@@ -290,7 +402,7 @@ static uint32_t g_tx_tail_samples;
 static volatile uint64_t g_tx_audio_start_tick;
 static volatile uint64_t g_tx_audio_end_tick;
 static volatile uint8_t g_tx_abort;
-#if APP_MODE == 0
+#if APP_IS_MULE
 static afsk_mod_t g_tx_mod;
 #elif APP_MODE == 192
 typedef union {
@@ -320,6 +432,10 @@ static qpsk_tx_t g_qpsk_tx;
 static bpsk_tx_t g_bpsk_tx;
 #elif APP_IS_C4FSK
 static c4fsk_tx_t g_c4fsk_tx;
+#elif APP_IS_GFSK
+static gfsk_tx_t g_gfsk_tx;
+#elif APP_IS_AFSK_NEW
+static afsk_tx_t g_afsk_tx;
 #endif
 #if APP_IS_IL2P
 static uint8_t g_psk_wire[IL2P_MAX_WIRE_BYTES];
@@ -334,7 +450,7 @@ static uint8_t g_rx_buf[RX_SLOTS][RX_FRAME_BUF_BYTES];
 #endif
 static volatile uint8_t g_rx_full[RX_SLOTS];
 static volatile uint16_t g_rx_len[RX_SLOTS];
-#if APP_MODE == 0
+#if APP_IS_MULE
 static uint8_t g_rx_scratch[RX_FRAME_BUF_BYTES];
 static uint8_t g_rx_active;
 static afsk_demod_t g_demod;
@@ -355,8 +471,14 @@ static volatile uint16_t g_ofdm_rx_energy;
 #elif APP_IS_PSK
 static qpsk_rx_t g_qpsk_rx;
 static uint32_t g_psk_last_failures;
-#else
+#elif APP_IS_C4FSK
 static c4fsk_rx_t g_c4fsk_rx;
+static uint32_t g_psk_last_failures;
+#elif APP_IS_AFSK_NEW
+static afsk_rx_t g_afsk_rx;
+static uint32_t g_psk_last_failures;
+#elif APP_IS_GFSK
+static gfsk_rx_t g_gfsk_rx;
 static uint32_t g_psk_last_failures;
 #endif
 #endif
@@ -1351,6 +1473,16 @@ static uint8_t meta_append_key(uint8_t *b, uint16_t *p, uint16_t cap,
                                bpsk_tx_preamble_bits((uint8_t)APP_MODE,
                                                      g_tx_preamble_ms),
                                2u);
+#elif APP_IS_AFSK_NEW
+        return meta_append_num(b, p, cap, key, META_TYPE_U16,
+                               afsk_tx_preamble_bits((uint8_t)APP_MODE,
+                                                     g_tx_preamble_ms),
+                               2u);
+#elif APP_IS_GFSK
+        return meta_append_num(b, p, cap, key, META_TYPE_U16,
+                               gfsk_tx_preamble_bits((uint8_t)APP_MODE,
+                                                     g_tx_preamble_ms),
+                               2u);
 #else
         return meta_append_num(b, p, cap, key, META_TYPE_U16,
                                c4fsk_tx_preamble_bits((uint8_t)APP_MODE,
@@ -2223,7 +2355,7 @@ static void tx_kickoff(void)
     uint16_t flen;
     uint16_t work_len;
     uint16_t j;
-    int16_t nbits;
+    int32_t nbits;
     uint8_t addr_idx;
     uint32_t tag;
     uint8_t priority;
@@ -2303,7 +2435,7 @@ static void tx_kickoff(void)
         work_len = (uint16_t)(work_len + 2u);
     }
 #endif
-#if APP_MODE == 0
+#if APP_IS_MULE
     flen = ax25_append_fcs(g_txq[slot].data, work_len,
                            sizeof(g_txq[slot].data));
     nbits = (flen == 0u) ? -1 :
@@ -2317,6 +2449,82 @@ static void tx_kickoff(void)
     (void)flen;
     (void)nbits;
     (void)work_len;
+#elif APP_IS_GFSK
+    flen = 0u;
+#if APP_MODE == 0
+    flen = ax25_append_fcs(g_txq[slot].data, work_len,
+                           sizeof(g_txq[slot].data));
+    nbits = (flen == 0u) ? -1 :
+            (int32_t)gfsk_tx_pack_hdlc_bits(
+                g_tx_bits, (uint32_t)sizeof(g_tx_bits) * 8ul,
+                (uint8_t)APP_MODE, g_tx_preamble_ms,
+                g_txq[slot].data, flen);
+    if (flen == 0u || nbits <= 0 ||
+        gfsk_tx_init(&g_gfsk_tx, (uint8_t)APP_MODE, g_tx_bits,
+                     (uint32_t)nbits) != GFSK_TX_OK) {
+        (void)queue_remove(slot, 1u, DROP_NO_LONGER_FITS);
+        return;
+    }
+#else
+    {
+        uint16_t wire_len = 0u;
+
+        if (il2p_encode_frame(g_txq[slot].data, work_len,
+                              g_psk_wire, sizeof(g_psk_wire),
+                              &wire_len) != IL2P_OK) {
+            (void)queue_remove(slot, 1u, DROP_NO_LONGER_FITS);
+            return;
+        }
+        nbits = (int32_t)gfsk_tx_pack_il2p_bits(
+            g_tx_bits, (uint32_t)sizeof(g_tx_bits) * 8ul,
+            (uint8_t)APP_MODE, g_tx_preamble_ms,
+            g_psk_wire, wire_len);
+        if (nbits <= 0 ||
+            gfsk_tx_init(&g_gfsk_tx, (uint8_t)APP_MODE, g_tx_bits,
+                         (uint32_t)nbits) != GFSK_TX_OK) {
+            (void)queue_remove(slot, 1u, DROP_NO_LONGER_FITS);
+            return;
+        }
+    }
+#endif
+#elif APP_IS_AFSK_NEW
+    flen = 0u;
+#if APP_MODE == 12
+    flen = ax25_append_fcs(g_txq[slot].data, work_len,
+                           sizeof(g_txq[slot].data));
+    nbits = (flen == 0u) ? -1 :
+            (int32_t)afsk_tx_pack_hdlc_bits(
+                g_tx_bits, (uint32_t)sizeof(g_tx_bits) * 8ul,
+                (uint8_t)APP_MODE, g_tx_preamble_ms,
+                g_txq[slot].data, flen);
+    if (flen == 0u || nbits <= 0 ||
+        afsk_tx_init(&g_afsk_tx, (uint8_t)APP_MODE, g_tx_bits,
+                     (uint32_t)nbits) != AFSK_TX_OK) {
+        (void)queue_remove(slot, 1u, DROP_NO_LONGER_FITS);
+        return;
+    }
+#else
+    {
+        uint16_t wire_len = 0u;
+
+        if (il2p_encode_frame(g_txq[slot].data, work_len,
+                              g_psk_wire, sizeof(g_psk_wire),
+                              &wire_len) != IL2P_OK) {
+            (void)queue_remove(slot, 1u, DROP_NO_LONGER_FITS);
+            return;
+        }
+        nbits = (int32_t)afsk_tx_pack_il2p_bits(
+            g_tx_bits, (uint32_t)sizeof(g_tx_bits) * 8ul,
+            (uint8_t)APP_MODE, g_tx_preamble_ms,
+            g_psk_wire, wire_len);
+        if (nbits <= 0 ||
+            afsk_tx_init(&g_afsk_tx, (uint8_t)APP_MODE, g_tx_bits,
+                         (uint32_t)nbits) != AFSK_TX_OK) {
+            (void)queue_remove(slot, 1u, DROP_NO_LONGER_FITS);
+            return;
+        }
+    }
+#endif
 #else
     {
         uint16_t wire_len = 0u;
@@ -2375,7 +2583,7 @@ static void tx_kickoff(void)
 #endif
     /* Release the queue slot (and possibly congestion) before keying. */
     (void)queue_remove(slot, 0u, 0u);
-#if APP_MODE == 0
+#if APP_IS_MULE
     g_tx_nbits = (uint16_t)nbits;
     g_tx_bit_idx = 0u;
     g_tx_bit_phase = 0u;
@@ -2440,12 +2648,24 @@ static uint8_t pulse_time_before(uint16_t now, uint16_t deadline)
 
 static uint8_t rx_busy_now(void)
 {
-#if APP_MODE == 0
+#if APP_IS_MULE
     return (uint8_t)(g_demod_energy > DCD_THRESHOLD);
 #elif APP_MODE == 192
     return (uint8_t)((g_ofdm_rx_ready != 0u && g_ofdm_work.rx.state != 0u) ? 1u : 0u);
 #elif APP_IS_C4FSK
     return c4fsk_rx_dcd(&g_c4fsk_rx);
+#elif APP_IS_AFSK_NEW
+    {
+        afsk_rx_stats_t st;
+        afsk_rx_get_stats(&g_afsk_rx, &st);
+        return (uint8_t)(st.dcd != 0u ? 1u : 0u);
+    }
+#elif APP_IS_GFSK
+    {
+        gfsk_rx_stats_t st;
+        gfsk_rx_get_stats(&g_gfsk_rx, &st);
+        return (uint8_t)(st.dcd != 0u ? 1u : 0u);
+    }
 #else
     /* DCD is decision coherence; energy_busy is too prone to noise bursts
      * for channel-busy edges. */
@@ -2457,7 +2677,7 @@ static uint8_t rx_busy_now(void)
 
 static uint8_t rx_energy_now(void)
 {
-#if APP_MODE == 0
+#if APP_IS_MULE
     return (uint8_t)(g_demod_energy > DCD_THRESHOLD);
 #elif APP_MODE == 192
     return (uint8_t)(((g_ofdm_rx_ready != 0u && g_ofdm_work.rx.state != 0u) ||
@@ -2466,6 +2686,18 @@ static uint8_t rx_energy_now(void)
     {
         c4fsk_rx_stats_t st;
         c4fsk_rx_get_stats(&g_c4fsk_rx, &st);
+        return (uint8_t)((st.dcd != 0u || st.energy_busy != 0u) ? 1u : 0u);
+    }
+#elif APP_IS_AFSK_NEW
+    {
+        afsk_rx_stats_t st;
+        afsk_rx_get_stats(&g_afsk_rx, &st);
+        return (uint8_t)((st.dcd != 0u || st.energy_busy != 0u) ? 1u : 0u);
+    }
+#elif APP_IS_GFSK
+    {
+        gfsk_rx_stats_t st;
+        gfsk_rx_get_stats(&g_gfsk_rx, &st);
         return (uint8_t)((st.dcd != 0u || st.energy_busy != 0u) ? 1u : 0u);
     }
 #else
@@ -2594,12 +2826,12 @@ static void service_rx_frames(void)
             uint16_t out_len;
             uint8_t protocol = 0u;
             const uint8_t *payload = g_rx_buf[i];
-#if APP_MODE == 0
+#if APP_IS_MULE
             uint8_t valid = (uint8_t)(len >= 3u && len <= RX_FRAME_BUF_BYTES &&
                                       ax25_check_frame(g_rx_buf[i], len));
             raw_len = (uint16_t)(len - 2u);
 #else
-            uint8_t valid = (uint8_t)(len >= 1u && len <= IL2P_MAX_FRAME_BYTES);
+            uint8_t valid = (uint8_t)(len >= 1u && len <= AX25_MAX_FRAME);
             raw_len = len;
 #endif
             out_len = raw_len;
@@ -2636,13 +2868,13 @@ static void service_rx_frames(void)
 #endif
 }
 
-#if APP_IS_IL2P
+#if APP_MODE != 6 && APP_MODE != 192
 static void psk_rx_frame_cb(void *user, const uint8_t *frame, uint16_t len)
 {
     uint8_t i;
 
     (void)user;
-    if (len == 0u || len > IL2P_MAX_FRAME_BYTES) {
+    if (len == 0u || len > AX25_MAX_FRAME) {
         return;
     }
     for (i = 0u; i < RX_SLOTS; i++) {
@@ -2697,6 +2929,56 @@ static void service_c4fsk_rx(void)
         (void)c4fsk_rx_push_sample(&g_c4fsk_rx, sample);
     }
     c4fsk_rx_get_stats(&g_c4fsk_rx, &st);
+    fails = st.rs_failures + st.crc_failures + st.format_failures;
+    if (fails != g_psk_last_failures) {
+        if (fails > g_psk_last_failures) {
+            g_rx_crc_errors += fails - g_psk_last_failures;
+        }
+        g_psk_last_failures = fails;
+        pulse_crc_led();
+    }
+}
+#elif APP_IS_AFSK_NEW
+static void service_afsk_rx(void)
+{
+    uint16_t budget = 256u;
+    afsk_rx_stats_t st;
+    uint32_t fails;
+
+    while (budget-- > 0u && g_psk_adc_tail != g_psk_adc_head) {
+        int16_t sample = g_psk_adc_ring[g_psk_adc_tail];
+        g_psk_adc_tail++;
+        if (g_psk_adc_tail >= PSK_ADC_RING_SIZE) {
+            g_psk_adc_tail = 0u;
+        }
+        (void)afsk_rx_push_sample(&g_afsk_rx, sample);
+    }
+    afsk_rx_get_stats(&g_afsk_rx, &st);
+    fails = st.rs_failures + st.crc_failures + st.format_failures;
+    if (fails != g_psk_last_failures) {
+        if (fails > g_psk_last_failures) {
+            g_rx_crc_errors += fails - g_psk_last_failures;
+        }
+        g_psk_last_failures = fails;
+        pulse_crc_led();
+    }
+}
+#elif APP_IS_GFSK
+static void service_gfsk_rx(void)
+{
+    uint16_t budget = 256u;
+    gfsk_rx_stats_t st;
+    uint32_t fails;
+
+    while (budget-- > 0u && g_psk_adc_tail != g_psk_adc_head) {
+        int16_t sample = g_psk_adc_ring[g_psk_adc_tail];
+        g_psk_adc_tail++;
+        if (g_psk_adc_tail >= PSK_ADC_RING_SIZE) {
+            g_psk_adc_tail = 0u;
+        }
+        (void)gfsk_rx_push_sample(&g_gfsk_rx, sample);
+    }
+    gfsk_rx_get_stats(&g_gfsk_rx, &st);
     fails = st.rs_failures + st.crc_failures + st.format_failures;
     if (fails != g_psk_last_failures) {
         if (fails > g_psk_last_failures) {
@@ -2767,7 +3049,7 @@ void app_init(void)
         g_rx_full[i] = 0u;
         g_rx_len[i] = 0u;
     }
-#if APP_MODE == 0
+#if APP_IS_MULE
     g_rx_active = 0u;
     afsk_demod_init(&g_demod);
     hdlc_rx_init(&g_hdlc, g_rx_buf[0], RX_FRAME_BUF_BYTES);
@@ -2792,9 +3074,15 @@ void app_init(void)
 #elif APP_IS_PSK
     g_psk_last_failures = 0ul;
     (void)qpsk_rx_init(&g_qpsk_rx, (uint8_t)APP_MODE, psk_rx_frame_cb, 0);
-#else
+#elif APP_IS_C4FSK
     g_psk_last_failures = 0ul;
     (void)c4fsk_rx_init(&g_c4fsk_rx, (uint8_t)APP_MODE, psk_rx_frame_cb, 0);
+#elif APP_IS_AFSK_NEW
+    g_psk_last_failures = 0ul;
+    (void)afsk_rx_init(&g_afsk_rx, (uint8_t)APP_MODE, psk_rx_frame_cb, 0);
+#elif APP_IS_GFSK
+    g_psk_last_failures = 0ul;
+    (void)gfsk_rx_init(&g_gfsk_rx, (uint8_t)APP_MODE, psk_rx_frame_cb, 0);
 #endif
 #endif
 
@@ -2860,6 +3148,10 @@ void app_service(void)
     service_psk_rx();
 #elif APP_IS_C4FSK
     service_c4fsk_rx();
+#elif APP_IS_AFSK_NEW
+    service_afsk_rx();
+#elif APP_IS_GFSK
+    service_gfsk_rx();
 #endif
     service_tx_completion();
     tx_kickoff();
@@ -2944,7 +3236,7 @@ void __attribute__((interrupt, no_auto_psv)) _T3Interrupt(void)
     case TX_DELAY:
         if (g_tx_count == 0ul) {
             g_tx_state = TX_BITS;
-#if APP_MODE == 0
+#if APP_IS_MULE
             g_tx_bit_idx = 0u;
             g_tx_bit_phase = 0u;
             g_tx_tone = 1u;
@@ -2957,7 +3249,7 @@ void __attribute__((interrupt, no_auto_psv)) _T3Interrupt(void)
         break;
 
     case TX_BITS:
-#if APP_MODE == 0
+#if APP_IS_MULE
         if (g_tx_bit_phase == 0u) {
             uint8_t bit;
             if (g_tx_bit_idx >= g_tx_nbits) {
@@ -3045,6 +3337,36 @@ void __attribute__((interrupt, no_auto_psv)) _T3Interrupt(void)
             }
         }
         (void)s;
+#elif APP_IS_AFSK_NEW
+        {
+            int16_t as;
+            if (afsk_tx_next(&g_afsk_tx, &as) == 1) {
+#if APP_MODE == 7
+                duty = pwm_duty_scaled((int32_t)as, PWM_AFSK1200_GAIN);
+#else
+                duty = pwm_duty_scaled((int32_t)as, PWM_AFSK300_GAIN);
+#endif
+            } else {
+                g_tx_state = TX_TAIL;
+                g_tx_count = g_tx_tail_samples;
+                g_tx_audio_end_tick = (g_clock_ticks > 0ul) ?
+                                      (g_clock_ticks - 1ul) : 0ul;
+            }
+        }
+        (void)s;
+#elif APP_IS_GFSK
+        {
+            int16_t gs;
+            if (gfsk_tx_next(&g_gfsk_tx, &gs) == 1) {
+                duty = pwm_duty_scaled((int32_t)gs, PWM_GFSK_GAIN);
+            } else {
+                g_tx_state = TX_TAIL;
+                g_tx_count = g_tx_tail_samples;
+                g_tx_audio_end_tick = (g_clock_ticks > 0ul) ?
+                                      (g_clock_ticks - 1ul) : 0ul;
+            }
+        }
+        (void)s;
 #else
         {
             int16_t ps;
@@ -3084,7 +3406,7 @@ void __attribute__((interrupt, no_auto_psv)) _T3Interrupt(void)
 
 void __attribute__((interrupt, no_auto_psv)) _AD1Interrupt(void)
 {
-#if APP_MODE == 0
+#if APP_IS_MULE
     int8_t bit;
     int16_t sample;
     uint8_t k;

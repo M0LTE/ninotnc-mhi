@@ -127,14 +127,22 @@ The single-mode image families exercise the same board hardware:
 - v0.4.0 PSK modes 5, 8, 9, 10 and 11: fixed-point QPSK/BPSK with
   IL2P+CRC framing at 1800, 300, 300, 1200 and 1200 baud, using the same
   PWM TX filter and ADC RX path.
+- v0.4.0 GFSK modes 0, 2 and 4: fixed-point direct-FSK at 9600 and 4800
+  baud with 57-tap shaping, AX.25/G3RUH (mode 0) or IL2P+CRC (modes 2/4).
+- v0.4.0 AFSK modes 7, 12 and 14: 1200 baud Bell 202 IL2P+CRC (mode 7)
+  and 300 baud 1600/1800 Hz AFSK AX.25/IL2P+CRC (modes 12/14) with
+  linear-phase band-limited transmit shaping and gain-invariant receive.
 - v0.6.0 OFDM-FM: fixed format 192 host TX and bounded formats 192-198
   codec on the same PWM TX and ADC RX path.
 
 The host interface is the native binary protocol, not KISS;
 see `docs/design.md`, the MHI wire protocol in `packet-net/modem-host`
-(`docs/wire-format.md`), `docs/mode-1-3.md`, `docs/mode-5-9.md` and
-`docs/mode-8-10-11.md`. The analog chain was analysed from the schematic
-and stock firmware. Capture-only TX audio measurements (levels, crest and
-99% OBW for all nine images through the microphone rig) are in
-`docs/validation.md`; calibrated voltage/deviation, PWM spurs and the
-Bessel filter response still need a calibrated audio interface.
+(`docs/wire-format.md`), `docs/mode-1-3.md`, `docs/mode-5-9.md`,
+`docs/mode-8-10-11.md` and `docs/mode-0-2-4-7-12-14.md`. The analog chain
+was analysed from the schematic and stock firmware. All fifteen images
+share the common 125-count peak PWM deviation and have been exercised
+through the bidirectional USB audio interface for TX reference decode
+and live RX injection; host waveform OBW/level measurements, the stock
+v3.44 baseline and hardware evidence are in `docs/validation.md`.
+Calibrated voltage/deviation, PWM spurs and the Bessel filter response
+still need a calibrated audio measurement setup.

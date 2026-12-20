@@ -10,6 +10,12 @@ the host interface and modem application.
   **mode 3** (9600 bit/s, 4800 baud) and **mode 1** (19200 bit/s, 9600
   baud), IL2P+CRC with fixed-point transmit and receive, matching
   pdn-soundmodem's `C4fskModem` and MMDVM-TNC Mode 2.
+- **v0.4.0 modes 0, 2, 4, 7, 12 and 14**: single-mode NinoTNC GFSK and
+  AFSK images covering **mode 0** (9600 baud GFSK AX.25), **mode 2**
+  (9600 baud GFSK IL2P+CRC), **mode 4** (4800 baud GFSK IL2P+CRC),
+  **mode 7** (1200 baud Bell 202 AFSK IL2P+CRC), **mode 12** (300 baud
+  AFSK AX.25) and **mode 14** (300 baud AFSK IL2P+CRC), all with
+  fixed-point transmit and receive and gain-invariant receivers.
 - **v0.4.0 modes 5, 8, 9, 10 and 11**: single-mode NinoTNC PSK images
   covering **mode 5** (3600 bit/s QPSK for FM), **mode 8** (300 bit/s
   BPSK for 40 m NVIS SSB inside a 500 Hz chunk), **mode 9** (600 bit/s
@@ -33,7 +39,8 @@ standard-track direction in ADR 0007. Architecture is in
 [docs/design.md](docs/design.md), modes 1/3 C4FSK in
 [docs/mode-1-3.md](docs/mode-1-3.md), mode 5/9 waveform and framing in
 [docs/mode-5-9.md](docs/mode-5-9.md), modes 8/10/11 in
-[docs/mode-8-10-11.md](docs/mode-8-10-11.md), and test/bench evidence in
+[docs/mode-8-10-11.md](docs/mode-8-10-11.md), modes 0/2/4/7/12/14 in
+[docs/mode-0-2-4-7-12-14.md](docs/mode-0-2-4-7-12-14.md), and test/bench evidence in
 [docs/validation.md](docs/validation.md). Decisions are recorded in
 [docs/adr/](docs/adr/README.md).
 
@@ -58,14 +65,15 @@ Pin map, signal paths and bootloader details are in
 | Item | Result |
 |---|---|
 | Schematic pin/peripheral analysis | done, cross-checked against stock v3.44 PPS and GPIO setup |
-| Firmware builds with XC16 v2.10 | yes, -O2; mule 23908 bytes application, modes 1/3 31362 bytes program memory (19694 static data, 8978 stack headroom), mode 5/11 65805/65775 bytes program memory (20792 static data, 7880 stack headroom), modes 8/10 56607/56613 bytes program memory (20580 static data, 8092 stack headroom), mode 9 65790 bytes program memory (20792 static data, 7880 stack headroom), OFDM v0.6.0 50775 bytes program memory (23704 bytes static data, 4968 stack headroom) |
-| Host tests (`make host-test`) | 1047 AFSK/modem checks, wire codec tests, 250 C4FSK checks, 5336 IL2P checks, 772 M0LTE bounded formats 192-198 OFDM checks, 168204 QPSK TX checks, 288685 BPSK TX checks, 1662 PSK RX checks pass |
+| Firmware builds with XC16 v2.10 | yes, -O2; mule 23908 bytes application, modes 1/3 31362 bytes program memory (19694 static data, 8978 stack headroom), mode 5/11 65805/65775 bytes program memory (20792 static data, 7880 stack headroom), modes 8/10 56607/56613 bytes program memory (20580 static data, 8092 stack headroom), mode 9 65790 bytes program memory (20792 static data, 7880 stack headroom), mode 0 32832 bytes program memory (19612 static data, 9060 stack headroom), modes 2/4 32886/32898 bytes program memory (20196 static data, 8476 stack headroom), mode 7 42090 bytes program memory (21816 static data, 6856 stack headroom), mode 12 42072 bytes program memory (21232 static data, 7440 stack headroom), mode 14 42129 bytes program memory (21816 static data, 6856 stack headroom), OFDM v0.6.0 50775 bytes program memory (23704 bytes static data, 4968 stack headroom) |
+| Host tests (`make host-test`) | 1047 AFSK/modem checks, wire codec tests, 250 C4FSK checks, 5336 IL2P checks, 772 M0LTE bounded formats 192-198 OFDM checks, 168204 QPSK TX checks, 288685 BPSK TX checks, 1662 PSK RX checks, 152 AFSK new-mode checks and 547 GFSK checks pass |
 | pdn-soundmodem C4FSK oracle | mode 3/1 TX WAVs and hardware captures decode as `c4fsk9600`/`c4fsk19200` with IL2P+CRC ok; firmware C4FSK RX decodes pdn-generated 57.6 kHz recordings and both hardware captures; host 99% OBW: mode 3 2.84 kHz, mode 1 5.50 kHz; hardware captures through the capture-only rig measure 3.13 kHz and 6.32 kHz |
 | pdn-soundmodem PSK oracle | mode 5/8/9/10/11 TX WAVs decode with IL2P+CRC; 99% OBW: mode 8 351.6 Hz, mode 5 1.87 to 1.97 kHz, mode 10 1392 Hz, mode 9 351.6 Hz, mode 11 1378 Hz; RX decodes pdn 10/10 all five, QtSoundModem 10/10 (qpsk2400 8/8), stock NinoTNC bpsk300 6/6, bpsk1200 6/6, qpsk600 6/6, qpsk2400 8/8, qpsk3600 3/3, demo 1/1; off-air beacon XFAIL |
-| Flashable images | mule v0.4.0 (2394 hex lines), modes 1/3 v0.4.0 (3554/3554 lines), modes 5/8/9/10/11 v0.4.0 (6425/5659/6424/5659/6423 lines) and OFDM v0.6.0 (5173 lines); prebuilt copies in `prebuilt/` |
+| pdn-soundmodem GFSK/AFSK oracle | modes 0/2/4/7/12/14 TX WAVs decode as `fsk9600`, `fsk9600-il2p`, `fsk4800-il2p`, `afsk1200-il2p`, `afsk300`, `afsk300-il2pc`; host 99% OBW: mode 0 5541 Hz, mode 2 4641 Hz, mode 4 2841 Hz, mode 7 2405 Hz, modes 12/14 337.5 Hz; firmware RX decodes stock v3.44 AFSK fixtures and pdn GFSK fixtures; final images decode single-burst live USB injection |
+| Flashable images | mule v0.4.0 (2394 hex lines), modes 0/2/4 v0.4.0 (3676/3681/3682 lines), modes 1/3 v0.4.0 (3554/3554 lines), modes 5/8/9/10/11 v0.4.0 (6425/5659/6424/5659/6423 lines), modes 7/12/14 v0.4.0 (4448/4446/4451 lines) and OFDM v0.6.0 (5173 lines); prebuilt copies in `prebuilt/` |
 | Bootloader checks | exact `flashtnc.py` 256GP signature line, stock bootloader bytes, config words, reset/vector checks pass |
 | Host library and flasher | `tools/ninotnc_host.py`, `tools/ninotnc_flash.py`; 38 host/flasher tests pass |
-| Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; v0.4.0 modes 1/3/5/8/9/10/11 and experimental OFDM v0.5.0/v0.6.0 images verified for protocol 2 handshake/features/capabilities, metadata, transmit timing, TX config, protocol-byte send and native/legacy reflash; web flasher core restored stock v3.44 and flashed custom images back through the stock bootloader; hardware audio captures of all nine implemented images decoded and measured (OBW, levels, crest; common 125-count peak PWM deviation) with a capture-only rig; all nine final images passed bidirectional USB audio interface TX capture reference decode and live RX injection, including the optimised PSK and C4FSK receivers; stock v3.44 TX/RX decode and LostADCSmp baseline recorded; deterministic sim30 cycle tests run with `make perf-test`; stock over-air interoperability and adaptive OFDM-FM still pending; see [docs/validation.md](docs/validation.md) |
+| Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; all fifteen implemented images verified through the USB audio interface: TX captures decode with the pdn/M0LTE reference decoders and live RX injection yields `RECEIVED`; v0.4.0 modes 0/1/2/3/4/5/7/8/9/10/11/12/14 and experimental OFDM v0.6.0 checked for protocol 2 handshake, metadata, TX timing config, protocol in metadata and native/legacy reflash; stock v3.44 TX/RX and `LostADCSmp` baseline recorded for all equivalent stock modes; deterministic sim30 cycle tests in `make perf-test`; stock over-air interoperability and adaptive OFDM-FM still pending; see [docs/validation.md](docs/validation.md) |
 
 ## What it does
 
@@ -106,11 +114,18 @@ Pin map, signal paths and bootloader details are in
   mode 10: 1200 baud BPSK, 1500 Hz, roll-off 0.35). TX and RX are fixed
   point and host-validated; RX is differential with frequency-offset
   tracking and weak-tone burst reset.
+- **Modes 0/2/4/7/12/14 over the air**: 9600 and 4800 baud direct
+  GFSK (mode 0 AX.25 HDLC with G3RUH scrambling; modes 2/4 IL2P+CRC),
+  1200 baud Bell 202 AFSK (mode 7 IL2P+CRC), and 300 baud 1600/1800 Hz
+  AFSK (mode 12 AX.25 HDLC; mode 14 IL2P+CRC) with linear-phase
+  band-limited transmit filtering. RX uses a gain-invariant envelope
+  discriminator, adaptive energy floor and single timing phase.
 - **TX timing configuration**: `SET_CONFIG` sets silent PTT key-up lead
-  (`tx_keyup_ms`, default 0 ms PSK/C4FSK / 300 ms mule), NinoTNC
-  preamble TXDELAY (PSK and C4FSK images; default 50 ms = 32 bits mode 9,
-  180 bits mode 5, 120 bits mode 11, 24 bits mode 8, 60 bits mode 10,
-  480 bits mode 3, 960 bits mode 1) and PTT tail after audio
+  (`tx_keyup_ms`, default 0 ms PSK/C4FSK/AFSK/GFSK / 300 ms mule), NinoTNC
+  preamble TXDELAY (all single-mode v0.4.0 images; default 50 ms = 32 bits
+  mode 9, 180 bits mode 5, 120 bits mode 11, 24 bits mode 8, 60 bits mode
+  10, 480 bits mode 3, 960 bits mode 1, 60 bits mode 7, 16 bits modes 2/4,
+  30 bits mode 12 and 16 bits mode 14) and PTT tail after audio
   (`tx_tail_ms`, default 20 ms), each 0..2550 ms. Settings persist
   across sessions until reboot, apply from the next burst and appear in
   metadata. `SEND` carries no timing fields.
@@ -127,15 +142,22 @@ Pin map, signal paths and bootloader details are in
   operation.
 - **Metadata**: firmware name/version, board/MCU, mode details, DIP switch
   nibble, PTT state, uptime, RX carrier offset (PSK modes only) and TX
-  timing settings (21 items on C4FSK, 22 on PSK, 19 on mule and OFDM).
+  timing settings (21 items on C4FSK, AFSK and GFSK modes, 22 on PSK, 19
+  on mule and OFDM).
 - **Prebuilt**: `prebuilt/N9600A-native-v0.4.0.hex`,
+  `prebuilt/N9600A-mode0-v0.4.0.hex`,
   `prebuilt/N9600A-mode1-v0.4.0.hex`,
+  `prebuilt/N9600A-mode2-v0.4.0.hex`,
   `prebuilt/N9600A-mode3-v0.4.0.hex`,
+  `prebuilt/N9600A-mode4-v0.4.0.hex`,
   `prebuilt/N9600A-mode5-v0.4.0.hex`,
+  `prebuilt/N9600A-mode7-v0.4.0.hex`,
   `prebuilt/N9600A-mode8-v0.4.0.hex`,
   `prebuilt/N9600A-mode9-v0.4.0.hex`,
   `prebuilt/N9600A-mode10-v0.4.0.hex`,
-  `prebuilt/N9600A-mode11-v0.4.0.hex` and
+  `prebuilt/N9600A-mode11-v0.4.0.hex`,
+  `prebuilt/N9600A-mode12-v0.4.0.hex`,
+  `prebuilt/N9600A-mode14-v0.4.0.hex` and
   `prebuilt/N9600A-ofdm-v0.6.0.hex` are byte-identical to their `make`
   outputs; `prebuilt/hello-world.wav` is a decodable 1200 baud AFSK
   recording generated from the same modem code.
@@ -162,34 +184,43 @@ make test
 make wav direwolf-test   # optional Dire Wolf atest decode of AFSK hello WAV
 make qpsk-wav            # PSK WAV samples at 50 ms default preamble
 make c4fsk-wav           # C4FSK mode 3/1 WAV samples
+make afsk-wav            # AFSK mode 7/12/14 WAV samples
+make gfsk-wav            # GFSK mode 0/2/4 WAV samples
 make qpsk-rx-oracle      # host PSK RX against pdn fixtures
 make perf-test           # deterministic XC16 sim30 receiver cycle benchmark
 ```
 
-`make perf-test` builds an XC16 harness for each PSK and C4FSK receiver,
-feeds full 57600 Hz reference bursts through sim30 in 1024-sample chunks,
-checks that each decodes and that every chunk stays below the 1152
-cycles/sample real-time budget, and prints the measured cycles.
+`make perf-test` builds an XC16 harness for each PSK, C4FSK, GFSK and
+AFSK receiver, feeds full 57600 Hz reference bursts through sim30 in
+1024-sample chunks, checks that each decodes and that every chunk stays
+below the 1152 cycles/sample real-time budget, and prints the measured
+cycles.
 
-Single-mode C4FSK and PSK images are selected at build time:
+Single-mode C4FSK, PSK, GFSK and AFSK images are selected at build time:
 
 ```sh
+make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode0 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode1 firmware
+make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode2 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode3 firmware
+make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode4 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode5 firmware
+make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode7 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode8 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode9 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode10 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode11 firmware
+make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode12 firmware
+make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode14 firmware
 ```
 
-They produce `firmware/build/N9600A-mode1-v0.4.0.hex`,
-`mode3-v0.4.0.hex` and `mode5-v0.4.0.hex` through `mode11-v0.4.0.hex`
-with the stock bootloader overlay and native host protocol. C4FSK and
-PSK TX and RX are integrated and host-validated; hardware audio RX and
-closed-loop interoperability await a sound card or radio. All C4FSK and
-PSK modes default to 0 ms key-up, 50 ms preamble and 20 ms tail; adjust
-with the `config` command.
+They produce `firmware/build/N9600A-mode0-v0.4.0.hex` through
+`mode14-v0.4.0.hex` with the stock bootloader overlay and native host
+protocol. All single-mode v0.4.0 images integrate fixed-point TX and RX,
+pass host validation and have been exercised through the USB audio
+interface on the bench; stock over-air interoperability remains to be
+tested. All single-mode v0.4.0 modes default to 0 ms key-up, 50 ms
+preamble and 20 ms tail; adjust with the `config` command.
 
 ### Flashing
 
@@ -242,6 +273,7 @@ troubleshooting and recovery are in
 | [docs/mode-1-3.md](docs/mode-1-3.md) | mode 1/3 C4FSK parameters, waveform, fixed-point TX/RX engines and host limits |
 | [docs/mode-5-9.md](docs/mode-5-9.md) | mode 5/9 QPSK waveform, IL2P+CRC framing, fixed-point TX/RX engines and limits |
 | [docs/mode-8-10-11.md](docs/mode-8-10-11.md) | mode 8/10 BPSK and mode 11 QPSK parameters, waveform, RX additions and host limits |
+| [docs/mode-0-2-4-7-12-14.md](docs/mode-0-2-4-7-12-14.md) | mode 0/2/4 GFSK and mode 7/12/14 AFSK parameters, waveform, linear-phase TX, gain, RX and host limits |
 | [docs/validation.md](docs/validation.md) | automated test coverage, pdn oracle results, OBW measurements, hardware bench record and unverified items |
 | [docs/hardware.md](docs/hardware.md) | N9600A4r2 schematic analysis, pin map and signal paths |
 | [docs/bootloader.md](docs/bootloader.md) | stock bootloader layout, entry paths, flasher and recovery |
@@ -256,7 +288,7 @@ troubleshooting and recovery are in
 firmware/
   src/main.c, board.c/h, app.c/h     application, peripherals and mode integration
   src/host/                          native wire framing codec and constants
-  src/modem/                         AX.25, HDLC, AFSK, KISS (host tests only), IL2P+CRC, C4FSK TX/RX, QPSK/BPSK TX, PSK RX, OFDM-FM 192-198 codec
+  src/modem/                         AX.25, HDLC, AFSK, GFSK, KISS (host tests only), IL2P+CRC, C4FSK TX/RX, QPSK/BPSK TX, PSK RX, AFSK/GFSK TX/RX, OFDM-FM 192-198 codec
   linker/p33EP256GP502_app.gld       application capped below PC 0x029400
 bootloader/
   bootloader_256gp_v3.44.bin         stock v3.44 bootloader + config region
@@ -271,12 +303,15 @@ tools/
   gen_hello_wav.c                    builds the hello-world AFSK WAV
   gen_c4fsk_wav.c, c4fsk_rx_decode.c builds and decodes mode 1/3 C4FSK WAV samples
   gen_qpsk_wav.c                     builds mode 5/8/9/10/11 PSK WAV samples
+  gen_afsk_wav.c, gen_gfsk_wav.c     build mode 7/12/14 and mode 0/2/4 WAV samples
+  afsk_rx_decode.c, gfsk_rx_decode.c standalone host AFSK/GFSK RX decoders
   qpsk_rx_decode.c, qpsk_rx_fixtures.py  PSK RX decoder and oracle fixture runner
   sim_perf.py                        deterministic XC16 sim30 receiver cycle benchmark
   kiss_demo.py                       KISS helper for stock firmware
 prebuilt/                            prebuilt hex images and hello-world.wav
 tests/
-  test_modem.c, test_wire.c, test_c4fsk.c, test_il2p.c, test_ofdm.c, test_qpsk_tx.c, test_bpsk_tx.c, test_qpsk_rx.c
+  test_modem.c, test_wire.c, test_c4fsk.c, test_il2p.c, test_ofdm.c,
+  test_qpsk_tx.c, test_bpsk_tx.c, test_qpsk_rx.c, test_afsk_modes.c, test_gfsk_modes.c
   test_image.py, test_tools.py, test_ninotnc_host.py
 docs/                                design, protocol, modes, validation, hardware, bootloader, bringup, ADRs
 ```

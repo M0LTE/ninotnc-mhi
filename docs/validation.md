@@ -1,9 +1,10 @@
 # Validation and bench evidence
 
 This records the test coverage and measured results for the firmware, the
-version 2 standard-track draft host protocol, the fixed-point C4FSK and
-PSK engines and the single-mode images. Technical details are in `docs/design.md`,
-`docs/mode-5-9.md`, `docs/mode-8-10-11.md` and the MHI wire protocol
+version 2 standard-track draft host protocol, the fixed-point C4FSK, PSK,
+GFSK and AFSK engines and the single-mode images. Technical details are in
+`docs/design.md`, `docs/mode-5-9.md`, `docs/mode-8-10-11.md`,
+`docs/mode-0-2-4-7-12-14.md` and the MHI wire protocol
 (`packet-net/modem-host`, `docs/wire-format.md`).
 
 ## Automated tests
@@ -22,9 +23,14 @@ PSK engines and the single-mode images. Technical details are in `docs/design.md
   reference fixtures, 5 Hz carrier-offset fixture, reference bit vectors,
   streaming receiver, reference and bench-capture waveform fixtures and
   limits), `tests/test_qpsk_tx.c` (168204 checks),
-  `tests/test_bpsk_tx.c` (288685 checks) and `tests/test_qpsk_rx.c`
-  (1662 checks across QPSK modes 5/9/11 and BPSK modes 8/10, including
-  a weak-tone lead regression test).
+  `tests/test_bpsk_tx.c` (288685 checks), `tests/test_qpsk_rx.c` (1662
+  checks across QPSK modes 5/9/11 and BPSK modes 8/10, including a
+  weak-tone lead regression test), `tests/test_afsk_modes.c` (152 checks
+  for modes 7/12/14 bit packing, loopback, 5% and 30% amplitude, DC
+  rejection, zero TXDELAY, long frames, two-burst gaps and stock NinoTNC
+  fixtures) and `tests/test_gfsk_modes.c` (547 checks for modes 0/2/4
+  packing, NRZI/G3RUH layout, loopback, amplitude/DC, 10 ms mode-0
+  preamble, long frames, two bursts and pdn fixtures).
 - `make image-test`: `tools/verify_image.py`, `tests/test_image.py` (13
   checks on the built hex, bootloader bytes, signature line, config words
   and prebuilt sync) and `tests/test_tools.py` (7 checks).
@@ -33,10 +39,13 @@ PSK engines and the single-mode images. Technical details are in `docs/design.md
   lifetime synthesis, events, metadata, config, flasher and bootloader
   protocol against in-process fakes).
 
+`make perf-test` runs the deterministic XC16 sim30 benchmark over all
+thirteen PSK, C4FSK, GFSK and AFSK receiver modes (see below).
 `make qpsk-rx-oracle` runs the fixed-point PSK receiver against WAV
-fixtures from a pdn-soundmodem `samples` directory (see below). `make
-c4fsk-wav` generates the mode 3/1 WAV samples and `make
-c4fsk-rx-decode` builds the standalone host C4FSK receiver.
+fixtures from a pdn-soundmodem `samples` directory. `make c4fsk-wav`,
+`make afsk-wav` and `make gfsk-wav` generate the mode 3/1, 7/12/14 and
+0/2/4 WAV samples; `make c4fsk-rx-decode`, `make afsk-rx-decode` and
+`make gfsk-rx-decode` build the standalone host decoders.
 
 ## QPSK TX host validation
 
@@ -183,6 +192,72 @@ Synthetic sweeps:
   9, +/-60 Hz mode 5 at sigma 1500 counts) decoding both modes. Treat
   these as indicative rather than reproducible CI coverage.
 
+## GFSK and AFSK modes 0, 2, 4, 7, 12 and 14 host validation
+
+Generated with `make afsk-wav` and `make gfsk-wav` (57600 Hz, 16-bit mono,
+500 ms lead-in, 20 ms post-burst silence, default 50 ms TXDELAY, `hello`
+frame; active burst measurements from Welch Hann 4096-point FFT, 50%
+overlap):
+
+| Mode | Waveform | Bits | Audio samples / TI ticks | Peak | RMS / crest | Host 99% OBW |
+|---|---|---:|---:|---:|---|---:|
+| 0 | 9600 GFSK AX.25, NRZI + G3RUH, 57-tap LPF | 728 | 4425 / 0.077 s | 0.786 FS | 0.459 FS / 4.68 dB | 5540.6 Hz |
+| 2 | 9600 GFSK IL2P+CRC, 57-tap LPF | 1000 | 6057 / 0.105 s | 0.767 FS | 0.416 FS / 5.31 dB | 4640.6 Hz |
+| 4 | 4800 GFSK IL2P+CRC, 57-tap LPF | 760 | 9177 / 0.159 s | 0.800 FS | 0.504 FS / 4.01 dB | 2840.6 Hz |
+| 7 | 1200 Bell 202 AFSK IL2P+CRC | 580 | 27840 / 0.483 s | 1.000 FS | 0.707 FS / 3.01 dB | 2404.7 Hz |
+| 12 | 300 baud AFSK AX.25, linear-phase TX | 272 | 54016 / 0.938 s | 0.799 FS | 0.500 FS / 4.07 dB | 337.5 Hz |
+| 14 | 300 baud AFSK IL2P+CRC, linear-phase TX | 536 | 104704 / 1.818 s | 0.803 FS | 0.503 FS / 4.06 dB | 337.5 Hz |
+
+`pdn-decode` on these 57600 Hz WAVs decoded all six as `fsk9600`,
+`fsk9600-il2p`, `fsk4800-il2p`, `afsk1200-il2p`, `afsk300` and
+`afsk300-il2pc` respectively, each with `hello world` and valid
+FCS/IL2P+CRC. The mode 12/14 linear-phase complex-baseband path replaced
+an earlier two-biquad IIR band-pass: the IIR met the bandwidth target and
+pdn decoded it, but stock NinoTNC RX rejected mode 12, so the shipped
+path uses a 97-tap baseband FIR, 16-phase linear-phase interpolation and
+1700 Hz carrier mix. The host 99% OBW of 337.5 Hz sits inside the 500 Hz
+HF limit and close to the stock 328 Hz captures; GFSK baseband widths are
+5540.6 Hz (mode 0), 4640.6 Hz (mode 2) and 2840.6 Hz (mode 4).
+
+Committed host fixtures decode as follows:
+
+| Fixture | Mode | Decoded | Result |
+|---|---:|---:|---|
+| `tests/fixtures/afsk_mode7_stock_57k6.raw` | 7 | 1 frame, 56 bytes (`BENCH afsk1200-il2p`) | PASS |
+| `tests/fixtures/afsk_mode12_stock_57k6.raw` | 12 | 1 frame, 56 bytes (`BENCH afsk300`) | PASS |
+| `tests/fixtures/afsk_mode14_stock_57k6.raw` | 14 | 1 frame, 56 bytes (`BENCH afsk300-il2pc`) | PASS |
+| `tests/fixtures/gfsk_mode0_pdn_57k6.raw` | 0 | 1 frame, 26 bytes | PASS |
+| `tests/fixtures/gfsk_mode2_pdn_57k6.raw` | 2 | 1 frame, 26 bytes | PASS |
+| `tests/fixtures/gfsk_mode4_pdn_57k6.raw` | 4 | 1 frame, 26 bytes | PASS |
+
+The AFSK stock fixtures are the first bursts of the physical NinoTNC v3.44
+recordings in pdn-soundmodem (`samples/ninotnc/`), resampled
+band-limited from 48 kHz to 57.6 kHz. The GFSK fixtures are first bursts
+from pdn's 48 kHz mode 0/2/4 reference WAVs.
+
+Host tests cover clean loopback for every mode, 5% and 30% TX amplitude
+paths, +/-300 (AFSK) and +/-500 (GFSK) DC offsets, mode 0's 10 ms flags
+floor, zero TXDELAY for the IL2P modes and AFSK modes, long 300-byte
+frames (single and multi-block IL2P), and two bursts separated by a gap.
+The first receiver implementation failed the 5% AFSK tests and low-level
+gain sweeps because a negative-shift peak update rounded to -1 count per
+sample at small amplitudes; symmetric Q15 rounding fixed the peak
+trackers, and all gain/DC tests now pass. State sizes are 2744 bytes
+(AFSK RX), 848 bytes (AFSK TX), 1712 bytes (GFSK RX) and 272 bytes (GFSK
+TX) on the host.
+
+Deterministic sim30 full-burst receiver cycles for the six new modes
+(1024-sample chunks, one decoded frame each, 1152 cycles/sample budget):
+
+| Mode | Samples | Chunks | Total cycles | Avg cycles/sample | Worst chunk cycles/sample | Budget used |
+|---|---:|---:|---:|---:|---:|---:|
+| 0 | 34377 | 34 | 20021677 | 582.4 | 593.4 | 51.5% |
+| 2 | 36009 | 36 | 22879026 | 635.4 | 647.0 | 56.2% |
+| 4 | 39129 | 39 | 19202132 | 490.7 | 495.9 | 43.0% |
+| 7 | 57792 | 57 | 19430486 | 336.2 | 349.1 | 30.3% |
+| 12 | 83968 | 82 | 22160893 | 263.9 | 265.9 | 23.1% |
+| 14 | 134656 | 132 | 36287091 | 269.5 | 289.4 | 25.1% |
+
 ## Hardware bench record
 
 Date: 2026-12-20. Board: NinoTNC N9600A4r2 on `pi@radio3`,
@@ -197,13 +272,19 @@ Prebuilt images (byte-identical to the `make` outputs):
 | Image | Hex lines | Application bytes | SHA-256 |
 |---|---:|---:|---|
 | `prebuilt/N9600A-native-v0.4.0.hex` | 2394 | 23908 | `df102e5962b7f46ca7f1a6b3b9a781afee24eed8ed94e0785a24aa1a51a38b8b` |
+| `prebuilt/N9600A-mode0-v0.4.0.hex` | 3676 | 44420 | `856c0f3f3939e00d2d292ef6dab8acd9fe9278ceb77462e98564e953e4c84c57` |
 | `prebuilt/N9600A-mode1-v0.4.0.hex` | 3554 | 42460 | `dc2f282e700acda20044574c2e87bc141f326ff63c62c50163d71868e205083d` |
+| `prebuilt/N9600A-mode2-v0.4.0.hex` | 3681 | 44492 | `316332809b575ccf71e6125f3f52bb4f19ba847fd50d6b111de550bac35ffc8c` |
 | `prebuilt/N9600A-mode3-v0.4.0.hex` | 3554 | 42460 | `83a817c91340f9798a3b36c5372a329203ab499843389eb8b138b4576efe3b67` |
+| `prebuilt/N9600A-mode4-v0.4.0.hex` | 3682 | 44508 | `36cda8cfdad27b733eea2ecd77ce3298fcb3780dbf07e9acb28207349ea3b1ff` |
 | `prebuilt/N9600A-mode5-v0.4.0.hex` | 6425 | 88384 | `0a30bd95d7cde851208f02bc1da3d1a6026acd50dcce017142ab89483674dac0` |
+| `prebuilt/N9600A-mode7-v0.4.0.hex` | 4448 | 56764 | `7e03854b9c7d6780c2b13e7cfc61ee2837837c0bebcbaebf5549b2fd5d51c8be` |
 | `prebuilt/N9600A-mode8-v0.4.0.hex` | 5659 | 76120 | `e3bee1f00e72bf5570c1da9913c2aca6007125668d304f4ae7be437d2f838677` |
 | `prebuilt/N9600A-mode9-v0.4.0.hex` | 6424 | 88364 | `d6f656b63f3c9eaf12202826cd99380b648bc3c75ce94f4b8acedb15328d96d9` |
 | `prebuilt/N9600A-mode10-v0.4.0.hex` | 5659 | 76128 | `60fdd432045e9f9bf9905a2cc6f83f2f335eb4e3c176e3f0bbec0405c0cd8f57` |
 | `prebuilt/N9600A-mode11-v0.4.0.hex` | 6423 | 88344 | `461e60372bc6fc797d261a25eb0df1a3bb56fc0b8c1739914b4f643a8aef718e` |
+| `prebuilt/N9600A-mode12-v0.4.0.hex` | 4446 | 56740 | `31a26aa5c12c027c7dc531bf6fc336576f7ab5d54c0383323705b3597bb177d4` |
+| `prebuilt/N9600A-mode14-v0.4.0.hex` | 4451 | 56816 | `2249bf501d8ae508baa8a33f46dfa34166f8c8b6e8d408ff2552923dec22bc17` |
 | `prebuilt/N9600A-ofdm-v0.6.0.hex` | 5173 | 68344 | `3c9aa2fe4b53c78c69344f4854f91a3fc647e38f121635a8db273b9a98cefa0a` |
 
 The C4FSK images are 42460 application bytes, XC16 reports 31362 bytes
@@ -214,8 +295,14 @@ mode 9, 65775 for mode 11, 56607 for mode 8 and 56613 for mode 10, with
 and 20580 bytes static data and 8092 bytes stack headroom for modes 8/10.
 The PSK and C4FSK images include the full-width matched-filter tables and
 the dsPIC DSP FIR helper added by the receiver optimisation pass. The
-OFDM image was rebuilt for the bounded 192-198 codec: 50775 bytes program
-memory, 23704 bytes static data and 4968 bytes stack headroom.
+OFDM image was rebuilt for the bounded 192-198 codec: 50775 bytes
+program memory, 23704 bytes static data and 4968 bytes stack headroom.
+The GFSK/AFSK images report: mode 0 32832 program / 19612 static / 9060
+stack; modes 2 and 4 32886/32898 program, 20196 static, 8476 stack; mode
+7 42090 program / 21816 static / 6856 stack; mode 12 42072 program /
+21232 static / 7440 stack; mode 14 42129 program / 21816 static / 6856
+stack (XC16 map bytes). All fifteen prebuilt images were rebuilt and
+verified byte-identical to `make` outputs.
 
 ### Flashing
 
@@ -231,12 +318,12 @@ memory, 23704 bytes static data and 4968 bytes stack headroom.
   `tests/test_ninotnc_host.py`.
 - The mode 9 v0.4.0 image (5761 lines) was natively reflashed with
   `ENTER_BOOTLOADER` (5761/5761 lines, bootloader `d`).
-- Restoring stock v3.44 end to end was not run on hardware. The upstream
-  stock hex is available from the flashtnc repository and the stock
-  bootloader's `V` reply was verified.
-- The AFSK audio waveform and receive path were verified in host
+- Restoring stock v3.44 end to end was later verified on hardware (see
+  the stock baseline sections below and the web flasher record).
+- The AFSK audio waveform and receive path were first verified in host
   simulation (1047 checks; `make direwolf-test` decodes the generated
-  AFSK hello WAV), not captured on the hardware bench.
+  AFSK hello WAV); hardware USB audio interface validation followed in
+  the all-mode pass below.
 
 ### Mode 9 v0.4.0 protocol checks
 
@@ -794,7 +881,8 @@ Receiver optimisation changes:
 the complete 57600 Hz `hello world` burst through it in 1024-sample
 chunks, checks that the frame decodes, and counts exact dsPIC instruction
 cycles. The simulator is not wall-clock bounded; the cycle counts below
-are deterministic chip cycles. All modes decoded one frame each:
+are deterministic chip cycles. All seven optimised PSK/C4FSK modes decoded
+one frame each; the six new GFSK/AFSK modes are in the table above.
 
 | Mode | Samples | Chunks | Frames | Total cycles | Avg cycles/sample | Worst chunk cycles/sample | Budget used |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -823,6 +911,60 @@ played with sign inversion to match the interface playback polarity, as
 in the earlier capture path. The board was left running
 `prebuilt/N9600A-ofdm-v0.6.0.hex`.
 
+### GFSK and AFSK modes baseline and final pass (2026-12-20)
+
+The board was flashed again with stock NinoTNC v3.44 (same SHA-256
+`2df3405029bc349689d6ac91199b5ccc3ba80fca10a3a293f946c726f0fb94a9`) to
+record the stock baseline for the six newly implemented modes. Stock
+SW1 was 1111 (mode nibble 15); modes were selected over KISS `SETHW`
+(`0x06` payload `mode + 16`, RAM-only) and `GETALL` verified the mode
+byte, `PreamblCnt` and `LostADCSmp`. Observed stock `PreamblCnt` values
+at 50 ms were 60 (modes 0/2), 30 (mode 4), 7 (mode 7), 1 (mode 12) and 1
+(mode 14); `LostADCSmp` stayed zero in every stock RX and TX run.
+
+- **Stock TX baseline:** the same 27-byte `HELLO>CQ: hello world` AX.25
+  frame was sent over KISS in each of modes 0, 2, 4, 7, 12 and 14 and
+  captured for 5.5 s at 48 kHz through the USB audio interface. All six
+  captures decoded with `pdn-decode` (`fsk9600`, `fsk9600-il2p`,
+  `fsk4800-il2p`, `afsk1200-il2p`, `afsk300`, `afsk300-il2pc`) and text
+  `hello world`; no sign inversion was needed for these GFSK/AFSK
+  captures.
+- **Stock RX baseline:** the 48 kHz reference injections were played
+  into the TNC ADC at Speaker 17 (-19.5 dB), AGC off, Mic Playback off
+  and Mic Capture 0 dB. Modes 0, 2, 4 and 7 decoded a single burst and
+  incremented their KISS packet counters with `LostADCSmp` zero. The
+  two 300 baud AFSK modes exposed the same USB bench acquisition
+  sensitivity seen earlier for modes 9/11: a single mode 12 or 14 burst
+  did not decode at Speaker 17. With repeated bursts, mode 14 decoded
+  three of four copies at Speaker 17 (and three of four at Speaker 30),
+  while mode 12 needed Speaker 30 and longer warm-up: pdn's mode 12
+  reference decoded copies 3 and 4 of four at Speaker 30, and a
+  linear-phase prototype of the final waveform decoded four later copies
+  of an eight-copy stream at Speaker 30. `LostADCSmp` remained zero throughout.
+- **Final new-image hardware pass:** the six final prebuilt images
+  (mode 0/2/4/7/12/14 v0.4.0 hashes above) were flashed from stock
+  through the legacy bootloader path on `pi@radio3 /dev/ttyACM0` and
+  each run through `mode_pass.py` over the USB audio interface. Every
+  image raised a `TRANSMITTED` event and captured 4 s of 48 kHz audio:
+
+  | Mode | Format / rate | Airtime ticks | Reference TX capture decode | Live RX injection |
+  |---:|---|---:|---|---|
+  | 0 | 0 / 9600 | 4425 | `fsk9600`, fcs ok | PASS, 27-byte hello |
+  | 2 | 2 / 9600 | 6057 | `fsk9600-il2p`, il2p+crc ok | PASS, 27-byte hello |
+  | 4 | 4 / 4800 | 9177 | `fsk4800-il2p`, il2p+crc ok | PASS, 27-byte hello |
+  | 7 | 7 / 1200 | 27840 | `afsk1200-il2p`, il2p+crc ok | PASS, 27-byte hello |
+  | 12 | 12 / 300 | 54016 | `afsk300`, fcs ok | PASS, 27-byte hello |
+  | 14 | 14 / 300 | 104704 | `afsk300-il2pc`, il2p+crc ok | PASS, 27-byte hello |
+
+  Each live injection was a single 48 kHz burst at Speaker 17 and produced
+  one matching `RECEIVED` event with the 27-byte `HELLO>CQ: hello world`
+  frame. Mode 14 metadata was checked over the host API: 21 items, mode
+  name `300 AFSK IL2P+CRC (NinoTNC mode 14)`, carrier 1700 Hz, limit
+  500 Hz, mode number 14, and `SET_CONFIG` preamble 50 -> 100 -> 50 ms
+  reported `tx_preamble_bits` 16 -> 30 -> 16. The board was then restored
+  to the final OFDM v0.6.0 image with Speaker 17 (-19.5 dB), Mic Capture
+  0 dB, AGC off and Mic Playback off.
+
 ## Web flasher validation
 
 The static flasher in `web/` was exercised on 2026-12-20:
@@ -836,6 +978,6 @@ The static flasher in `web/` was exercised on 2026-12-20:
   (16573 lines, bootloader `d`), flashed the OFDM v0.5.0 image back from
   stock firmware, and later flashed the OFDM v0.6.0 format 192 image from
   v0.5.0 (4728 lines, bootloader `d`).
-- The Pages workflow deploys the site with stock and all prebuilt images
-  (mule, C4FSK modes 1/3, PSK modes 5/8/9/10/11 and OFDM) at
+- The Pages workflow deploys the site with stock and all fifteen prebuilt
+  images (mule, modes 0/1/2/3/4/5/7/8/9/10/11/12/14 and OFDM) at
   <https://m0lte.github.io/ninotnc-mhi/>.
