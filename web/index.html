@@ -15,6 +15,12 @@
       <p class="lede">Flash NinoTNC MHI firmware over USB serial, or put the board back on stock NinoTNC v3.44. Uses the resident stock bootloader, so the bootloader stays intact.</p>
     </header>
 
+    <div class="notice info">
+      <p><strong>What is MHI?</strong> MHI (Modem Host Interface) is a native binary interface between a host and a modem, intended to replace KISS. Where KISS carries AX.25 frames as a simple byte stream with a few settings, MHI carries the <code>Packet.ModemHost</code> contract: versioned capabilities, opaque datagrams, link state, exact transmit timing, queue and congestion events, cancellation and session lifetime.</p>
+      <p><strong>Not first-party firmware.</strong> These NinoTNC images are experimental community firmware for the N9600A4r2, not official NinoTNC releases. The stock bootloader remains Nino Carrillo's work and is kept intact; the modes implemented here are not first-party NinoTNC firmware.</p>
+      <p><strong>Prototype protocol.</strong> MHI and its wire protocol are a prototype and subject to change. There is no third-party software support yet.</p>
+    </div>
+
     <div id="unsupported" class="notice bad" hidden>
       <strong>Web Serial is not available in this browser.</strong>
       Use a Chromium-based browser (Chrome, Edge or Opera) on a secure origin. GitHub Pages is HTTPS.

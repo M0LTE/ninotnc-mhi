@@ -162,6 +162,14 @@ label { color: var(--muted); font-size: 13px; }
   background: var(--panel);
 }
 .notice.bad { border-color: rgba(255, 107, 122, 0.6); color: #ffd6db; }
+.notice.info {
+  border-color: rgba(99, 208, 255, 0.35);
+  background: linear-gradient(180deg, rgba(23, 34, 48, 0.95), rgba(18, 26, 36, 0.95));
+  margin-bottom: 22px;
+}
+.notice.info p { margin: 0 0 8px; color: #c3d2e3; font-size: 14px; }
+.notice.info p:last-child { margin-bottom: 0; }
+.notice.info strong { color: var(--text); }
 
 .log-card { flex-direction: column; gap: 10px; }
 .log-head { display: flex; align-items: center; justify-content: space-between; }
