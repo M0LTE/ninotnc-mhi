@@ -777,6 +777,63 @@ static void test_report_and_prelude_roundtrip(void)
     }
 }
 
+static void test_dc_and_clock_drift(void)
+{
+    static int16_t fixture[M0_OFDM_BURST_SAMPLES];
+    rx_capture_t cap;
+    FILE *f;
+    size_t got;
+    uint32_t i;
+    static const int ppm_cases[2] = { -500, 500 };
+    int ci;
+
+    f = fopen("tests/fixtures/m0_ref_hello_12k.raw", "rb");
+    CHECK(f != NULL, "open hello fixture for dc/drift");
+    if (f == NULL) {
+        return;
+    }
+    got = fread(fixture, sizeof(int16_t), M0_OFDM_BURST_SAMPLES, f);
+    fclose(f);
+    CHECK(got == M0_OFDM_BURST_SAMPLES, "hello fixture dc read %lu",
+          (unsigned long)got);
+    if (got != M0_OFDM_BURST_SAMPLES) {
+        return;
+    }
+
+    /* Constant sound-card/ADC offset must not stop lock or prefilter. */
+    for (i = 0u; i < M0_OFDM_BURST_SAMPLES; i++) {
+        capture[i] = (int16_t)(fixture[i] + 1000);
+    }
+    decode_samples(capture, M0_OFDM_BURST_SAMPLES, &cap);
+    CHECK(cap.count == 1 && cap.protocol == 0xF0u &&
+          cap.len == 11u && memcmp(cap.data, "hello world", 11u) == 0,
+          "dc offset decode count %d", cap.count);
+
+    /* Linear-interpolated sample-clock offsets in both directions. */
+    for (ci = 0; ci < 2; ci++) {
+        int64_t pos = 0;
+        int64_t step = 65536l + ((int64_t)ppm_cases[ci] * 65536l) / 1000000l;
+        uint32_t m = 0u;
+        int64_t end = (int64_t)(M0_OFDM_BURST_SAMPLES - 1u) << 16;
+
+        while (pos <= end && m + 1000u < CAPTURE_MAX) {
+            uint32_t a = (uint32_t)(pos >> 16);
+            int32_t frac = (int32_t)(pos & 65535l);
+            int32_t v0 = fixture[a];
+            int32_t v1 = fixture[a + 1u];
+            capture[m++] = (int16_t)(v0 + (((v1 - v0) * frac) >> 16));
+            pos += step;
+        }
+        for (i = 0u; i < 800u; i++) {
+            capture[m++] = 0;
+        }
+        decode_samples(capture, m, &cap);
+        CHECK(cap.count == 1 && cap.protocol == 0xF0u &&
+              cap.len == 11u && memcmp(cap.data, "hello world", 11u) == 0,
+              "clock drift %d ppm decode count %d", ppm_cases[ci], cap.count);
+    }
+}
+
 int main(void)
 {
     test_reference_vectors();
@@ -794,6 +851,7 @@ int main(void)
     test_reference_identification_fixture();
     test_all_formats_roundtrip();
     test_report_and_prelude_roundtrip();
+    test_dc_and_clock_drift();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

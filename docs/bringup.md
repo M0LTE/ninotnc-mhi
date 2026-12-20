@@ -45,11 +45,11 @@ They produce `firmware/build/N9600A-mode1-v0.4.0.hex` (3532 lines),
 (5416) and `mode11` (6180); prebuilt copies are in `prebuilt/`. The
 default `MODE` is `mule`; switching modes forces a rebuild through
 `firmware/build/.mode-*`. `MODE=ofdm` builds the experimental v0.6.0
-OFDM image (4855 lines).
+OFDM image (5173 lines).
 
 `make test` runs the AFSK loopback simulation (1047 checks), C wire, C4FSK
 TX/RX (250 checks), IL2P (5336 checks), M0LTE bounded formats 192-198
-OFDM (767 checks), QPSK TX (168204), BPSK TX (288685) and PSK RX (1662) tests,
+OFDM (772 checks), QPSK TX (168204), BPSK TX (288685) and PSK RX (1662) tests,
 image/build checks (13 and 7 tests) and 38 Python host/flasher tests. `make
 qpsk-rx-oracle` needs numpy and defaults to the pdn-soundmodem `samples`
 directory at `/home/tf/work124/pdn-soundmodem/samples`. To use another
@@ -99,7 +99,7 @@ Expected:
   missed)
 - bootloader version `d` (v3.44 256GP)
 - expected number of hex lines accepted (2394 mule, 3532 modes 1/3, 6182
-  mode 5, 5416 mode 8, 6181 mode 9, 5416 mode 10, 6180 mode 11, 4855 OFDM)
+  mode 5, 5416 mode 8, 6181 mode 9, 5416 mode 10, 6180 mode 11, 5173 OFDM)
 - `Z` / firmware update successful; the TNC resets and the PKT LED (D4)
   blinks once for about 250 ms.
 

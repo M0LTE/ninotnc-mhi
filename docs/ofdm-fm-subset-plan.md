@@ -9,13 +9,15 @@ fixed format 192; the codec also supports report/query headers, data
 prelude recommendation/capability fields and identification reception.
 Host-side TX/RX cross-decode with the reference implementation passes for
 all seven formats plus report/prelude cases; the image is flashed and MHI
-TX timing is verified, and the rebuilt image's hardware captures decode.
-Hardware audio loopback, ADC receive, calibrated spectral/level
-measurements, station-number negotiation and adaptive link selection are
-still pending; the host interface remains `Adaptive=false`. No OFDM code
-is part of the delivered v0.4.0 mule, C4FSK or PSK mode images. This is a
-single-mode spike, separate from the mule and the NinoTNC C4FSK/PSK
-modes.
+TX timing is verified, the rebuilt image's hardware captures and the
+new bidirectional USB audio interface closed-loop playback receive works
+(short and 43-symbol bursts, clock-offset tracking), and captured TX
+audio plays back into the receiver and decodes. Calibrated
+spectral/level measurements, station-number negotiation and adaptive link
+selection are still pending; the host interface remains `Adaptive=false`.
+No OFDM code is part of the delivered v0.4.0 mule, C4FSK or PSK mode
+images. This is a single-mode spike, separate from the mule and the
+NinoTNC C4FSK/PSK modes.
 
 ## Goal
 
@@ -278,17 +280,22 @@ baseline.
   state in MHI `RECEIVED` events. Report/prelude/identification callbacks
   exist in `m0_ofdm.c`; the app layer does not yet expose adaptive host
   events, and `Adaptive` remains false.
-- **Receiver:** streaming 12 kHz search by cyclic-prefix correlation and
-  first-training-symbol coherence, channel estimate from the 6 training
-  symbols, QPSK header demapping and header LDPC decode with CRC check,
-  payload demapping with the generated permutation, int8 layered
-  normalised min-sum LDPC decode (up to 30 iterations), CRC-32 check,
-  descrambling and framing parsing. It uses one timing hypothesis with
-  carrier frequency offset estimated from the six training symbols and
-  de-rotated through header/payload symbols.
+- **Receiver:** streaming 12 kHz search by sliding-sum cyclic-prefix
+  correlation with a minimum-energy gate, a 132-point analytic
+  first-training-symbol matched-filter preview, channel estimate from the
+  6 training symbols, QPSK header demapping and header LDPC decode with
+  CRC check, payload demapping with the generated permutation, int8
+  layered normalised min-sum LDPC decode (up to 30 iterations), CRC-32
+  check, descrambling and framing parsing. A slow DC blocker precedes the
+  ring. The six training symbols estimate carrier frequency offset; each
+  payload symbol also fits the residual affine phase error (constant plus
+  timing slope) from hard decisions, corrects it per symbol, and feeds
+  the slope back as an integer FFT-window shift for the next symbol with
+  matching rot compensation. This tracks sample-clock offsets in either
+  direction, including long 43-symbol bursts.
 - **Validation:** reference-rendered fixtures for formats 193 and 198,
   a report header, a prelude burst and an identification burst are
-  committed and decode in `tests/test_ofdm.c` (767 checks). The C encoder's
+  committed and decode in `tests/test_ofdm.c` (772 checks). The C encoder's
   12 kHz output resampled to 48 kHz was decoded by the M0LTE.OfdmFm
   reference `BurstFinder`/`HeaderReader`/`PayloadReceiver` for every format
   192-198, plus a prelude burst and a report burst with exact fields.
@@ -301,24 +308,29 @@ baseline.
   array, demod workspace and the 1792-entry permutation) or the TX
   codeword, two 528-sample ISR slots and the TX permutation. Runtime
   generation removed the large per-format tables: the rebuilt v0.6.0 map
-  reports 46971 bytes program memory, 23674 bytes static data and 4998
+  reports 50775 bytes program memory, 23704 bytes static data and 4968
   bytes stack headroom; `MODE=ofdm` compiles out AFSK, HDLC and QPSK/IL2P
   engines. Host TX remains fixed format 192 with shortest-fit 4-32 symbol
   bursts and max datagram 23 bytes for an addressed For-item burst (29
   to Everyone without For, 27 for a to-one prelude burst at 32 symbols).
-- **Hardware check:** the rebuilt image (4855 hex lines, SHA-256
-  `13516aefbbbb9a95f4ae6d244c13ee2583e9d3cf469bc7023547b6473b349e38`)
+- **Hardware check:** the rebuilt image (5173 hex lines, SHA-256
+  `3c9aa2fe4b53c78c69344f4854f91a3fc647e38f121635a8db273b9a98cefa0a`)
   flashed through the native path, reports the same 19 metadata items, and
-  its capture-only microphone bursts decode in the firmware receiver
-  (23-byte For burst and two back-to-back broadcasts). No ADC/audio
-  injection loopback is attached.
-- **Still open:** audio interface loopback and on-hardware RX decode,
-  ADC/analog path, calibrated level/deviation measurements, wider timing
-  and frequency tracking (including the cyclic-prefix search notch near
+  its hardware bursts decode in both the capture-only microphone rig and
+  the new bidirectional USB audio interface. Closed-loop playback into
+  the ADC decodes short (1-byte) and long (43-symbol, 23-byte For) bursts;
+  at the interface's 0 dB speaker setting, a WAV amplitude sweep decoded
+  0.020..0.500 FS and a sample-clock sweep decoded +/-1000 ppm and up to
+  +2000 ppm on the positive side. Captured TX audio played back into the
+  receiver decodes the sent datagram (with the interface clock offset
+  corrected by resampling).
+- **Still open:** adaptive format/link selection, station-number
+  negotiation/clash handling, autonomous lone-report scheduling,
+  per-neighbour format/rate state, calibrated level/deviation
+  measurements, wider cyclic-prefix search frequency tracking (notch near
   +/-5.7 Hz), burst lengths above the per-format Z=16 caps and multiple
-  LDPC blocks, sounding bursts, station-number negotiation/clash handling,
-  autonomous lone-report scheduling, per-neighbour format/rate state and
-  MHI adaptive capabilities. The host interface is still non-adaptive.
+  LDPC blocks, sounding bursts and MHI adaptive capabilities. The host
+  interface is still non-adaptive.
 
 ## Superseded v0.5.0 prototype (historical)
 

@@ -2198,23 +2198,10 @@ static void service_ofdm_rx(void)
         if (g_psk_adc_tail >= PSK_ADC_RING_SIZE) {
             g_psk_adc_tail = 0u;
         }
-        g_ofdm_adc_sum -= g_ofdm_adc_hist[g_ofdm_adc_hist_pos];
-        g_ofdm_adc_hist[g_ofdm_adc_hist_pos] = sample;
-        g_ofdm_adc_sum += sample;
-        g_ofdm_adc_hist_pos++;
-        if (g_ofdm_adc_hist_pos >= 5u) {
-            g_ofdm_adc_hist_pos = 0u;
-        }
-        g_ofdm_adc_phase = (uint8_t)(g_ofdm_adc_phase + 5u);
-        if (g_ofdm_adc_phase >= 24u) {
-            int32_t avg;
-            g_ofdm_adc_phase = (uint8_t)(g_ofdm_adc_phase - 24u);
-            avg = g_ofdm_adc_sum / 5;
-            sum_abs += (uint32_t)(avg < 0 ? -avg : avg);
-            count++;
-            if (g_ofdm_rx_ready != 0u && tx_busy == 0u) {
-                m0_rx_push_sample(&g_ofdm_work.rx, (int16_t)avg);
-            }
+        sum_abs += (uint32_t)(sample < 0 ? -sample : sample);
+        count++;
+        if (g_ofdm_rx_ready != 0u && tx_busy == 0u) {
+            m0_rx_push_sample(&g_ofdm_work.rx, sample);
         }
     }
     if (count > 0u) {
@@ -3145,6 +3132,30 @@ void __attribute__((interrupt, no_auto_psv)) _AD1Interrupt(void)
     int16_t sample;
     IFS0bits.AD1IF = 0;
     sample = (int16_t)(((int32_t)ADC1BUF0 - 2048) << 4);
+#if APP_MODE == 192
+    /* Decimate 57.6 kHz ADC samples to 12 kHz in the ISR so the receiver
+     * ring stores 1024 12 kHz samples (85 ms) instead of 1024 raw samples
+     * (17.8 ms). The ring then covers header LDPC/permutation work without
+     * dropping samples between header and payload symbols. Skip the work
+     * while transmitting: the receiver ignores audio then, and keeping the
+     * ADC interrupt short leaves Timer3's PWM sample interrupt on time. */
+    if (g_tx_state != TX_IDLE || g_tx_active.active) {
+        return;
+    }
+    g_ofdm_adc_sum -= g_ofdm_adc_hist[g_ofdm_adc_hist_pos];
+    g_ofdm_adc_hist[g_ofdm_adc_hist_pos] = sample;
+    g_ofdm_adc_sum += sample;
+    g_ofdm_adc_hist_pos++;
+    if (g_ofdm_adc_hist_pos >= 5u) {
+        g_ofdm_adc_hist_pos = 0u;
+    }
+    g_ofdm_adc_phase = (uint8_t)(g_ofdm_adc_phase + 5u);
+    if (g_ofdm_adc_phase < 24u) {
+        return;
+    }
+    g_ofdm_adc_phase = (uint8_t)(g_ofdm_adc_phase - 24u);
+    sample = (int16_t)((g_ofdm_adc_sum * 6554l + 16384l) >> 15);
+#endif
     next = (uint16_t)(g_psk_adc_head + 1u);
     if (next >= PSK_ADC_RING_SIZE) {
         next = 0u;

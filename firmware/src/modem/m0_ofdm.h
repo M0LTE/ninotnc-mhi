@@ -222,7 +222,15 @@ typedef struct {
     void *user;
     uint16_t ring_pos;
     uint16_t filled;
-    uint16_t collect_count;
+    uint16_t collect_base;
+    uint16_t collect_wait;
+    int16_t timing_shift;
+    int32_t cp_sa;
+    int32_t cp_sb;
+    int32_t cp_s2a;
+    int32_t cp_s2b;
+    int32_t cp_sab;
+    int32_t dc_est;
     int32_t best_score;
     int16_t rot_re;
     int16_t rot_im;

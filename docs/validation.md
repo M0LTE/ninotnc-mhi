@@ -17,7 +17,7 @@ PSK engines and the single-mode images. Technical details are in `docs/design.md
   +/-1000 and +/-500 ppm clock error, noise, long frames, two-burst reset,
   pdn-generated 57.6 kHz fixtures and state size), `tests/test_il2p.c` (5336
   checks against IL2P v0.6/M0LTE vectors and error cases),
-  `tests/test_ofdm.c` (767 checks for the M0LTE bounded formats 192-198
+  `tests/test_ofdm.c` (772 checks for the M0LTE bounded formats 192-198
   codec, variable symbol bursts, format/report/prelude/identification
   reference fixtures, 5 Hz carrier-offset fixture, reference bit vectors,
   streaming receiver, reference and bench-capture waveform fixtures and
@@ -204,15 +204,15 @@ Prebuilt images (byte-identical to the `make` outputs):
 | `prebuilt/N9600A-mode9-v0.4.0.hex` | 6181 | 84480 | `ef8dbf82254091bbb6ece13013e29863b8e0a7764d8bc8082fffdab20a10e594` |
 | `prebuilt/N9600A-mode10-v0.4.0.hex` | 5416 | 72244 | `1cb950d3fdadd68a37751771a18b2bf91cc7e1cd15995ea92017f59df29f1525` |
 | `prebuilt/N9600A-mode11-v0.4.0.hex` | 6180 | 84460 | `f326aea828b779613fb20a394e9671728f83d42be67bd16aad12a98f32c1ad2c` |
-| `prebuilt/N9600A-ofdm-v0.6.0.hex` | 4855 | 63272 | `13516aefbbbb9a95f4ae6d244c13ee2583e9d3cf469bc7023547b6473b349e38` |
+| `prebuilt/N9600A-ofdm-v0.6.0.hex` | 5173 | 68344 | `3c9aa2fe4b53c78c69344f4854f91a3fc647e38f121635a8db273b9a98cefa0a` |
 
 The C4FSK images are 42104 application bytes, XC16 reports 31095 bytes
 program memory, 19694 bytes static data and 8978 bytes stack headroom.
 The PSK image hashes are unchanged from the earlier bench session; the
 C4FSK sync word is a build-time IL2P override, leaving the PSK images
 byte-identical to their earlier builds. The OFDM image was rebuilt for
-the bounded 192-198 codec: 46971 bytes program memory, 23674 bytes static
-data and 4998 bytes stack headroom.
+the bounded 192-198 codec: 50775 bytes program memory, 23704 bytes static
+data and 4968 bytes stack headroom.
 
 ### Flashing
 
@@ -403,8 +403,8 @@ Host validation on 2026-12-20:
   `0xF0`) and a format 194 report burst (recommended 194, failed, query
   and not-held flags all set). The C encoder was run at 12 kHz and
   band-limited resampled 4x for the 48 kHz reference decoder.
-- The rebuilt OFDM v0.6.0 image (4855 hex lines, 63272 application bytes,
-  SHA-256 `13516aefbbbb9a95f4ae6d244c13ee2583e9d3cf469bc7023547b6473b349e38`)
+- The rebuilt OFDM v0.6.0 image (5173 hex lines, 68344 application bytes,
+  SHA-256 `3c9aa2fe4b53c78c69344f4854f91a3fc647e38f121635a8db273b9a98cefa0a`)
   was flashed on `pi@radio3` through the native path. `status` still
   reports 19 metadata items with the fixed format 192 host TX description,
   capabilities `0x0000070e` and mode number 0. The capture-only microphone
@@ -419,8 +419,8 @@ Host validation on 2026-12-20:
 ### OFDM-FM v0.6.0 image
 
 The single-mode image (format 192 host TX, bounded formats 192-198 codec)
-was built (`MODE=ofdm`, 4855 hex lines, 63272 application bytes in the
-hex, 46971 bytes program memory, 23674 bytes static data and 4998 bytes
+was built (`MODE=ofdm`, 5173 hex lines, 68344 application bytes in the
+hex, 50775 bytes program memory, 23704 bytes static data and 4968 bytes
 stack headroom per the linker map) and flashed on `pi@radio3` from
 v0.5.0 through the web flasher core and stock bootloader; the earlier
 pre-multiformat build of the same version had 7360 hex lines and 77025
@@ -598,6 +598,73 @@ used for the 57.6 kHz host WAVs above.
   mode 1 and mode 3 v0.4.0 images, and was finally reflashed with the
   rebuilt OFDM v0.6.0 bounded 192-198 codec image and the capture check
   above passed; it was left running that OFDM image.
+
+### Bidirectional USB audio interface and OFDM receiver validation (2026-12-20)
+
+A bidirectional USB audio interface replaced the capture-only microphone
+on `pi@radio3`. It appears as ALSA card 1 `GeneralPlus USB Audio Device`
+(`1b3f:2008`), mono 48 kHz capture and stereo 48 kHz playback. Mixer
+controls checked and left as: `Auto Gain Control` off, `Mic Playback
+Switch` off, `Mic Capture Volume` at 0 dB (raw value 8), `Speaker
+Playback Volume` restored to its original 17 (-19.5 dB) after confirming
+decode at that setting. No loudness or boost controls are present. The
+speaker was temporarily at 30 (0 dB) for the amplitude and sample-clock
+sweeps below.
+
+The OFDM receiver fixes made for this interface and captured audio:
+
+- **Real-time sample path:** the 57.6 kHz/12 kHz 5-sample boxcar
+  decimation moved into the ADC ISR, so the 1024-entry receive ring
+  holds 85 ms of 12 kHz audio rather than 17.8 ms of raw samples and
+  covers header LDPC/permutation work without dropped samples between
+  header and payload symbols. The ADC ISR does no receive work while
+  transmitting so Timer3 PWM sample timing stays clean; its divide by 5
+  uses a Q15 multiply-shift.
+- **Search and lock:** cyclic-prefix scoring uses O(1) sliding sums,
+  with a minimum AC-energy gate, followed by a matched-filter preview of
+  every fourth sample of the complex first training symbol (132
+  multiply-adds). This cuts false FFT attempts that previously starved
+  the main loop. A slow DC blocker precedes the ring and a regression
+  test adds +1000 LSB DC offset.
+- **Symbol timing and phase:** each payload symbol estimates the residual
+  affine carrier-phase error (constant plus linear timing slope) from
+  hard decisions, applies the correction, and feeds the slope back as an
+  integer FFT-window shift with matching carrier-rotation compensation
+  for the next symbol. Bursts with sample-clock offsets in both
+  directions and the long 43-symbol burst decode. Host tests now include
+  DC offset and +/-500 ppm linear-resampled drift checks (772 OFDM checks
+  total, all passing).
+
+Hardware results with the final image (5173 hex lines, 68344
+application bytes, 50775 bytes program memory, 23704 bytes static data,
+4968 bytes stack headroom, SHA-256
+`3c9aa2fe4b53c78c69344f4854f91a3fc647e38f121635a8db273b9a98cefa0a`):
+
+- **Closed-loop playback to ADC:** playing the format 192 short `X`
+  burst and the 43-symbol 23-byte For burst (`0123456789abcdefghijklm`,
+  from key `3ccb0a96`, for key `f2285d71`, protocol `0xCC`) through
+  `plughw:1,0` produced matching `RECEIVED` events. The long burst
+  decoded repeatedly at both Speaker 0 dB and the restored -19.5 dB
+  setting.
+- **Amplitude sweep at Speaker 0 dB:** the short burst decoded from
+  `0.020` through `0.500` of the 0.95 FS reference WAV amplitude; the
+  `0.005` and `0.010` files did not decode and `0.350` passed on
+  retest. These levels are uncalibrated digital WAV amplitudes.
+- **Sample-clock sweep at Speaker 0 dB:** the short burst decoded for
+  `s+0` through `s+2000` and `s-500`, `s-1000`; `s+2500`, `s+3000` and
+  `s-1500` through `s-3000` did not decode.
+- **Transmit capture and loopback:** an MHI-sent 43-symbol burst
+  (`TX capture test 12345`, protocol `0xCC`, for `QSO`) was captured at
+  48 kHz through the interface input. The `M0LTE.OfdmFm` reference
+  decoder recovered the header and payload after resampling the capture
+  by +500 to +1250 ppm (the interface clock is about 700 ppm off).
+  Resampling the capture by +750 ppm, normalising to 0.25 FS and playing
+  it back through the same interface into the TNC decoded the datagram,
+  For key `f2285d71` and protocol `0xCC` in the firmware receiver,
+  closing the transmit-capture-playback-receive loop.
+
+The board was left running this final OFDM image with Speaker restored to
+17 (-19.5 dB).
 
 ## Web flasher validation
 
