@@ -12,6 +12,24 @@ The baseline schematic is the published
 The pin map, analog paths and bootloader contract recovered from it are in
 [docs/hardware.md](docs/hardware.md) and [docs/bootloader.md](docs/bootloader.md).
 
+## Direction after v0.1.0
+
+The v0.1.0 firmware below is the KISS hello-world proof of concept. The
+next architecture is recorded in [docs/adr/](docs/adr/README.md) and
+[docs/research/host-contract-and-ofdm-fm-feasibility.md](docs/research/host-contract-and-ofdm-fm-feasibility.md):
+
+- a native binary host interface implementing the Packet.ModemHost contract,
+  with KISS removed from the host API (ADR 0001);
+- stock bootloader/flasher compatibility kept as a recovery path while a
+  native bootloader request and flasher are added (ADR 0002);
+- single-mode images for NinoTNC mode 5 (3600 bit/s PSK for FM) and mode 9
+  (600 bit/s QPSK for 40 m NVIS SSB), both IL2P+CRC, with the 500 Hz chunk
+  and frequency tolerance as mode 9 acceptance criteria (ADR 0003);
+- full adaptive OFDM-FM out of scope on the stock 256GP, with a reduced
+  subset left as a separate deferred experiment (ADR 0004);
+- `pdn-soundmodem` as primary test oracle, stock NinoTNC for
+  interoperability, and a sound-card closed loop before radio tests (ADR 0005).
+
 ## Status
 
 | Item | Result |
@@ -115,6 +133,8 @@ tests/
   test_image.py                      image/build contract tests
 docs/
   hardware.md, bootloader.md, design.md, bringup.md
+  adr/                                decisions for the post-v0.1.0 direction
+  research/host-contract-and-ofdm-fm-feasibility.md
 ```
 
 ## Why the image is laid out the way it is

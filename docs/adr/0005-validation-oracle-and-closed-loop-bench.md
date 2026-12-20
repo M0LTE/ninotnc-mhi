@@ -1,0 +1,48 @@
+# ADR 0005: Validation oracle and closed-loop bench
+
+- Date: 2026-12-20
+- Status: Proposed
+
+## Context
+
+`pdn-soundmodem` already implements the NinoTNC-lineage PSK modes as
+software modems: its `qpsk600` is NinoTNC mode 9 (300 baud, 1500 Hz centre,
+QPSK, IL2P+CRC) and `qpsk3600` is mode 5 (1800 baud, 1650 Hz centre, QPSK,
+IL2P+CRC). It can render and decode frames through a sound-card or file
+interface and has regression fixtures and tests. It is much easier to
+automate and instrument than a physical NinoTNC.
+
+The spare NinoTNC plus sound card can provide a closed loop with controlled
+audio, frequency offset, noise, band limiting and recordings. There is no
+radio on that bench, so RF effects (SSB ALC/compression/splatter, FM
+deviation, spurs, VOX/PTT timing, NVIS fading) cannot be signed off there.
+
+## Decision (recommended)
+
+- Use `pdn-soundmodem` as the **primary waveform and framing oracle**:
+  generate its `qpsk600`/`qpsk3600` signals for receiver tests, decode our
+  transmissions with it, and use its IL2P+CRC implementation for known
+  answer tests.
+- Use a stock NinoTNC as the **interoperability confirmation**, not as the
+  only test fixture. Keep the sound-card loop for repeatable frequency
+  offset, drift, noise and level sweeps.
+- Do not rely on the bench loop for RF cleanliness or regulatory
+  compliance; plan a radio and spectrum measurement for mode 9 and mode 5
+  before on-air use.
+- Do not touch the NinoTNC attached to `pi@radio3` until access, firmware
+  variant, flashing/restore rules and recovery options are agreed.
+
+## Open items
+
+- The bench board may be a 256GP (3.xx firmware) or 512GP (4.xx firmware).
+  Inspect via stock GETVER/bootloader version letter and package marking
+  before flashing. The current image only targets 256GP.
+- Primary oracle testing can start without the physical board, using
+  `pdn-soundmodem` and recorded/synthetic audio.
+
+## Consequences
+
+- Test vectors and reports can be generated deterministically and cheaply
+  in CI on the host.
+- NinoTNC bench sessions are reserved for interoperability, bootloader and
+  analog/host checks, reducing risk to the spare board.
