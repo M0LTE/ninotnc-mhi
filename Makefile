@@ -38,7 +38,7 @@ MODEM_SOURCES := \
 	firmware/src/modem/kiss.c \
 	firmware/src/modem/afsk.c
 
-.PHONY: all firmware test host-test image-test wav direwolf-test clean
+.PHONY: all firmware test host-test image-test python-test wav direwolf-test clean
 
 all: firmware
 
@@ -94,7 +94,10 @@ image-test: $(FW_HEX)
 	python3 tests/test_image.py $(FW_HEX)
 	python3 tests/test_tools.py
 
-test: host-test image-test
+python-test:
+	python3 tests/test_ninotnc_host.py
+
+test: host-test image-test python-test
 
 clean:
 	rm -rf $(BUILD_DIR)
