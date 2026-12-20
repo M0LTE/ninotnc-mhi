@@ -11,10 +11,20 @@ const IMAGES = {
     name: "NinoTNC stock v3.44",
     note: "Original NinoTNC N9600A v3.44 firmware for the 256GP board.",
   },
+  mode0: {
+    url: "firmware/N9600A-mode0-v0.4.0.hex",
+    name: "NinoTNC mode 0, MHI v0.4.0",
+    note: "9600 baud GFSK, AX.25 HDLC with G3RUH scrambling.",
+  },
   mode1: {
     url: "firmware/N9600A-mode1-v0.4.0.hex",
     name: "NinoTNC mode 1, MHI v0.4.0",
     note: "19200 bit/s C4FSK, 9600 baud, baseband, IL2P+CRC.",
+  },
+  mode2: {
+    url: "firmware/N9600A-mode2-v0.4.0.hex",
+    name: "NinoTNC mode 2, MHI v0.4.0",
+    note: "9600 baud GFSK, IL2P+CRC.",
   },
   mode3: {
     url: "firmware/N9600A-mode3-v0.4.0.hex",
@@ -26,10 +36,20 @@ const IMAGES = {
     name: "NinoTNC mode 9, MHI v0.4.0",
     note: "600 bit/s QPSK, 300 baud, 1500 Hz carrier, IL2P+CRC.",
   },
+  mode4: {
+    url: "firmware/N9600A-mode4-v0.4.0.hex",
+    name: "NinoTNC mode 4, MHI v0.4.0",
+    note: "4800 baud GFSK, IL2P+CRC.",
+  },
   mode5: {
     url: "firmware/N9600A-mode5-v0.4.0.hex",
     name: "NinoTNC mode 5, MHI v0.4.0",
     note: "3600 bit/s QPSK, 1800 baud, 1650 Hz carrier, IL2P+CRC.",
+  },
+  mode7: {
+    url: "firmware/N9600A-mode7-v0.4.0.hex",
+    name: "NinoTNC mode 7, MHI v0.4.0",
+    note: "1200 baud Bell 202 AFSK, IL2P+CRC.",
   },
   mode8: {
     url: "firmware/N9600A-mode8-v0.4.0.hex",
@@ -45,6 +65,16 @@ const IMAGES = {
     url: "firmware/N9600A-mode11-v0.4.0.hex",
     name: "NinoTNC mode 11, MHI v0.4.0",
     note: "2400 bit/s QPSK, 1200 baud, 1500 Hz carrier, IL2P+CRC.",
+  },
+  mode12: {
+    url: "firmware/N9600A-mode12-v0.4.0.hex",
+    name: "NinoTNC mode 12, MHI v0.4.0",
+    note: "300 baud AFSK, AX.25 HDLC, 1600/1800 Hz tones.",
+  },
+  mode14: {
+    url: "firmware/N9600A-mode14-v0.4.0.hex",
+    name: "NinoTNC mode 14, MHI v0.4.0",
+    note: "300 baud AFSK, IL2P+CRC, 1600/1800 Hz tones.",
   },
   mule: {
     url: "firmware/N9600A-native-v0.4.0.hex",
