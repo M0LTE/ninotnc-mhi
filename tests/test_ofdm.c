@@ -852,6 +852,142 @@ static void test_dc_and_clock_drift(void)
     }
 }
 
+typedef struct {
+    m0_rx_t *rx;
+    int frame_count;
+    int link_count;
+    uint8_t link_sender;
+    uint8_t link_destination;
+    uint8_t link_flags;
+    uint8_t link_recommended;
+    uint16_t link_capability;
+    uint32_t link_from_key;
+    uint16_t link_snr_q8;
+    int fail_count;
+    uint8_t fail_sender;
+    uint8_t fail_destination;
+    uint8_t fail_format;
+    uint8_t fail_symbols;
+    uint16_t fail_snr_q8;
+} meta_capture_t;
+
+static void meta_frame_cb(void *user, uint32_t from_key, uint32_t for_key,
+                          uint8_t has_for, uint8_t protocol,
+                          uint8_t addressing, uint8_t destination,
+                          const uint8_t *datagram, uint16_t len)
+{
+    meta_capture_t *m = (meta_capture_t *)user;
+    (void)from_key; (void)for_key; (void)has_for; (void)protocol;
+    (void)addressing; (void)destination; (void)datagram; (void)len;
+    m->frame_count++;
+}
+
+static void meta_link_cb(void *user, uint8_t sender, uint8_t destination,
+                         uint8_t flags, uint8_t recommended_format,
+                         uint16_t capability)
+{
+    meta_capture_t *m = (meta_capture_t *)user;
+    m->link_count++;
+    m->link_sender = sender;
+    m->link_destination = destination;
+    m->link_flags = flags;
+    m->link_recommended = recommended_format;
+    m->link_capability = capability;
+    m->link_from_key = m0_rx_from_key(m->rx);
+    m->link_snr_q8 = m0_rx_snr_q8(m->rx);
+}
+
+static void meta_fail_cb(void *user, uint8_t sender, uint8_t destination,
+                         uint8_t format, uint8_t payload_symbols)
+{
+    meta_capture_t *m = (meta_capture_t *)user;
+    m->fail_count++;
+    m->fail_sender = sender;
+    m->fail_destination = destination;
+    m->fail_format = format;
+    m->fail_symbols = payload_symbols;
+    m->fail_snr_q8 = m0_rx_snr_q8(m->rx);
+}
+
+static void decode_meta(const int16_t *samples, uint32_t n,
+                        meta_capture_t *m)
+{
+    m0_rx_t rx;
+    uint32_t i;
+
+    memset(m, 0, sizeof(*m));
+    m->rx = &rx;
+    m0_rx_init(&rx, meta_frame_cb, m);
+    m0_rx_set_link_callback(&rx, meta_link_cb);
+    m0_rx_set_fail_callback(&rx, meta_fail_cb);
+    for (i = 0u; i < n; i++) {
+        m0_rx_push_sample(&rx, samples[i]);
+    }
+    for (i = 0u; i < 1200u; i++) {
+        m0_rx_push_sample(&rx, 0);
+    }
+}
+
+static void test_codec_adapt_meta(void)
+{
+    static int16_t coded[M0_OFDM_BURST_SAMPLES];
+    static int16_t damaged[M0_OFDM_BURST_SAMPLES];
+    static const uint8_t msg[6] = { 'A', 'D', 'A', 'P', 'T', 0x21u };
+    uint32_t key = 0x3ccb0a96ul;
+    uint32_t n = 0ul;
+    uint32_t i;
+    uint32_t rng = 0x12345678ul;
+    m0_prelude_t pre;
+    meta_capture_t m;
+
+    memset(&pre, 0, sizeof(pre));
+    pre.report_wanted = 1u;
+    pre.has_recommended = 1u;
+    pre.recommended_format = 195u;
+    CHECK(m0_ofdm_encode_burst_format_ex(198u, 5u, 7u, 3u, key, 0ul,
+                                         0x33u, &pre, msg, 6u, 0u,
+                                         coded, M0_OFDM_BURST_SAMPLES,
+                                         &n) == 0, "meta encode");
+    CHECK(n == 19ul * M0_OFDM_SYMBOL_SAMPLES, "meta samples %lu",
+          (unsigned long)n);
+    decode_meta(coded, n, &m);
+    CHECK(m.frame_count == 1 && m.fail_count == 0, "meta frame %d fail %d",
+          m.frame_count, m.fail_count);
+    CHECK(m.link_count == 1 && m.link_sender == 5u &&
+          m.link_destination == 7u &&
+          (m.link_flags & 0xA8u) == 0xA8u &&
+          m.link_recommended == 195u, "meta link flags %02x rec %u",
+          (unsigned)m.link_flags, (unsigned)m.link_recommended);
+    CHECK(m.link_from_key == key, "meta from key %08lx",
+          (unsigned long)m.link_from_key);
+    CHECK(m.link_snr_q8 > 8000u, "meta clean snr %u",
+          (unsigned)m.link_snr_q8);
+
+    /* A header-readable burst with corrupted payload reports failure with
+     * the training quality still available. */
+    CHECK(m0_ofdm_encode_burst_format_ex(192u, 5u, 7u, 4u, key, 0ul,
+                                         0x44u, NULL, msg, 6u, 0u,
+                                         coded, M0_OFDM_BURST_SAMPLES,
+                                         &n) == 0, "fail encode");
+    memcpy(damaged, coded, n * sizeof(int16_t));
+    for (i = 11ul * M0_OFDM_SYMBOL_SAMPLES; i < n; i++) {
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        damaged[i] = (int16_t)((int32_t)(rng & 0x7FFFu) - 16384);
+    }
+    decode_meta(damaged, n, &m);
+    CHECK(m.frame_count == 0 && m.link_count == 0, "fail no frame");
+    CHECK(m.fail_count == 1 && m.fail_sender == 5u &&
+          m.fail_destination == 7u && m.fail_format == 192u &&
+          m.fail_symbols >= 4u, "fail callback fields %d s%u d%u f%u sym%u",
+          m.fail_count, (unsigned)m.fail_sender,
+          (unsigned)m.fail_destination, (unsigned)m.fail_format,
+          (unsigned)m.fail_symbols);
+    CHECK(m.fail_snr_q8 > 8000u, "fail snr %u",
+          (unsigned)m.fail_snr_q8);
+}
+
 int main(void)
 {
     test_reference_vectors();
@@ -869,6 +1005,7 @@ int main(void)
     test_reference_identification_fixture();
     test_all_formats_roundtrip();
     test_report_and_prelude_roundtrip();
+    test_codec_adapt_meta();
     test_dc_and_clock_drift();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

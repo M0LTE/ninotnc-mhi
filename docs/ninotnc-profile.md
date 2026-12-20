@@ -3,7 +3,7 @@
 This document records the NinoTNC-specific profile and the exact wire
 behaviour implemented by firmware v0.4.0 (mule, C4FSK modes 3 and 1,
 PSK modes 5, 8, 9, 10 and 11, GFSK modes 0, 2 and 4 and AFSK modes 7, 12
-and 14), the experimental v0.6.0 OFDM-FM format 192
+and 14), the experimental v0.6.0 OFDM-FM adaptive formats 192-198
 image, and the Python host tools. It is a **device profile implementing the version
 2 standard-track draft**, not a published standard. The generic MHI encoding
 and session rules are in the modem-host repository
@@ -42,15 +42,20 @@ direction is ADR 0007.
   12, rate 300 bit/s, 500 Hz occupied-bandwidth limit.
 - Firmware v0.4.0 mode 14: 300 baud 1600/1800 Hz AFSK IL2P+CRC, format
   14, rate 300 bit/s, 500 Hz occupied-bandwidth limit.
-- Firmware v0.6.0 experimental OFDM-FM: M0LTE.OfdmFm standard format 192
-  for host TX (56 BPSK carriers, 1500 Hz top, 12 kHz baseband, 4-32 symbol
-  payload bursts selected by length), format 192 in events/link state,
-  metadata mode number 0 (not a NinoTNC stock mode), max datagram 23
-  bytes. The mode-layer codec also supports bounded formats 192-198
-  (192-197 BPSK, 198 QPSK, per-format Z=16 symbol caps), report/query
+- Firmware v0.6.0 experimental OFDM-FM: M0LTE.OfdmFm formats 192-198
+  (56 carriers, 1500 Hz top, 12 kHz baseband; 192-197 BPSK, 198 QPSK,
+  per-format Z=16 symbol caps), with first-contact format 192 and bounded
+  mode-layer adaptive format selection from training SNR and M0LTE
+  reports/preludes. Metadata describes adaptive 192-198, format 192 in
+  Configured link state and first-contact sends, metadata mode number 0
+  (not a NinoTNC stock mode), max datagram 23 bytes. Report/query
   headers, data preludes with recommendation and capability fields, and
-  identification burst reception; report/prelude callbacks are not yet
-  surfaced as adaptive host events, and host TX remains fixed format 192.
+  identification burst reception are parsed; reports and preludes drive
+  TX format selection, and failed/requested bursts trigger internal
+  report bursts. Station-number clash handling and MHI adaptive host
+  events are not implemented, so the host capability `Adaptive` remains
+  false; `TRANSMITTED` reports the actual selected format and raw wire
+  rate.
 - Mode is fixed at build time; it is not reported in the HELLO handshake.
   It appears in metadata (mode name, rates, format/mode number) and in
   Configured link-state/transmitted values.
@@ -82,21 +87,23 @@ but this is a property of these profiles, not of the host interface:
   stock compatible. Stock peers will not decode non-zero protocol
   wrappers (they have no host protocol byte); a future mode such as
   OFDM-FM must carry protocol natively rather than using this wrapper.
-- **OFDM-FM format 192 payload profile:** the M0LTE payload codec carries
-  the opaque datagram and protocol byte natively (no NinoTNC wrapper):
-  the From item carries the sender's contract CRC-32 key, protocol byte
-  and run count; a specific host destination is carried as a For item in
-  a to-everyone header because 6-bit station-number negotiation is not
-  implemented. Received addresses are reported key-only. Host TX bursts
-  use format 192 and the shortest fitting 4-32 payload symbols, carrying
-  at most 23 datagram bytes addressed (29 to Everyone without For, 27
-  to-one prelude) at 32 symbols; 0 ms key-up / 20 ms tail apply. The
-  receiver accepts bounded formats 192-198 data bursts within their Z=16
-  symbol caps (e.g. format 193 to 28 symbols, 195 to 24, 197/198 to 16);
-  the codec also parses and exposes report headers, prelude recommendation
-  and capability fields, and identification bursts to mode-layer callbacks,
-  but the host interface still reports `Adaptive=false` and does not emit
-  path-report events.
+- **OFDM-FM formats 192-198 payload profile:** the M0LTE payload codec
+  carries the opaque datagram and protocol byte natively (no NinoTNC
+  wrapper): the From item carries the sender's contract CRC-32 key,
+  protocol byte and run count; a specific host destination is carried as
+  a For item in a to-everyone first-contact burst until the peer's
+  6-bit station number is learned from a received burst, then as a
+  to-one burst with a prelude (recommendation and report-wanted fields)
+  and the selected format 192-198. Received addresses are reported
+  key-only. Host TX uses the shortest fitting payload symbols at the
+  chosen format, carrying at most 23 datagram bytes (29 to Everyone
+  without For, 27 to-one at format 192's 32 symbols); 0 ms key-up /
+  20 ms tail apply. The receiver accepts bounded formats 192-198 data
+  bursts within their Z=16 symbol caps, measures training SNR, updates a
+  small learned peer table, sends internal report bursts for failures or
+  report requests, and chooses formats from reports/preludes; the host
+  interface still reports `Adaptive=false` and does not emit path-report
+  events.
 - **Mule timing:** 300 ms silent key-up lead, 20 ms tail; preamble
   setting Unsupported (fixed 16 HDLC opening flags and 2 tail flags).
   Metadata: 19 items.
@@ -143,7 +150,7 @@ metadata request/response (section 9 of the MHI wire protocol, <https://github.c
 | 0x0105 | u32 | all | carrier centre, Hz (0 for mule/baseband; 1700 for modes 7/12/14; 1500/1650 for PSK) |
 | 0x0106 | u32 | all | occupied bandwidth limit, Hz (0 mule, 3000 modes 5/7, 500 modes 8/9/12/14, 2400 modes 10/11, 10000 modes 3/4, 20000 modes 0/1/2, 1500 OFDM) |
 | 0x0107 | u16 | all | maximum datagram bytes (512; 23 for OFDM v0.6.0) |
-| 0x0108 | u16 | all | NinoTNC mode number (6 mule; 0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12 or 14 single-mode; 0 for OFDM format 192) |
+| 0x0108 | u16 | all | NinoTNC mode number (6 mule; 0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12 or 14 single-mode; 0 for OFDM) |
 | 0x0200 | i32 | PSK only | last tracked RX carrier offset, 0.01 Hz units (omitted on C4FSK) |
 | 0x0201 | i32 | none yet | RX quality, 0.01 dB units (defined, not emitted) |
 | 0x0202 | u8 | all | DIP switch nibble as wired |

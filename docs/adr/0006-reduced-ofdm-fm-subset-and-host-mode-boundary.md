@@ -3,10 +3,13 @@
 - Date: 2026-12-20
 - Status: Proposed (research spike in progress; the experimental
   single-mode v0.6.0 OFDM image implements the M0LTE.OfdmFm bounded
-  formats 192-198 codec (format 192 fixed host TX; report/prelude and
-  identification reception in the mode layer), with host-side TX/RX
-  cross-decode against the reference implementation verified and audio
-  loopback and spectral measurements pending; the host interface remains
+  formats 192-198 codec, first-contact format 192, and a mode-layer
+  adaptive format-selection slice (training-SNR recommendation,
+  report/prelude exchange, internal failure reports) with report/
+  identification reception; host-side TX/RX cross-decode against the
+  reference implementation and audio loopback are verified, while full
+  station-number clash handling, per-carrier path reports and MHI
+  adaptive host events remain open, so the host interface remains
   non-adaptive and separate from the delivered mule and C4FSK/PSK images)
 
 ## Context

@@ -1021,6 +1021,8 @@ static void m0_rx_reset(m0_rx_t *rx)
     rx->cp_cre = 0;
     rx->cp_cim = 0;
     rx->best_score = 0;
+    rx->snr_q8 = 0u;
+    rx->from_key = 0ul;
     rx->symbol_index = 0u;
 }
 
@@ -1210,6 +1212,13 @@ static void m0_finalize_channel(m0_rx_t *rx)
     int16_t step_im;
     int16_t rot_re = 32767;
     int16_t rot_im = 0;
+    int32_t max_h = 0;
+    int32_t mean_pow;
+    int32_t res_pow;
+    uint8_t qshift = 0u;
+    uint32_t num;
+    uint32_t den;
+    uint32_t q;
 
     for (s = 0; s < 6; s++) {
         int32_t sr = 0;
@@ -1294,7 +1303,85 @@ static void m0_finalize_channel(m0_rx_t *rx)
         if (hi < -32768) hi = -32768;
         rx->u.demod.h_re[k] = (int16_t)hr;
         rx->u.demod.h_im[k] = (int16_t)hi;
+        {
+            int32_t ah = (hr < 0) ? -hr : hr;
+            int32_t ai = (hi < 0) ? -hi : hi;
+            if (ah > max_h) {
+                max_h = ah;
+            }
+            if (ai > max_h) {
+                max_h = ai;
+            }
+        }
         total += (int32_t)((int64_t)hr * hr + (int64_t)hi * hi) / 56;
+    }
+    while ((max_h >> qshift) > 1024) {
+        qshift++;
+    }
+    mean_pow = 0;
+    res_pow = 0;
+    rot_re = 32767;
+    rot_im = 0;
+    for (s = 0; s < 6; s++) {
+        uint8_t row = (uint8_t)s;
+        for (k = 0u; k < OFDM_CARRIERS; k++) {
+            int32_t yr = rx->u.demod.train_re[row][k];
+            int32_t yi = rx->u.demod.train_im[row][k];
+            int32_t xr = m0_training_sign_re(m0_training_quadrants[row][k]) ? 1 : -1;
+            int32_t xi = m0_training_sign_im(m0_training_quadrants[row][k]) ? 1 : -1;
+            int32_t vr = yr * xr + yi * xi;
+            int32_t vi = yi * xr - yr * xi;
+            int32_t rr = (vr * rot_re - vi * rot_im + 16384l) >> 15;
+            int32_t ri = (vr * rot_im + vi * rot_re + 16384l) >> 15;
+            int32_t mr = (int32_t)rx->u.demod.h_re[k];
+            int32_t mi = (int32_t)rx->u.demod.h_im[k];
+            int32_t dr = (rr - mr) >> qshift;
+            int32_t di = (ri - mi) >> qshift;
+            if (dr > 1024) dr = 1024;
+            else if (dr < -1024) dr = -1024;
+            if (di > 1024) di = 1024;
+            else if (di < -1024) di = -1024;
+            res_pow += dr * dr + di * di;
+            if (s == 0) {
+                int32_t sr = mr >> qshift;
+                int32_t si = mi >> qshift;
+                mean_pow += 6 * (sr * sr + si * si);
+            }
+        }
+        {
+            int32_t nr = ((int32_t)rot_re * step_re -
+                          (int32_t)rot_im * step_im + 16384l) >> 15;
+            int32_t ni = ((int32_t)rot_re * step_im +
+                          (int32_t)rot_im * step_re + 16384l) >> 15;
+            if (nr > 32767) nr = 32767;
+            if (nr < -32767) nr = -32767;
+            if (ni > 32767) ni = 32767;
+            if (ni < -32767) ni = -32767;
+            rot_re = (int16_t)nr;
+            rot_im = (int16_t)ni;
+        }
+    }
+    rx->snr_q8 = 0u;
+    if (mean_pow > 0 && res_pow >= 0) {
+        if (res_pow == 0) {
+            rx->snr_q8 = 65535u;
+        } else {
+            num = (uint32_t)mean_pow;
+            den = (uint32_t)res_pow;
+            while (num > 65535ul || den > 65535ul) {
+                num >>= 1;
+                den >>= 1;
+            }
+            if (den == 0ul) {
+                q = 65535ul;
+            } else {
+                q = (num << 8) / den;
+                if (q > 65535ul) {
+                    q = 65535ul;
+                }
+            }
+            rx->snr_q8 = (uint16_t)q;
+        }
     }
     tmp = total;
     while (tmp > 0) {
@@ -1869,15 +1956,6 @@ static int m0_deliver_payload(m0_rx_t *rx)
         (uint32_t)items_start + items_len > capacity) {
         return 0;
     }
-    if (rx->link_callback != NULL) {
-        if (rx->destination == 0u) {
-            rx->link_callback(rx->user, rx->sender, rx->destination, 0u,
-                              0u, 0u);
-        } else {
-            rx->link_callback(rx->user, rx->sender, rx->destination, flags,
-                              recommended, capability);
-        }
-    }
     p = items_start;
     end = (uint16_t)(items_start + items_len);
     while ((uint16_t)(p + 2u) <= end) {
@@ -1923,6 +2001,19 @@ static int m0_deliver_payload(m0_rx_t *rx)
     }
     if (total != dg_count) {
         return 0;
+    }
+    rx->from_key = ((uint32_t)from_runs[0] << 24) |
+                   ((uint32_t)from_runs[1] << 16) |
+                   ((uint32_t)from_runs[2] << 8) |
+                   (uint32_t)from_runs[3];
+    if (rx->link_callback != NULL) {
+        if (rx->destination == 0u) {
+            rx->link_callback(rx->user, rx->sender, rx->destination, 0u,
+                              0u, 0u);
+        } else {
+            rx->link_callback(rx->user, rx->sender, rx->destination, flags,
+                              recommended, capability);
+        }
     }
     addressing = (rx->destination == 0u) ? (uint8_t)(has_for ? 2u : 1u) : 0u;
     p = dg_pos;
@@ -2010,7 +2101,11 @@ static void m0_rx_process_locked_symbol(m0_rx_t *rx)
                 pd.short_per = rx->short_per;
                 (void)m0_ldpc_decode(&pd, rx->l.llr, rx->u.chk,
                                      (int16_t *)rx->ring);
-                (void)m0_deliver_payload(rx);
+                if (!m0_deliver_payload(rx) && rx->kind == 0u &&
+                    rx->fail_callback != NULL) {
+                    rx->fail_callback(rx->user, rx->sender, rx->destination,
+                                      rx->format, rx->payload_symbols);
+                }
             }
             m0_rx_reset(rx);
         }
@@ -2117,6 +2212,18 @@ void m0_rx_set_identification_callback(m0_rx_t *rx,
     }
 }
 
+void m0_rx_set_fail_callback(m0_rx_t *rx, m0_rx_fail_cb_t callback)
+{
+    if (rx != NULL) {
+        rx->fail_callback = callback;
+    }
+}
+
+uint32_t m0_rx_from_key(const m0_rx_t *rx)
+{
+    return (rx == NULL) ? 0ul : rx->from_key;
+}
+
 void m0_rx_push_sample(m0_rx_t *rx, int16_t sample)
 {
     int32_t dc_err;
@@ -2200,6 +2307,11 @@ void m0_rx_push_sample(m0_rx_t *rx, int16_t sample)
         rx->collect_wait = (uint16_t)((int16_t)M0_OFDM_SYMBOL_SAMPLES + shift);
         rx->symbol_index++;
     }
+}
+
+uint16_t m0_rx_snr_q8(const m0_rx_t *rx)
+{
+    return (rx == NULL) ? 0u : rx->snr_q8;
 }
 
 uint8_t m0_tx_codeword_bit(const m0_tx_t *tx, uint16_t pos)

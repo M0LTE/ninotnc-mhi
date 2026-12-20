@@ -21,14 +21,16 @@ the host interface and modem application.
   BPSK for 40 m NVIS SSB inside a 500 Hz chunk), **mode 9** (600 bit/s
   QPSK for 40 m NVIS), **mode 10** (1200 bit/s BPSK) and **mode 11**
   (2400 bit/s QPSK), all IL2P+CRC with fixed-point transmit and receive.
-- **v0.6.0 experimental OFDM-FM**: a fixed-host-format low-band OFDM-FM
-  single-mode image. Its TX uses M0LTE.OfdmFm format 192 (56 BPSK
-  carriers, 4 to 32-symbol bursts); its bounded codec supports standard
-  formats 192-198 (formats 192-197 BPSK, 198 QPSK, per-format Z=16
-  symbol caps), report/query headers, data preludes with recommendation
-  and capability fields, and identification reception. The host
-  interface remains non-adaptive (`Adaptive` clear); host TX is fixed
-  format 192 and opaque host frames are carried natively.
+- **v0.6.0 experimental OFDM-FM**: a low-band OFDM-FM single-mode image
+  with bounded adaptive format selection over M0LTE.OfdmFm standard
+  formats 192-198 (56 carriers; 192-197 BPSK, 198 QPSK; per-format
+  Z=16 symbol caps). The mode estimates SNR from its six training
+  symbols, exchanges recommendations in reports and data preludes, and
+  picks per-neighbour TX formats (first contact 192, up to 198 with a
+  fresh report); report/query headers, capability fields and
+  identification reception are supported. The host contract still
+  reports `Adaptive` clear and uses Configured link state; opaque host
+  frames and protocol bytes are carried natively.
 
 KISS is not part of the host API. The native wire format is a
 **version 2 standard-track draft implementation, not yet a published
@@ -65,12 +67,12 @@ Pin map, signal paths and bootloader details are in
 | Item | Result |
 |---|---|
 | Schematic pin/peripheral analysis | done, cross-checked against stock v3.44 PPS and GPIO setup |
-| Firmware builds with XC16 v2.10 | yes, -O2; mule 23908 bytes application, modes 1/3 31362 bytes program memory (19694 static data, 8978 stack headroom), mode 5/11 65805/65775 bytes program memory (20792 static data, 7880 stack headroom), modes 8/10 56607/56613 bytes program memory (20580 static data, 8092 stack headroom), mode 9 65790 bytes program memory (20792 static data, 7880 stack headroom), mode 0 32832 bytes program memory (19612 static data, 9060 stack headroom), modes 2/4 32886/32898 bytes program memory (20196 static data, 8476 stack headroom), mode 7 42090 bytes program memory (21816 static data, 6856 stack headroom), mode 12 42072 bytes program memory (21232 static data, 7440 stack headroom), mode 14 42129 bytes program memory (21816 static data, 6856 stack headroom), OFDM v0.6.0 52053 bytes program memory (23716 bytes static data, 4956 stack headroom) |
-| Host tests (`make host-test`) | 1047 AFSK/modem checks, wire codec tests, 250 C4FSK checks, 5336 IL2P checks, 792 M0LTE bounded formats 192-198 OFDM checks, 168204 QPSK TX checks, 288685 BPSK TX checks, 1662 PSK RX checks, 152 AFSK new-mode checks and 547 GFSK checks pass |
+| Firmware builds with XC16 v2.10 | yes, -O2; mule 23908 bytes application, modes 1/3 31362 bytes program memory (19694 static data, 8978 stack headroom), mode 5/11 65805/65775 bytes program memory (20792 static data, 7880 stack headroom), modes 8/10 56607/56613 bytes program memory (20580 static data, 8092 stack headroom), mode 9 65790 bytes program memory (20792 static data, 7880 stack headroom), mode 0 32832 bytes program memory (19612 static data, 9060 stack headroom), modes 2/4 32886/32898 bytes program memory (20196 static data, 8476 stack headroom), mode 7 42090 bytes program memory (21816 static data, 6856 stack headroom), mode 12 42072 bytes program memory (21232 static data, 7440 stack headroom), mode 14 42129 bytes program memory (21816 static data, 6856 stack headroom), OFDM v0.6.0 58338 bytes program memory (24000 bytes static data, 4672 stack headroom) |
+| Host tests (`make host-test`) | 1047 AFSK/modem checks, wire codec tests, 250 C4FSK checks, 5336 IL2P checks, 802 M0LTE bounded formats 192-198 OFDM checks, 71 OFDM adaptive-selection checks, 168204 QPSK TX checks, 288685 BPSK TX checks, 1662 PSK RX checks, 152 AFSK new-mode checks and 547 GFSK checks pass |
 | pdn-soundmodem C4FSK oracle | mode 3/1 TX WAVs and hardware captures decode as `c4fsk9600`/`c4fsk19200` with IL2P+CRC ok; firmware C4FSK RX decodes pdn-generated 57.6 kHz recordings and both hardware captures; host 99% OBW: mode 3 2.84 kHz, mode 1 5.50 kHz; hardware captures through the capture-only rig measure 3.13 kHz and 6.32 kHz |
 | pdn-soundmodem PSK oracle | mode 5/8/9/10/11 TX WAVs decode with IL2P+CRC; 99% OBW: mode 8 351.6 Hz, mode 5 1.87 to 1.97 kHz, mode 10 1392 Hz, mode 9 351.6 Hz, mode 11 1378 Hz; RX decodes pdn 10/10 all five, QtSoundModem 10/10 (qpsk2400 8/8), stock NinoTNC bpsk300 6/6, bpsk1200 6/6, qpsk600 6/6, qpsk2400 8/8, qpsk3600 3/3, demo 1/1; off-air beacon XFAIL |
 | pdn-soundmodem GFSK/AFSK oracle | modes 0/2/4/7/12/14 TX WAVs decode as `fsk9600`, `fsk9600-il2p`, `fsk4800-il2p`, `afsk1200-il2p`, `afsk300`, `afsk300-il2pc`; host 99% OBW: mode 0 5541 Hz, mode 2 4641 Hz, mode 4 2841 Hz, mode 7 2405 Hz, modes 12/14 337.5 Hz; firmware RX decodes stock v3.44 AFSK fixtures and pdn GFSK fixtures; final images decode single-burst live USB injection |
-| Flashable images | mule v0.4.0 (2394 hex lines), modes 0/2/4 v0.4.0 (3676/3681/3682 lines), modes 1/3 v0.4.0 (3554/3554 lines), modes 5/8/9/10/11 v0.4.0 (6425/5659/6424/5659/6423 lines), modes 7/12/14 v0.4.0 (4448/4446/4451 lines) and OFDM v0.6.0 (5279 lines); prebuilt copies in `prebuilt/` |
+| Flashable images | mule v0.4.0 (2394 hex lines), modes 0/2/4 v0.4.0 (3676/3681/3682 lines), modes 1/3 v0.4.0 (3554/3554 lines), modes 5/8/9/10/11 v0.4.0 (6425/5659/6424/5659/6423 lines), modes 7/12/14 v0.4.0 (4448/4446/4451 lines) and OFDM v0.6.0 (5803 lines); prebuilt copies in `prebuilt/` |
 | Bootloader checks | exact `flashtnc.py` 256GP signature line, stock bootloader bytes, config words, reset/vector checks pass |
 | Host library and flasher | `tools/ninotnc_host.py`, `tools/ninotnc_flash.py`; 38 host/flasher tests pass |
 | Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; all fifteen implemented images verified through the USB audio interface: TX captures decode with the pdn/M0LTE reference decoders and live RX injection yields `RECEIVED`; v0.4.0 modes 0/1/2/3/4/5/7/8/9/10/11/12/14 and experimental OFDM v0.6.0 checked for protocol 2 handshake, metadata, TX timing config, protocol in metadata and native/legacy reflash; stock v3.44 TX/RX and `LostADCSmp` baseline recorded for all equivalent stock modes; deterministic sim30 cycle tests in `make perf-test`; stock over-air interoperability and adaptive OFDM-FM still pending; see [docs/validation.md](docs/validation.md) |
@@ -133,13 +135,18 @@ Pin map, signal paths and bootloader details are in
   to the stock bootloader at PC `0x029400`; the idle-state `C0 0D 37 C0`
   scanner keeps stock `flashtnc.py` and `ninotnc_flash.py --legacy`
   working as recovery paths.
-- **OFDM-FM codec**: M0LTE.OfdmFm standard formats 192-198 bounded to one
-  Z=16 LDPC block (format 192 to 32 payload symbols, shorter caps for the
-  higher-rate formats; format 198 QPSK), with runtime shortening and
-  interleaver generation, report/query headers, prelude recommendation
-  and capability fields, and identification burst reception. Host TX
-  remains format 192 and the host interface does not advertise adaptive
-  operation.
+- **OFDM-FM codec and format selection**: M0LTE.OfdmFm standard formats
+  192-198 bounded to one Z=16 LDPC block (format 192 to 32 payload
+  symbols, shorter caps for the higher-rate formats; format 198 QPSK),
+  with runtime shortening and interleaver generation, report/query
+  headers, prelude recommendation and capability fields, and
+  identification burst reception. The mode layer measures training SNR,
+  recommends formats, sends failure/requested reports and selects TX
+  formats 192-198 per learned peer from reports and preludes, carrying
+  the chosen format and raw rate in `TRANSMITTED` (192/1273 or
+  198/2545). Station-number clash handling, per-carrier quality and the
+  MHI host adaptive contract are still open, so the host interface does
+  not advertise `Adaptive`.
 - **Metadata**: firmware name/version, board/MCU, mode details, DIP switch
   nibble, PTT state, uptime, RX carrier offset (PSK modes only) and TX
   timing settings (21 items on C4FSK, AFSK and GFSK modes, 22 on PSK, 19

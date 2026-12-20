@@ -18,7 +18,7 @@ BOOT_BIN := bootloader/bootloader_256gp_v3.44.bin
 
 # MODE=mule (default v0.4.0 1200 AFSK), mode0/mode2/mode4 (v0.4.0 GFSK),
 # mode7/mode12/mode14 (v0.4.0 AFSK 1200/300), mode1/mode3 (v0.4.0 C4FSK),
-# mode5/8/9/10/11 (v0.4.0 PSK) or ofdm (v0.6.0 format 192). Switch modes
+# mode5/8/9/10/11 (v0.4.0 PSK) or ofdm (v0.6.0 adaptive 192-198). Switch modes
 # with a clean or let the stamp rebuild.
 MODE ?= mule
 ifeq ($(MODE),mule)
@@ -89,7 +89,8 @@ FW_SOURCES := \
 ifeq ($(APP_MODE_DEF),6)
 FW_SOURCES += firmware/src/modem/hdlc.c firmware/src/modem/afsk.c
 else ifeq ($(APP_MODE_DEF),192)
-FW_SOURCES += firmware/src/modem/ofdm.c firmware/src/modem/m0_ofdm.c
+FW_SOURCES += firmware/src/modem/ofdm.c firmware/src/modem/m0_ofdm.c \
+	firmware/src/modem/m0_adapt.c
 else ifeq ($(filter $(APP_MODE_DEF),1 3),)
 ifeq ($(filter $(APP_MODE_DEF),0 2 4),)
 ifeq ($(filter $(APP_MODE_DEF),7 12 14),)
@@ -153,6 +154,7 @@ $(APP_ELF): $(MODE_STAMP) $(FW_SOURCES) firmware/src/board.h firmware/src/app.h 
 		firmware/src/modem/gfsk_tables.inc \
 		firmware/src/modem/ofdm.c firmware/src/modem/ofdm.h firmware/src/modem/ofdm_tables.inc \
 		firmware/src/modem/m0_ofdm.c firmware/src/modem/m0_ofdm.h \
+		firmware/src/modem/m0_adapt.c firmware/src/modem/m0_adapt.h \
 		firmware/src/modem/m0_header_gen.inc firmware/src/modem/m0_header_decode.inc \
 		firmware/src/modem/m0_payload_base_tables.inc firmware/src/modem/m0_format_table.inc \
 		firmware/src/modem/m0_training_prefilter.inc firmware/src/modem/il2p.c firmware/src/modem/il2p.h \
@@ -197,6 +199,7 @@ $(BUILD_DIR)/test_wire: tests/test_wire.c firmware/src/host/wire.c \
 $(BUILD_DIR)/test_ofdm: tests/test_ofdm.c firmware/src/modem/ofdm.c \
 		firmware/src/modem/ofdm.h firmware/src/modem/ofdm_tables.inc \
 		firmware/src/modem/m0_ofdm.c firmware/src/modem/m0_ofdm.h \
+		firmware/src/modem/m0_adapt.c firmware/src/modem/m0_adapt.h \
 		firmware/src/modem/m0_header_gen.inc firmware/src/modem/m0_header_decode.inc \
 		firmware/src/modem/m0_payload_base_tables.inc firmware/src/modem/m0_format_table.inc \
 		firmware/src/modem/m0_training_prefilter.inc \
@@ -215,7 +218,14 @@ $(BUILD_DIR)/test_ofdm: tests/test_ofdm.c firmware/src/modem/ofdm.c \
 		tests/fixtures/m0_ref_ident192_12k.raw
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -O2 -Wall -Wextra -Ifirmware/src -o $@ tests/test_ofdm.c \
-		firmware/src/modem/ofdm.c firmware/src/modem/m0_ofdm.c
+		firmware/src/modem/ofdm.c firmware/src/modem/m0_ofdm.c \
+		firmware/src/modem/m0_adapt.c
+
+$(BUILD_DIR)/test_adapt: tests/test_adapt.c firmware/src/modem/m0_adapt.c \
+		firmware/src/modem/m0_adapt.h
+	@mkdir -p $(BUILD_DIR)
+	$(CC) -O2 -Wall -Wextra -Ifirmware/src -o $@ tests/test_adapt.c \
+		firmware/src/modem/m0_adapt.c
 
 $(BUILD_DIR)/test_qpsk_tx: tests/test_qpsk_tx.c firmware/src/modem/qpsk_tx.c \
 		firmware/src/modem/qpsk_tx.h firmware/src/modem/qpsk_tx_tables.inc \
@@ -296,12 +306,13 @@ $(BUILD_DIR)/test_gfsk_modes: tests/test_gfsk_modes.c \
 		firmware/src/modem/il2p.c firmware/src/modem/hdlc.c \
 		firmware/src/modem/ax25.c
 
-host-test: $(BUILD_DIR)/test_modem $(BUILD_DIR)/test_wire $(BUILD_DIR)/test_c4fsk $(BUILD_DIR)/test_il2p $(BUILD_DIR)/test_ofdm $(BUILD_DIR)/test_qpsk_tx $(BUILD_DIR)/test_bpsk_tx $(BUILD_DIR)/test_qpsk_rx $(BUILD_DIR)/test_afsk_modes $(BUILD_DIR)/test_gfsk_modes
+host-test: $(BUILD_DIR)/test_modem $(BUILD_DIR)/test_wire $(BUILD_DIR)/test_c4fsk $(BUILD_DIR)/test_il2p $(BUILD_DIR)/test_ofdm $(BUILD_DIR)/test_adapt $(BUILD_DIR)/test_qpsk_tx $(BUILD_DIR)/test_bpsk_tx $(BUILD_DIR)/test_qpsk_rx $(BUILD_DIR)/test_afsk_modes $(BUILD_DIR)/test_gfsk_modes
 	./$(BUILD_DIR)/test_modem
 	./$(BUILD_DIR)/test_wire
 	./$(BUILD_DIR)/test_c4fsk
 	./$(BUILD_DIR)/test_il2p
 	./$(BUILD_DIR)/test_ofdm
+	./$(BUILD_DIR)/test_adapt
 	./$(BUILD_DIR)/test_qpsk_tx
 	./$(BUILD_DIR)/test_bpsk_tx
 	./$(BUILD_DIR)/test_qpsk_rx

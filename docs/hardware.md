@@ -132,8 +132,8 @@ The single-mode image families exercise the same board hardware:
 - v0.4.0 AFSK modes 7, 12 and 14: 1200 baud Bell 202 IL2P+CRC (mode 7)
   and 300 baud 1600/1800 Hz AFSK AX.25/IL2P+CRC (modes 12/14) with
   linear-phase band-limited transmit shaping and gain-invariant receive.
-- v0.6.0 OFDM-FM: fixed format 192 host TX and bounded formats 192-198
-  codec on the same PWM TX and ADC RX path.
+- v0.6.0 OFDM-FM: first-contact format 192 and bounded adaptive format
+  selection over formats 192-198 on the same PWM TX and ADC RX path.
 
 The host interface is the native binary protocol, not KISS;
 see `docs/design.md`, the MHI wire protocol in `packet-net/modem-host`

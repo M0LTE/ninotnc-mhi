@@ -33,7 +33,7 @@ OFDM using 192):
 | mode 11 | 0.4.0 | 2400 bit/s QPSK, 1200 baud, 1500 Hz | opaque datagram; protocol 0 AX.25 frame, non-zero wrapped | IL2P+CRC, QPSK |
 | mode 12 | 0.4.0 | 300 baud 1600/1800 Hz AFSK AX.25 | opaque datagram; protocol 0 AX.25 frame, non-zero wrapped | AX.25 HDLC + FCS, NRZI, AFSK |
 | mode 14 | 0.4.0 | 300 baud 1600/1800 Hz AFSK IL2P+CRC | opaque datagram; protocol 0 AX.25 frame, non-zero wrapped | IL2P+CRC, AFSK |
-| OFDM (experimental) | 0.6.0 | fixed host TX format 192; bounded codec formats 192-198 (56 carriers, BPSK/QPSK, Z=16 caps) | opaque datagram and protocol carried natively | M0LTE.OfdmFm bounded formats 192-198; fixed 192 TX |
+| OFDM (experimental) | 0.6.0 | first-contact format 192; bounded adaptive selection over formats 192-198 (56 carriers, BPSK/QPSK, Z=16 caps) from training SNR and reports/preludes | opaque datagram and protocol carried natively | M0LTE.OfdmFm bounded formats 192-198; adaptive TX 192-198 |
 
 Modes 1/3 C4FSK waveform and fixed-point engines are in
 `docs/mode-1-3.md`; mode 5/9 waveform, IL2P+CRC and fixed-point QPSK
@@ -263,6 +263,39 @@ and sync structure. Report the actual burst preamble/header duration
 through metadata or link state; if extra guard time is needed for a
 radio, use the key-up lead (or a future separate minimum-lead extension),
 not a host-chosen fixed preamble substituted for the format's header.
+
+### OFDM-FM adaptive format selection (v0.6.0)
+
+The OFDM image keeps a small learned peer table (`m0_adapt.c`) keyed
+by 6-bit station number and host link-address CRC-32 key, learning the
+key from the From item of each decoded burst. The receiver estimates a
+linear SNR in Q8 from the variance of the six training symbols about
+their per-carrier channel estimate (computed in the existing channel
+finalization pass) and recommends formats 192-198 using fixed
+thresholds, immediate step-down and a one-rung failure cap cleared by
+two good bursts; faster rises wait for a second burst after the first
+three measurements. The sender chooses the format per destination from
+the last report or prelude recommendation, ages it one rung per 30 s
+with two-rung caution when only its own measurement exists, asks for
+reports with the prelude `report_wanted` flag, and falls back toward
+192 after silences. Failed data bursts whose header was read invoke a
+failure callback and queue a failed report; decoded bursts addressed to
+this station with `report_wanted` or a recommendation drop queue a
+report. Reports and data preludes use the standard M0LTE header/payload
+fields already in `m0_ofdm.c`.
+
+The station number is derived from the host identity CRC-32 modulo 63
+plus one (1 until identity is set); unknown destinations use the
+first-contact to-everyone plus For-item burst at format 192. Internal
+reports bypass the host queue and emit no `TRANSMITTED` event. Host
+datagrams to a known station use a to-one burst with the selected
+format and prelude; `TRANSMITTED` carries the actual chosen format and
+raw wire rate (1273 bit/s BPSK, 2545 bit/s QPSK), while metadata and
+Configured link state still describe first-contact format 192 and the
+host contract keeps `Adaptive=false` because station-number clash
+handling, full per-carrier/path reporting and the MHI adaptive events
+are not implemented. The roadmap plan records the operator LED and
+RV2 maximum-format ceiling proposals.
 
 ## Mule: 1200 baud AFSK AX.25 (v0.4.0)
 
@@ -540,7 +573,7 @@ and airtime use it.
 | `firmware/src/modem/gfsk_tx.c/.h`, `gfsk_rx.c/.h`, `gfsk_tables.inc` | fixed-point modes 0/2/4 GFSK TX/RX, G3RUH/NRZI/HDLC and IL2P integration, 57-tap low-pass tables |
 | `firmware/src/modem/kiss.c/.h` | legacy KISS codec retained for host tests only |
 | `firmware/src/modem/il2p.c/.h` | portable IL2P+CRC encoder/decoder, RS, scrambler, Hamming trailer, streaming deframer |
-| `firmware/src/modem/ofdm.c/.h`, `ofdm_tables.inc`, `m0_ofdm.c/.h`, `m0_format_table.inc`, `m0_header_*.inc`, `m0_payload_base_tables.inc` | fixed-point 512-point Q15 FFT plus M0LTE.OfdmFm bounded formats 192-198 OFDM-FM codec (56 carriers; BPSK 192-197, QPSK 198; Z=16 symbol caps 32/28/24/24/20/16/16; runtime shortening, info-position and interleaver/permutation generation from the shared LDPC base tables; header/payload LDPC, scrambler, CRC, complex cyclic-prefix timing search, carrier-offset tracking, streaming TX/RX, report/prelude/identification callbacks); integrated in the experimental `MODE=ofdm` v0.6.0 image with fixed format 192 host TX |
+| `firmware/src/modem/ofdm.c/.h`, `ofdm_tables.inc`, `m0_ofdm.c/.h`, `m0_adapt.c/.h`, `m0_format_table.inc`, `m0_header_*.inc`, `m0_payload_base_tables.inc` | fixed-point 512-point Q15 FFT plus M0LTE.OfdmFm bounded formats 192-198 OFDM-FM codec (56 carriers; BPSK 192-197, QPSK 198; Z=16 symbol caps 32/28/24/24/20/16/16; runtime shortening, info-position and interleaver/permutation generation from the shared LDPC base tables; header/payload LDPC, scrambler, CRC, complex cyclic-prefix timing search, carrier-offset tracking, training-SNR measurement, streaming TX/RX, report/prelude/identification/failure callbacks) and bounded adaptive format-selection rules; integrated in the experimental `MODE=ofdm` v0.6.0 image with first-contact format 192 and adaptive TX over 192-198 |
 | `firmware/src/modem/c4fsk_tx.c/.h`, `c4fsk_tables.inc` | fixed-point C4FSK TX modulator for modes 3 and 1, 57-tap shaping tables |
 | `firmware/src/modem/c4fsk_rx.c/.h` | fixed-point C4FSK RX for modes 3 and 1, energy gate, envelope tracker, NLMS equaliser and IL2P integration |
 | `firmware/src/modem/qpsk_tx.c/.h`, `qpsk_tx_tables.inc` | fixed-point QPSK TX modulator for modes 5, 9 and 11, RRC and carrier tables |
@@ -549,4 +582,4 @@ and airtime use it.
 | `firmware/src/modem/dsp_fir.s` | dsPIC33E integer MAC helper for PSK/C4FSK/AFSK/GFSK FIR filtering (XC16 build; host builds use portable C loops) |
 | `firmware/linker/p33EP256GP502_app.gld` | application region capped below PC 0x029400 |
 | `tools/` | image build/verify, native host library/CLI, native/legacy flasher, bench exercise, WAV generators, C4FSK/PSK/AFSK/GFSK RX decoders and fixture runner, deterministic sim30 cycle benchmark (`sim_perf.py`) |
-| `tests/` | C tests for modem, wire, IL2P, C4FSK TX/RX, QPSK/BPSK TX, PSK RX, AFSK modes and GFSK modes; image/tools tests; Python host/flasher tests |
+| `tests/` | C tests for modem, wire, IL2P, C4FSK TX/RX, QPSK/BPSK TX, PSK RX, AFSK modes, GFSK modes, OFDM codec and adaptive format selection; image/tools tests; Python host/flasher tests |

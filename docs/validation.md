@@ -18,11 +18,15 @@ GFSK and AFSK engines and the single-mode images. Technical details are in
   +/-1000 and +/-500 ppm clock error, noise, long frames, two-burst reset,
   pdn-generated 57.6 kHz fixtures and state size), `tests/test_il2p.c` (5336
   checks against IL2P v0.6/M0LTE vectors and error cases),
-  `tests/test_ofdm.c` (792 checks for the M0LTE bounded formats 192-198
+  `tests/test_ofdm.c` (802 checks for the M0LTE bounded formats 192-198
   codec, variable symbol bursts, format/report/prelude/identification
   reference fixtures, +5/+-6/+-12 Hz carrier-offset fixtures, reference
-  bit vectors, streaming receiver, reference and bench-capture waveform
-  fixtures and limits), `tests/test_qpsk_tx.c` (168204 checks),
+  bit vectors, streaming receiver, training-SNR/failure/link metadata
+  callbacks, reference and bench-capture waveform fixtures and limits),
+  `tests/test_adapt.c` (71 checks for adaptive format helpers, peer
+  learning and expiry, receiver recommendation/step/cap rules, report and
+  prelude sender rules, ageing, silence fallback and format clamping),
+  `tests/test_qpsk_tx.c` (168204 checks),
   `tests/test_bpsk_tx.c` (288685 checks), `tests/test_qpsk_rx.c` (1662
   checks across QPSK modes 5/9/11 and BPSK modes 8/10, including a
   weak-tone lead regression test), `tests/test_afsk_modes.c` (152 checks
@@ -285,7 +289,7 @@ Prebuilt images (byte-identical to the `make` outputs):
 | `prebuilt/N9600A-mode11-v0.4.0.hex` | 6423 | 88344 | `461e60372bc6fc797d261a25eb0df1a3bb56fc0b8c1739914b4f643a8aef718e` |
 | `prebuilt/N9600A-mode12-v0.4.0.hex` | 4446 | 56740 | `31a26aa5c12c027c7dc531bf6fc336576f7ab5d54c0383323705b3597bb177d4` |
 | `prebuilt/N9600A-mode14-v0.4.0.hex` | 4451 | 56816 | `2249bf501d8ae508baa8a33f46dfa34166f8c8b6e8d408ff2552923dec22bc17` |
-| `prebuilt/N9600A-ofdm-v0.6.0.hex` | 5279 | 70048 | `3ab0e686b99f4d2fcc823e2bd4f4cb7943591a55b5977c54beccb7b97921b9c3` |
+| `prebuilt/N9600A-ofdm-v0.6.0.hex` | 5803 | 78428 | `14422c57d573ccb18e43125975054f7ce744511766cb89e42778cd736b968192` |
 
 The C4FSK images are 42460 application bytes, XC16 reports 31362 bytes
 program memory, 19694 bytes static data and 8978 bytes stack headroom.
@@ -295,9 +299,9 @@ mode 9, 65775 for mode 11, 56607 for mode 8 and 56613 for mode 10, with
 and 20580 bytes static data and 8092 bytes stack headroom for modes 8/10.
 The PSK and C4FSK images include the full-width matched-filter tables and
 the dsPIC DSP FIR helper added by the receiver optimisation pass. The
-OFDM image was rebuilt for the bounded 192-198 codec and complex
-cyclic-prefix search: 52053 bytes program memory, 23716 bytes static
-data and 4956 bytes stack headroom.
+OFDM image was rebuilt for the bounded 192-198 codec, complex
+cyclic-prefix search and adaptive format selection: 58338 bytes program
+memory, 24000 bytes static data and 4672 bytes stack headroom.
 The GFSK/AFSK images report: mode 0 32832 program / 19612 static / 9060
 stack; modes 2 and 4 32886/32898 program, 20196 static, 8476 stack; mode
 7 42090 program / 21816 static / 6856 stack; mode 12 42072 program /
@@ -500,9 +504,9 @@ Host validation on 2026-12-20:
 - The preceding OFDM v0.6.0 build (5173 hex lines, 68344 application
   bytes, SHA-256
   `3c9aa2fe4b53c78c69344f4854f91a3fc647e38f121635a8db273b9a98cefa0a`)
-  was flashed on `pi@radio3` through the native path. `status` still
-  reports 19 metadata items with the fixed format 192 host TX description,
-  capabilities `0x0000070e` and mode number 0. The capture-only microphone
+  was flashed on `pi@radio3` through the native path. That build's
+  `status` reported 19 metadata items with the fixed format 192 host TX
+  description, capabilities `0x0000070e` and mode number 0. The capture-only microphone
   rig recorded the same 23-byte `QSO` For burst (airtime 108979 ticks) and
   two back-to-back Everyone bursts (12 and 18 bytes, airtime 78566 and
   88703 ticks); the rebuilt firmware receiver decoded all three frames and
@@ -513,21 +517,22 @@ Host validation on 2026-12-20:
 
 ### OFDM-FM v0.6.0 image
 
-The single-mode image (format 192 host TX, bounded formats 192-198 codec)
-is built by `MODE=ofdm` (5279 hex lines, 70048 application bytes in the
-hex, 52053 bytes program memory, 23716 bytes static data and 4956 bytes
-stack headroom per the linker map). The earlier 5173-line build of the
-same version was flashed on `pi@radio3` from v0.5.0 through the web
-flasher core and stock bootloader; the earlier pre-multiformat build of
-the same version had 7360 hex lines and 77025 bytes program memory:
+The single-mode image (first-contact format 192, bounded adaptive
+selection over formats 192-198) is built by `MODE=ofdm` (5803 hex lines,
+78428 application bytes in the hex, 58338 bytes program memory, 24000
+bytes static data and 4672 bytes stack headroom per the linker map). The
+earlier 5173-line build of the same version was flashed on `pi@radio3`
+from v0.5.0 through the web flasher core and stock bootloader; the
+earlier pre-multiformat build of the same version had 7360 hex lines and
+77025 bytes program memory:
 
 - `info` returned firmware 0.6.0, max datagram 23 bytes, capabilities
   `0x0000070e` and protocol features `0x00000007`.
-- `status` returned 19 metadata items: mode name `OFDM-FM format 192
-  (56 BPSK, 4-32 sym)`, modulation `OFDM-FM 56 BPSK`, framing
-  `M0LTE.OfdmFm format 192`, rate 1273 bit/s (raw coded rate), occupied
-  bandwidth limit 1500 Hz, max datagram 23 bytes, NinoTNC mode number 0,
-  and timing settings without PSK preamble keys.
+- `status` returned 19 metadata items: mode name `OFDM-FM adaptive
+  192-198 (56 BPSK/QPSK)`, modulation `OFDM-FM 56 BPSK/QPSK`, framing
+  `M0LTE.OfdmFm formats 192-198`, rate 1273 bit/s (first-contact raw
+  coded rate), occupied bandwidth limit 1500 Hz, max datagram 23 bytes,
+  NinoTNC mode number 0, and timing settings without PSK preamble keys.
 - `send-hello` (27-byte AX.25 frame) returned `TooLarge` as expected for
   the 32-symbol maximum payload with a For item (23-byte datagram cap);
   a 10-byte custom protocol `0xCC` send to `QSO` from `M0LTE` was accepted
@@ -781,13 +786,14 @@ Host validation and image rebuild:
 
 - Committed reference-derived 12 kHz fixtures for 1-byte format 192 `X`
   bursts at +5, +6, -6, +12 and -12 Hz all decode in `tests/test_ofdm.c`
-  (792 checks). An ad-hoc sweep of the base fixture decoded continuously
+  (802 checks). An ad-hoc sweep of the base fixture decoded continuously
   from -12 Hz through +12.5 Hz; offsets at -12.5 Hz and from +/-13 Hz
   outward still fail, consistent with half-subcarrier leakage and the
   training matched-filter bandwidth.
-- The rebuilt v0.6.0 image (`MODE=ofdm`) has 5279 hex lines, 70048
-  application bytes in the hex, 52053 bytes program memory, 23716 bytes
-  static data and 4956 bytes stack headroom per the XC16 map, SHA-256
+- The cyclic-prefix build of v0.6.0 (`MODE=ofdm`) had 5279 hex lines,
+  70048 application bytes in the hex, 52053 bytes program memory, 23716
+  bytes static data and 4956 bytes stack headroom per the XC16 map,
+  SHA-256
   `3ab0e686b99f4d2fcc823e2bd4f4cb7943591a55b5977c54beccb7b97921b9c3`.
   It was flashed on `pi@radio3` `/dev/ttyACM0` through the native
   bootloader path (5279/5279 lines, bootloader version `d`) and reports
@@ -800,6 +806,76 @@ Host validation and image rebuild:
   `ToEveryone`, one byte `0x58`). The board was left running the rebuilt
   image with Speaker 17 (-19.5 dB); the unrelated `/dev/ttyUSB0` was not
   touched.
+
+### OFDM adaptive format selection (2026-12-20)
+
+Feasibility assessment and first mode-layer slice:
+
+- **What is feasible on the 256GP:** formats 192-198 share the same
+  56-carrier `UpTo1500Hz` opening and TX/RX code path, so selecting among
+  them costs no new tables or buffers. A scalar training-SNR estimate
+  (variance of the six training symbols around their per-carrier channel
+  estimate, linear Q8 in `snr_q8`) is cheap enough in the existing
+  channel finalization pass. Payload-only AWGN sweeps put format
+  thresholds at about -12.5 to -9 dB sample SNR (192 most robust, 197/198
+  least), but the shared opening/training path fails earlier around 0 to
+  2 dB sample SNR; in AWGN every format therefore works whenever the
+  opening does. Adaptive selection is still useful for shorter bursts
+  and faster airtime (format 198 carries QPSK at 2545 raw coded bit/s
+  against 1273 for BPSK), and failure reports and caps provide
+  step-down/recovery. Full M0LTE per-carrier quality, peak-limit
+  reconstruction, per-band path fitting, margin steering and drive
+  adaptation would add substantial fixed-point cost and RAM for little
+  gain in this bounded subset, and are left out.
+- **Implemented mode-layer behaviour:** `firmware/src/modem/m0_adapt.c`
+  keeps eight learned peers keyed by station number and host link-address
+  CRC-32 key (key learned from each decoded From item). The receiver
+  filters training SNR, recommends formats 192-198 with fixed thresholds,
+  can raise immediately in the first three measurements or after a 30 s
+  gap, otherwise requires two faster bursts, caps one rung below a failed
+  format until two bursts decode, and tracks the recommendation last told.
+  The sender obeys a fresh report (<30 s), ages reports one rung per 30 s
+  with the slower of its own two-rung-slower estimate or the report as a
+  floor, falls back to own estimation minus two rungs or format 192 when
+  no report exists, sets `report_wanted`, and lowers after two/three
+  silences. Decoded bursts addressed to this station carry prelude
+  recommendations/report requests; header-readable payload failures call
+  a new failure callback and both failure and requested reports are
+  queued in two internal report slots and transmitted ahead of host data
+  without a host `TRANSMITTED` event. Known destinations get to-one
+  bursts with the selected format and prelude; unknown destinations stay
+  on to-everyone plus For at first-contact format 192. The station number
+  is the host identity CRC-32 modulo 63 plus one (1 before identity).
+- **Host contract:** `Adaptive` remains false and Configured link state
+  still reports format 192; `TRANSMITTED` now reports the actual chosen
+  format and raw wire rate (192-197: 1273, 198: 2545). Metadata strings
+  now describe adaptive 192-198. Station-number clash handling, random
+  selection and identification items, announcements, query retry/timeout
+  scheduling, per-carrier/path reports and host adaptive events remain
+  open.
+- **Host tests:** `tests/test_adapt.c` adds 71 adaptive-rule checks and
+  `tests/test_ofdm.c` grows to 802 checks with training SNR, link
+  metadata (`from_key`, prelude flags) and failure callbacks on clean and
+  corrupted-payload bursts; all host checks pass.
+- **Image and hardware check:** the final image has 5803 hex lines, 78428
+  application bytes in the hex, 58338 bytes program memory, 24000 bytes
+  static data and 4672 bytes stack headroom, SHA-256
+  `14422c57d573ccb18e43125975054f7ce744511766cb89e42778cd736b968192`.
+  It was flashed through the native path on `pi@radio3` `/dev/ttyACM0`
+  (5803/5803 lines, bootloader `d`, 19 metadata items). After reboot,
+  setting identity `M0LTE` (station number 34), a 48 kHz injected WAV
+  carrying a format 192 to-one burst from station 7 to 34 with From key
+  `b97c7fb1` (`G9XYZ`) and prelude recommendation 198 decoded to
+  `RECEIVED` protocol `0x42`, `ToThisStation`, four bytes `ADPT`. A host
+  send from `M0LTE` to `G9XYZ` then produced `TRANSMITTED` tag 291,
+  burst 1, format 198, rate 2545, airtime 58291 ticks for the 4-byte
+  test datagram, confirming learned peer addressing and report-driven
+  format selection. A second injected format 198 burst from station 7 to
+  34 with a corrupted payload and readable header caused an internal
+  report transmission (extra `CHANNEL_BUSY` true/false edges after the
+  receive busy edge) with no host `RECEIVED` or `TRANSMITTED` event. The
+  board was left running this final image at Speaker 17 (-19.5 dB); the
+  unrelated `/dev/ttyUSB0` was untouched.
 
 ### All-mode USB audio interface pass (2026-12-20)
 

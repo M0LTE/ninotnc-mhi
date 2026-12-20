@@ -193,6 +193,9 @@ typedef void (*m0_rx_identification_cb_t)(void *user, uint8_t sender,
                                           const uint8_t *callsign,
                                           uint8_t callsign_len,
                                           uint16_t capability);
+typedef void (*m0_rx_fail_cb_t)(void *user, uint8_t sender,
+                                uint8_t destination, uint8_t format,
+                                uint8_t payload_symbols);
 
 typedef struct {
     int16_t ring[M0_OFDM_RX_RING_SAMPLES];
@@ -224,7 +227,9 @@ typedef struct {
     m0_rx_report_cb_t report_callback;
     m0_rx_link_cb_t link_callback;
     m0_rx_identification_cb_t identification_callback;
+    m0_rx_fail_cb_t fail_callback;
     void *user;
+    uint32_t from_key;
     uint16_t ring_pos;
     uint16_t filled;
     uint16_t collect_base;
@@ -240,6 +245,7 @@ typedef struct {
     int32_t cp_cim;
     int32_t dc_est;
     int32_t best_score;
+    uint16_t snr_q8;
     int16_t rot_re;
     int16_t rot_im;
     int16_t step_re;
@@ -261,11 +267,17 @@ void m0_rx_set_report_callback(m0_rx_t *rx, m0_rx_report_cb_t callback);
 void m0_rx_set_link_callback(m0_rx_t *rx, m0_rx_link_cb_t callback);
 void m0_rx_set_identification_callback(m0_rx_t *rx,
                                        m0_rx_identification_cb_t callback);
+void m0_rx_set_fail_callback(m0_rx_t *rx, m0_rx_fail_cb_t callback);
 void m0_rx_push_sample(m0_rx_t *rx, int16_t sample);
+uint32_t m0_rx_from_key(const m0_rx_t *rx);
 
 /* Accessors for host tests. */
 uint8_t m0_tx_codeword_bit(const m0_tx_t *tx, uint16_t pos);
 uint8_t m0_tx_info_bit(const m0_tx_t *tx, uint16_t info_index);
+
+/* Receiver signal-to-noise estimate from the six training symbols, linear
+ * ratio in Q8 (256 = 0 dB), saturated to 0xffff. Zero before lock. */
+uint16_t m0_rx_snr_q8(const m0_rx_t *rx);
 
 /* CRC-32 used by M0LTE LinkAddress keys (poly 0x04C11DB7, init all ones,
  * MSB first, no final invert). */
