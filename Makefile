@@ -1,0 +1,91 @@
+# NinoTNC N9600A4r2 "hello world" modem: build and checks.
+#
+# XC16 v2.10 is required to rebuild firmware/app.hex. Override XC16_BIN if the
+# compiler is not on PATH, for example:
+#   make XC16_BIN=/opt/microchip/xc16/v2.10/bin
+#
+# Host tests need only gcc and python3.
+
+XC16_BIN ?= $(dir $(shell command -v xc16-gcc 2>/dev/null))
+XC16_GCC ?= $(if $(XC16_BIN),$(XC16_BIN)/xc16-gcc,xc16-gcc)
+XC16_BIN2HEX ?= $(if $(XC16_BIN),$(XC16_BIN)/xc16-bin2hex,xc16-bin2hex)
+CC ?= gcc
+
+BUILD_DIR := firmware/build
+APP_ELF := $(BUILD_DIR)/app.elf
+APP_HEX := $(BUILD_DIR)/app.hex
+BOOT_BIN := bootloader/bootloader_256gp_v3.44.bin
+FW_HEX := $(BUILD_DIR)/N9600A-hello-v0.1.0.hex
+
+CFLAGS_XC16 := -mcpu=33EP256GP502 -O2 -mlarge-code -Wall -Wextra \
+	-Ifirmware/src \
+	-Wl,--script=firmware/linker/p33EP256GP502_app.gld \
+	-Wl,--defsym=_stock_bootloader=0x29400 \
+	-Wl,-Map=$(BUILD_DIR)/app.map
+
+FW_SOURCES := \
+	firmware/src/main.c \
+	firmware/src/board.c \
+	firmware/src/app.c \
+	firmware/src/modem/ax25.c \
+	firmware/src/modem/hdlc.c \
+	firmware/src/modem/kiss.c \
+	firmware/src/modem/afsk.c
+
+MODEM_SOURCES := \
+	firmware/src/modem/ax25.c \
+	firmware/src/modem/hdlc.c \
+	firmware/src/modem/kiss.c \
+	firmware/src/modem/afsk.c
+
+.PHONY: all firmware test host-test image-test wav direwolf-test clean
+
+all: firmware
+
+firmware: $(FW_HEX)
+
+$(APP_ELF): $(FW_SOURCES) firmware/src/board.h firmware/src/app.h \
+		firmware/src/modem/ax25.h firmware/src/modem/hdlc.h \
+		firmware/src/modem/kiss.h firmware/src/modem/afsk.h \
+		firmware/linker/p33EP256GP502_app.gld
+	@mkdir -p $(BUILD_DIR)
+	$(XC16_GCC) $(CFLAGS_XC16) $(FW_SOURCES) -o $@
+
+$(APP_HEX): $(APP_ELF)
+	cd $(BUILD_DIR) && $(XC16_BIN2HEX) app.elf >/dev/null
+
+$(FW_HEX): $(APP_HEX) $(BOOT_BIN) tools/build_image.py
+	python3 tools/build_image.py $(APP_HEX) -b $(BOOT_BIN) -o $@
+
+HELLO_WAV := $(BUILD_DIR)/hello-world.wav
+
+$(HELLO_WAV): tools/gen_hello_wav.c $(MODEM_SOURCES)
+	@mkdir -p $(BUILD_DIR)
+	$(CC) -O2 -Wall -Wextra -Ifirmware/src -o $(BUILD_DIR)/gen_hello_wav \
+		tools/gen_hello_wav.c $(MODEM_SOURCES)
+	./$(BUILD_DIR)/gen_hello_wav $@
+
+wav: $(HELLO_WAV)
+
+# Optional independent check using Dire Wolf's atest, if installed.
+direwolf-test: $(HELLO_WAV)
+	@command -v atest >/dev/null 2>&1 || { echo "atest (direwolf) not installed"; exit 2; }
+	@atest -B 1200 $(HELLO_WAV) 2>&1 | tee $(BUILD_DIR)/atest.log | tail -8
+	@grep -q 'HELLO>CQ:hello world' $(BUILD_DIR)/atest.log
+
+$(BUILD_DIR)/test_modem: tests/test_modem.c $(MODEM_SOURCES)
+	@mkdir -p $(BUILD_DIR)
+	$(CC) -O2 -Wall -Wextra -o $@ tests/test_modem.c $(MODEM_SOURCES) -lm
+
+host-test: $(BUILD_DIR)/test_modem
+	./$(BUILD_DIR)/test_modem
+
+image-test: $(FW_HEX)
+	python3 tools/verify_image.py $(FW_HEX)
+	python3 tests/test_image.py $(FW_HEX)
+	python3 tests/test_tools.py
+
+test: host-test image-test
+
+clean:
+	rm -rf $(BUILD_DIR)

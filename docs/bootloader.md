@@ -1,0 +1,133 @@
+# Bootloader compatibility
+
+The goal is not to replace the NinoTNC bootloader but to be a well-behaved
+application under it: the stock `flashtnc.py` update flow must be able to
+flash this firmware, and this firmware must be able to hand the chip back
+to the stock bootloader for the next flash.
+
+## What stays stock
+
+`bootloader/bootloader_256gp_v3.44.bin` is the unmodified resident
+bootloader and configuration region from NinoTNC v3.44 (see
+`bootloader/README.md`). The build overlays it at program addresses
+`0x029400..0x02affb` (hex byte addresses `0x52800..0x55ff7`). Nothing in
+that region is patched or rebuilt.
+
+The image is a complete replacement: `flashtnc.py` receives the
+application records, then the bootloader records, then the six config
+words, then `:00000001ff`. After the first successful flash the resident
+bootloader on the chip is again the stock v3.44 loader (`V` answers `d`,
+which identifies the dsPIC33EP256GP family).
+
+## Flash layout
+
+Intel HEX addresses count bytes, 2 bytes per dsPIC program address
+(24-bit instruction stored in a 32-bit slot: low 16 bits, high 8 bits,
+zero pad). `N9600A-v3-44.hex` and the stock bootloader use the same
+convention.
+
+| PC address | HEX byte address | Contents in this image |
+|---|---|---|
+| `0x000000..0x000003` | `0x00000..0x00007` | reset: `GOTO 0x000200` |
+| `0x000004..0x0001ff` | `0x00008..0x003ff` | interrupt vector table (T3, AD1, U1RX, U1TX populated) |
+| `0x000200..0x00165b` | `0x00400..0x02cb7` | XC16 startup, application code, ISRs, and flash image of initialized data (includes the 256-byte sine table) |
+| `0x00165c..0x0293ff` | not in image | unused application flash, left as-is |
+| `0x029400..0x02afeb` | `0x52800..0x55fd7` | stock bootloader |
+| `0x02afec..0x02afef` | `0x55fd8..0x55fdf` | erased gap (stock hex omits these bytes; written as `0xff`) |
+| `0x02aff0..0x02affb` | `0x55fe0..0x55ff7` | stock config words: FICD, FPOR, FWDT, FOSC, FOSCSEL, FGS |
+| `0x800ff8..0x800fff` | not in image | FUID words, left as factory default |
+
+The application linker script `firmware/linker/p33EP256GP502_app.gld`
+reduces the program region length from `0x2adec` to `0x29200` (from
+`0x200` up to `0x29400`), so XC16 cannot place application bytes on top of
+the bootloader; the link fails instead. `tools/build_image.py` also
+refuses an application hex with any byte at or above hex address `0x52800`.
+
+## How the host finds the right chip
+
+`flashtnc.py` (and `packet.net`'s native flasher) scans the hex file for
+one of seven exact text lines. For the 256GP variant the relevant line is
+the first 16 bytes of the bootloader at extended address `0x0005`, offset
+`0x2800`:
+
+```
+:102800002f08b000889fbe008a9fbe008c9fbe002c
+```
+
+`build_image.py` emits canonical Intel HEX with 16-byte records aligned to
+16-byte boundaries, lowercase hex digits and lowercase checksums, so this
+exact line appears naturally. It is asserted during the build and checked
+by `tools/verify_image.py` and `tests/test_image.py`. An uppercase hex
+writer would break the stock `flashtnc.py` target check even though the
+binary content was identical.
+
+The build also checks the bootloader blob's SHA-256 and its six config
+words, so an accidentally swapped 512GP blob cannot slip into an image.
+
+## Entering the bootloader from this firmware
+
+The stock application and bootloader agree on this host-visible trigger:
+
+```
+C0 0D 37 C0    KISS frame: type 0x0D (BOOTLOADER), one payload byte 0x37
+```
+
+In this firmware the KISS parser (`firmware/src/modem/kiss.c`) passes
+that frame to `app_kiss_frame()` in `firmware/src/app.c`, which calls
+`board_enter_stock_bootloader()` in `firmware/src/board.c`. That function:
+
+1. clears GIE and disables Timer3, ADC and UART interrupts,
+2. drops PTT and the LEDs, returns OC1 to mid-scale, clears the watchdog,
+3. loads `w0 = 0x2000` and executes `call 0x029400`, the same entry point
+   and argument the stock application uses (the bootloader ignores the
+   argument and initialises its own RAM, ports, PPS and 57600 baud UART).
+
+The symbol is bound by the linker with `--defsym=_stock_bootloader=0x29400`
+and the application is compiled with `-mlarge-code` so the 24-bit `CALL`
+can reach PC `0x029400` from the application region.
+
+After that handoff the stock bootloader answers `K` on the UART, accepts
+`V` (returns `d`), accepts Intel HEX lines and uses the usual `R` soft
+reset. That is why the stock `flashtnc.py` can flash this firmware again,
+or flash the stock image back over it, with no special host changes.
+
+Before the first custom flash, the chip is running the stock application,
+which already implements the same `C0 0D 37 C0` handshake, so the normal
+`flashtnc.py` flow applies unchanged.
+
+## Stock host protocol summary
+
+At 57600 8N1, no flow control:
+
+1. Drain RX to silence.
+2. Probe a stranded bootloader with a single `R`; `K` means a previous
+   flash was interrupted and the bootloader is already listening.
+3. Otherwise send three payload-less GETALL KISS frames (`C0 0B C0`) and
+   drain them. This firmware replies to GETALL with a diagnostic string
+   on KISS type `0xE0`; `flashtnc.py` discards it. The bare `C0 0B C0`
+   form has no payload byte, which the KISS parser accepts.
+4. Send `C0 0D 37 C0`; wait for `K` (up to 15 s).
+5. Send `V`; one letter comes back (lowercase = dsPIC33EP256GP, uppercase
+   = dsPIC33EP512GP). A hex target mismatch aborts.
+6. Send the hex file line by line; the first line is trickled at 100 ms
+   per character so the first page erase can complete. `K` means line
+   accepted, `Z` means EOF reached and the bootloader is rebooting.
+   `F`/`N`/`X` are flash/checksum/character failures.
+
+The firmware does not emit anything unsolicited on the host port, so it
+does not confuse the drain step. It also ignores a lone `R` byte outside
+KISS framing, exactly as the probe expects from an application.
+
+## Risk and recovery notes
+
+- Flashing any custom image carries the usual risk of a non-bootable
+  result if the application never reaches its KISS parser. The bootloader
+  itself is not erased until the transfer starts; once the transfer starts
+  the image is being replaced.
+- If a future custom build hangs before its UART is running, software
+  recovery via `C0 0D 37 C0` is unavailable and ICSP (J4) with a PICkit or
+  equivalent is required. Keep a stock hex and a known-good build handy.
+- This repository's image was built and validated on the host (image
+  checks, bootloader bytes, vector table, host modem simulation) but was
+  not flashed to a physical N9600A4r2 in the environment where it was
+  produced. See `docs/bringup.md` for the bench checklist.

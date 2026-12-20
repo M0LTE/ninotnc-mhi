@@ -1,0 +1,8 @@
+firmware/build/
+__pycache__/
+*.pyc
+*.o
+*.elf
+*.map
+tests/test_modem
+.pytest_cache/
