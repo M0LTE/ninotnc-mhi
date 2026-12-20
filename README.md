@@ -26,7 +26,7 @@ Current work and continuation notes are in [docs/status.md](docs/status.md).
 |---|---|
 | Schematic pin/peripheral analysis | done, cross-checked against stock v3.44 PPS and GPIO setup |
 | Firmware builds with XC16 v2.10 | yes, -O2; 22632 bytes of application code |
-| Host modem simulation (`make host-test`) | 1047 AFSK checks, wire codec tests and 5336 IL2P checks pass |
+| Host modem simulation (`make host-test`) | 1047 AFSK checks, wire codec tests, 5336 IL2P checks and 138623 QPSK TX checks pass |
 | Flashable image (`make firmware`) | generated: app + stock bootloader + config, 2315 hex lines |
 | Bootloader compatibility checks | exact `flashtnc.py` 256GP fingerprint line, stock bootloader bytes, config words, IVT/reset checks pass |
 | Host library and flasher | `tools/ninotnc_host.py`, `tools/ninotnc_flash.py`; 32 Python tests pass |
@@ -75,6 +75,7 @@ Python standard library.
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin firmware
 make test
 make wav direwolf-test   # optional independent decode with Dire Wolf atest
+make qpsk-wav            # generates mode 9 and mode 5 WAV samples
 ```
 
 `direwolf-test` decodes the generated `hello-world.wav` as

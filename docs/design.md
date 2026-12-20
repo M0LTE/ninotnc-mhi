@@ -269,8 +269,10 @@ wrap-safe 16-bit comparisons. The 64-bit clock tick counts Timer3 ticks at
 | `firmware/src/host/wire.c/.h` | COBS, CRC-16/X.25 wire frames, message and key constants |
 | `firmware/src/modem/ax25.c/.h` | CRC-16/X.25, AX.25 UI builder, hello frame |
 | `firmware/src/modem/il2p.c/.h` | portable IL2P+CRC encoder/decoder, RS, scrambler, Hamming trailer, streaming deframer (not yet wired into v0.2.0 images) |
+| `firmware/src/modem/qpsk_tx.c/.h` | fixed-point QPSK TX modulator for modes 9 and 5 with RRC tables (host-tested, not yet wired into v0.2.0 images) |
 | `firmware/src/modem/hdlc.c/.h` | HDLC bit stuffing, flag detection, packed bits |
 | `firmware/src/modem/kiss.c/.h` | legacy KISS codec, host tests and WAV generator only |
 | `firmware/src/modem/afsk.c/.h` | AFSK modulator, quadrature demodulator, sine table |
 | `tests/test_wire.c` | host tests for COBS and wire frame codec |
 | `tests/test_il2p.c` | host tests for IL2P+CRC against spec vectors and error cases |
+| `tests/test_qpsk_tx.c` | host tests for the fixed-point QPSK TX modulator |

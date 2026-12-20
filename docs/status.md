@@ -9,7 +9,8 @@ Updated: 2026-12-20.
   wire protocol in `docs/host-wire-format.md` and keeps the 1200 baud AFSK
   AX.25 modem as the plain-profile protocol mule.
 - Tests: `make test` passes: 1047 AFSK/modem checks, C wire tests, 5336
-  IL2P+CRC checks, image contract checks and 32 Python host/flasher tests.
+  IL2P+CRC checks, 138623 QPSK TX checks, image contract checks and 32
+  Python host/flasher tests.
 - Host tools: `tools/ninotnc_host.py` (standard-library library and CLI,
   termios serial fallback when pyserial is absent),
   `tools/ninotnc_flash.py` (native and `--legacy` bootloader entry),
@@ -34,7 +35,11 @@ Updated: 2026-12-20.
   and Type 1 RX, Reed-Solomon, scrambler, Hamming CRC trailer, sync hunt
   with 1-bit tolerance and complement, streaming deframer. Not yet wired
   into firmware images.
-- Fixed-point QPSK TX/RX and mode 5/9 single-mode images are next.
+- Fixed-point QPSK TX modulator (`firmware/src/modem/qpsk_tx.c/.h`,
+  57600 Hz, RRC +/-16 symbols, mode 9 351.6 Hz 99% OBW, mode 5 1.87 kHz)
+  is implemented and decoded by pdn-soundmodem for both modes; see
+  `docs/mode-5-9-validation.md`.
+- Fixed-point QPSK RX and mode 5/9 single-mode images are next.
 
 ## Hardware bench
 
@@ -76,22 +81,18 @@ Updated: 2026-12-20.
 
 ## Next steps
 
-1. Implement fixed-point QPSK TX modulator as a shared portable engine
-   for mode 9 (300 baud, 1500 Hz, roll-off 0.35, 500 Hz chunk) and mode 5
-   (1800 baud, 1650 Hz, roll-off 0.25): preamble bits, sync word, Type 0
-   IL2P+CRC bits, RRC shaping, carrier synthesis, tail flush. Build a host
-   WAV generator and compare against `pdn-soundmodem` decoder/fixtures and
-   99% OBW measurements (mode 9 <= 500 Hz, aim near 352-398 Hz).
-2. Implement fixed-point QPSK RX: mode 5 first for DSP bring-up (on-frequency
-   FM audio), then mode 9 with differential detection and frequency-offset
-   tracker (target at least +/-30 Hz). Validate on the pdn, stock NinoTNC
-   and QtSoundModem WAV fixtures listed in the research note.
-3. Wire IL2P+CRC and the PSK engines into single-mode firmware images,
-   with compile-time mode selection, mode-specific metadata (formats, rates,
-   500 Hz occupied bandwidth limit, real frequency/quality if measured),
-   and host events at audio-end timing.
-4. Host test tooling for the PSK modes (WAV encode/decode loop, OBW meter,
+1. Implement fixed-point QPSK RX: mode 5 first for DSP bring-up
+   (on-frequency FM audio), then mode 9 with differential detection and
+   frequency-offset tracker (target at least +/-30 Hz). Validate on the
+   pdn, stock NinoTNC and QtSoundModem WAV fixtures listed in the research
+   note, then wire into the IL2P deframer.
+2. Wire IL2P+CRC and the QPSK TX/RX engines into single-mode firmware
+   images, with compile-time mode selection, mode-specific metadata
+   (formats, rates, 500 Hz occupied bandwidth limit, real frequency/quality
+   if measured) and host events at audio-end timing. Verify on hardware
+   that native protocol still works with the PSK engine.
+3. Host test tooling for the PSK modes (WAV encode/decode loop, OBW meter,
    mode 9 chunk check) and closed-loop bench with stock NinoTNC once a
    sound card is connected.
-5. Update docs and ADR statuses as mode 5/9 implementation lands; keep
+4. Update docs and ADR statuses as mode 5/9 implementation lands; keep
    this status file current for continuation.

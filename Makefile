@@ -38,7 +38,7 @@ MODEM_SOURCES := \
 	firmware/src/modem/kiss.c \
 	firmware/src/modem/afsk.c
 
-.PHONY: all firmware test host-test image-test python-test wav direwolf-test clean
+.PHONY: all firmware test host-test image-test python-test wav direwolf-test qpsk-wav clean
 
 all: firmware
 
@@ -85,6 +85,14 @@ $(BUILD_DIR)/test_wire: tests/test_wire.c firmware/src/host/wire.c \
 	$(CC) -O2 -Wall -Wextra -Ifirmware/src -o $@ tests/test_wire.c \
 		firmware/src/host/wire.c firmware/src/modem/ax25.c
 
+$(BUILD_DIR)/test_qpsk_tx: tests/test_qpsk_tx.c firmware/src/modem/qpsk_tx.c \
+		firmware/src/modem/qpsk_tx.h firmware/src/modem/qpsk_tx_tables.inc \
+		firmware/src/modem/il2p.c firmware/src/modem/ax25.c
+	@mkdir -p $(BUILD_DIR)
+	$(CC) -O2 -Wall -Wextra -std=c99 -Ifirmware/src -o $@ \
+		tests/test_qpsk_tx.c firmware/src/modem/qpsk_tx.c \
+		firmware/src/modem/il2p.c firmware/src/modem/ax25.c
+
 $(BUILD_DIR)/test_il2p: tests/test_il2p.c firmware/src/modem/il2p.c \
 		firmware/src/modem/il2p.h firmware/src/modem/ax25.c \
 		firmware/src/modem/ax25.h
@@ -92,10 +100,23 @@ $(BUILD_DIR)/test_il2p: tests/test_il2p.c firmware/src/modem/il2p.c \
 	$(CC) -O2 -Wall -Wextra -std=c99 -Ifirmware/src -o $@ tests/test_il2p.c \
 		firmware/src/modem/il2p.c firmware/src/modem/ax25.c
 
-host-test: $(BUILD_DIR)/test_modem $(BUILD_DIR)/test_wire $(BUILD_DIR)/test_il2p
+host-test: $(BUILD_DIR)/test_modem $(BUILD_DIR)/test_wire $(BUILD_DIR)/test_il2p $(BUILD_DIR)/test_qpsk_tx
 	./$(BUILD_DIR)/test_modem
 	./$(BUILD_DIR)/test_wire
 	./$(BUILD_DIR)/test_il2p
+	./$(BUILD_DIR)/test_qpsk_tx
+
+$(BUILD_DIR)/gen_qpsk_wav: tools/gen_qpsk_wav.c firmware/src/modem/qpsk_tx.c \
+		firmware/src/modem/qpsk_tx.h firmware/src/modem/qpsk_tx_tables.inc \
+		firmware/src/modem/il2p.c firmware/src/modem/ax25.c
+	@mkdir -p $(BUILD_DIR)
+	$(CC) -O2 -Wall -Wextra -std=c99 -Ifirmware/src -o $@ \
+		tools/gen_qpsk_wav.c firmware/src/modem/qpsk_tx.c \
+		firmware/src/modem/il2p.c firmware/src/modem/ax25.c
+
+qpsk-wav: $(BUILD_DIR)/gen_qpsk_wav
+	./$(BUILD_DIR)/gen_qpsk_wav 9 hello $(BUILD_DIR)/mode9-hello.wav
+	./$(BUILD_DIR)/gen_qpsk_wav 5 q0aaa $(BUILD_DIR)/mode5-q0aaa.wav
 
 image-test: $(FW_HEX)
 	python3 tools/verify_image.py $(FW_HEX)
