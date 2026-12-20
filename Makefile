@@ -85,9 +85,17 @@ $(BUILD_DIR)/test_wire: tests/test_wire.c firmware/src/host/wire.c \
 	$(CC) -O2 -Wall -Wextra -Ifirmware/src -o $@ tests/test_wire.c \
 		firmware/src/host/wire.c firmware/src/modem/ax25.c
 
-host-test: $(BUILD_DIR)/test_modem $(BUILD_DIR)/test_wire
+$(BUILD_DIR)/test_il2p: tests/test_il2p.c firmware/src/modem/il2p.c \
+		firmware/src/modem/il2p.h firmware/src/modem/ax25.c \
+		firmware/src/modem/ax25.h
+	@mkdir -p $(BUILD_DIR)
+	$(CC) -O2 -Wall -Wextra -std=c99 -Ifirmware/src -o $@ tests/test_il2p.c \
+		firmware/src/modem/il2p.c firmware/src/modem/ax25.c
+
+host-test: $(BUILD_DIR)/test_modem $(BUILD_DIR)/test_wire $(BUILD_DIR)/test_il2p
 	./$(BUILD_DIR)/test_modem
 	./$(BUILD_DIR)/test_wire
+	./$(BUILD_DIR)/test_il2p
 
 image-test: $(FW_HEX)
 	python3 tools/verify_image.py $(FW_HEX)

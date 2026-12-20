@@ -23,6 +23,11 @@ Updated: 2026-12-20.
 - `docs/research/mode-5-9-psk-waveform.md` is complete: exact mode 5/9
   QPSK and IL2P+CRC framing details, local oracle vectors, dsPIC budgets
   and a staged implementation plan.
+- Portable IL2P+CRC core (`firmware/src/modem/il2p.c/.h`) is implemented
+  with 5336 host checks passing: Type 0 TX with RESERVED bit set, Type 0
+  and Type 1 RX, Reed-Solomon, scrambler, Hamming CRC trailer, sync hunt
+  with 1-bit tolerance and complement, streaming deframer. Not yet wired
+  into firmware images.
 - A read-only firmware protocol review is still running.
 - README, bootloader, bring-up, design and wire-format docs are updated
   for v0.2.0.
@@ -49,8 +54,9 @@ Updated: 2026-12-20.
 2. Flash the attached board on `pi@radio3`; verify native handshake,
    metadata, identity, send/transmit events, cancel, snapshot, close,
    native bootloader entry and legacy stock flashtnc recovery.
-3. Implement portable IL2P+CRC core and host tests against
-   `pdn-soundmodem` and M0LTE.Il2p vectors (spec S/UI/I vectors first).
+3. Wire IL2P+CRC into the firmware send/receive path for IL2P modes
+   (replacing AX.25 FCS/HDLC for those images) and add cross-checks
+   against pdn-soundmodem bit output.
 4. Implement fixed-point QPSK TX and host WAV oracle checks for mode 9
    (300 baud, 1500 Hz, roll-off 0.35, 500 Hz chunk) and mode 5 (1800
    baud, 1650 Hz, roll-off 0.25) with Type 0 IL2P+CRC.
