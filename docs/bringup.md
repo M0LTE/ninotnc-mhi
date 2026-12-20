@@ -4,8 +4,8 @@ Bench checklist for an N9600A4r2 (dsPIC33EP256GP502 in a 28-pin SPDIP,
 stock bootloader v3.06 or later, ideally v3.44). Current image families
 are the v0.4.0 1200 baud AFSK AX.25 mule, the v0.4.0 C4FSK modes 1 and 3
 (9600 and 19200 bit/s IL2P+CRC), the v0.4.0 PSK modes 5, 8, 9, 10 and 11
-(QPSK and BPSK IL2P+CRC), and the experimental v0.6.0 OFDM-FM format 192
-image. They keep the stock bootloader and use the
+(QPSK and BPSK IL2P+CRC), and the experimental v0.6.0 OFDM-FM image
+(format 192 host TX, bounded 192-198 codec). They keep the stock bootloader and use the
 version 2 standard-track draft native host protocol in
 the modem-host repo (`docs/wire-format.md`, <https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md>) and
 `docs/ninotnc-profile.md`. The latest
@@ -45,11 +45,11 @@ They produce `firmware/build/N9600A-mode1-v0.4.0.hex` (3532 lines),
 (5416) and `mode11` (6180); prebuilt copies are in `prebuilt/`. The
 default `MODE` is `mule`; switching modes forces a rebuild through
 `firmware/build/.mode-*`. `MODE=ofdm` builds the experimental v0.6.0
-OFDM image (7360 lines).
+OFDM image (4855 lines).
 
 `make test` runs the AFSK loopback simulation (1047 checks), C wire, C4FSK
-TX/RX (250 checks), IL2P (5336 checks), M0LTE format 192 OFDM (624
-checks), QPSK TX (168204), BPSK TX (288685) and PSK RX (1662) tests,
+TX/RX (250 checks), IL2P (5336 checks), M0LTE bounded formats 192-198
+OFDM (767 checks), QPSK TX (168204), BPSK TX (288685) and PSK RX (1662) tests,
 image/build checks (13 and 7 tests) and 38 Python host/flasher tests. `make
 qpsk-rx-oracle` needs numpy and defaults to the pdn-soundmodem `samples`
 directory at `/home/tf/work124/pdn-soundmodem/samples`. To use another
@@ -99,7 +99,7 @@ Expected:
   missed)
 - bootloader version `d` (v3.44 256GP)
 - expected number of hex lines accepted (2394 mule, 3532 modes 1/3, 6182
-  mode 5, 5416 mode 8, 6181 mode 9, 5416 mode 10, 6180 mode 11, 7360 OFDM)
+  mode 5, 5416 mode 8, 6181 mode 9, 5416 mode 10, 6180 mode 11, 4855 OFDM)
 - `Z` / firmware update successful; the TNC resets and the PKT LED (D4)
   blinks once for about 250 ms.
 
@@ -309,7 +309,8 @@ end to end during the latest bench session.
 
 - Single-mode images only: v0.4.0 mule 1200 AFSK AX.25, v0.4.0 modes 1
   and 3 C4FSK+IL2P+CRC, v0.4.0 modes 5, 8, 9, 10 or 11 PSK+IL2P+CRC, or
-  the experimental v0.6.0 OFDM image. No multi-mode image,
+  the experimental v0.6.0 OFDM image (fixed format 192 host TX; bounded
+  formats 192-198 receive decode; `Adaptive=false`). No multi-mode image,
   CSMA/persistence, digipeating or connected-mode AX.25 (host side) and
   no KISS host API.
 - TX timing key-up/tail/preamble is set through the host protocol; RV2 is

@@ -30,9 +30,14 @@ direction is ADR 0007.
 - Firmware v0.4.0 mode 11: 2400 bit/s QPSK, 1200 baud, 1500 Hz carrier,
   format 11, rate 2400 bit/s, 2400 Hz occupied-bandwidth limit.
 - Firmware v0.6.0 experimental OFDM-FM: M0LTE.OfdmFm standard format 192
-  (56 BPSK carriers, 1500 Hz top, 12 kHz baseband, 4-32 symbol payload
-  bursts selected by length), format 192 in events/link state, metadata mode number 0
-  (not a NinoTNC stock mode), max datagram 23 bytes.
+  for host TX (56 BPSK carriers, 1500 Hz top, 12 kHz baseband, 4-32 symbol
+  payload bursts selected by length), format 192 in events/link state,
+  metadata mode number 0 (not a NinoTNC stock mode), max datagram 23
+  bytes. The mode-layer codec also supports bounded formats 192-198
+  (192-197 BPSK, 198 QPSK, per-format Z=16 symbol caps), report/query
+  headers, data preludes with recommendation and capability fields, and
+  identification burst reception; report/prelude callbacks are not yet
+  surfaced as adaptive host events, and host TX remains fixed format 192.
 - Mode is fixed at build time; it is not reported in the HELLO handshake.
   It appears in metadata (mode name, rates, format/mode number) and in
   Configured link-state/transmitted values.
@@ -66,10 +71,16 @@ but this is a property of these profiles, not of the host interface:
   the From item carries the sender's contract CRC-32 key, protocol byte
   and run count; a specific host destination is carried as a For item in
   a to-everyone header because 6-bit station-number negotiation is not
-  implemented. Received addresses are reported key-only. Bursts use the
-  shortest fitting 4-32 payload symbols and carry at most 23 datagram
-  bytes addressed (29 to Everyone without For, 27 to-one prelude) at 32
-  symbols; 0 ms key-up / 20 ms tail apply.
+  implemented. Received addresses are reported key-only. Host TX bursts
+  use format 192 and the shortest fitting 4-32 payload symbols, carrying
+  at most 23 datagram bytes addressed (29 to Everyone without For, 27
+  to-one prelude) at 32 symbols; 0 ms key-up / 20 ms tail apply. The
+  receiver accepts bounded formats 192-198 data bursts within their Z=16
+  symbol caps (e.g. format 193 to 28 symbols, 195 to 24, 197/198 to 16);
+  the codec also parses and exposes report headers, prelude recommendation
+  and capability fields, and identification bursts to mode-layer callbacks,
+  but the host interface still reports `Adaptive=false` and does not emit
+  path-report events.
 - **Mule timing:** 300 ms silent key-up lead, 20 ms tail; preamble
   setting Unsupported (fixed 16 HDLC opening flags and 2 tail flags).
   Metadata: 19 items.

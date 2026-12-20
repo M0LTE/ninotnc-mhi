@@ -127,7 +127,8 @@ The single-mode image families exercise the same board hardware:
 - v0.4.0 PSK modes 5, 8, 9, 10 and 11: fixed-point QPSK/BPSK with
   IL2P+CRC framing at 1800, 300, 300, 1200 and 1200 baud, using the same
   PWM TX filter and ADC RX path.
-- v0.6.0 OFDM-FM: fixed format 192 on the same PWM TX and ADC RX path.
+- v0.6.0 OFDM-FM: fixed format 192 host TX and bounded formats 192-198
+  codec on the same PWM TX and ADC RX path.
 
 The host interface is the native binary protocol, not KISS;
 see `docs/design.md`, the MHI wire protocol in `packet-net/modem-host`

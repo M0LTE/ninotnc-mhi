@@ -38,6 +38,24 @@ typedef struct {
     uint8_t destination;
     uint16_t len;
     uint8_t data[64];
+    int report_count;
+    uint8_t report_sender;
+    uint8_t report_destination;
+    uint8_t report_recommended;
+    uint8_t report_failed;
+    uint8_t report_wanted;
+    uint8_t report_not_held;
+    int link_count;
+    uint8_t link_sender;
+    uint8_t link_destination;
+    uint8_t link_flags;
+    uint8_t link_recommended;
+    uint16_t link_capability;
+    int ident_count;
+    uint8_t ident_sender;
+    uint8_t ident_len;
+    uint8_t ident_callsign[16];
+    uint16_t ident_capability;
 } rx_capture_t;
 
 static void rx_cb(void *user, uint32_t from_key, uint32_t for_key,
@@ -59,6 +77,46 @@ static void rx_cb(void *user, uint32_t from_key, uint32_t for_key,
     }
 }
 
+static void report_cb(void *user, uint8_t sender, uint8_t destination,
+                      uint8_t recommended_format, uint8_t failed,
+                      uint8_t report_wanted, uint8_t not_held)
+{
+    rx_capture_t *cap = (rx_capture_t *)user;
+    cap->report_count++;
+    cap->report_sender = sender;
+    cap->report_destination = destination;
+    cap->report_recommended = recommended_format;
+    cap->report_failed = failed;
+    cap->report_wanted = report_wanted;
+    cap->report_not_held = not_held;
+}
+
+static void link_cb(void *user, uint8_t sender, uint8_t destination,
+                    uint8_t flags, uint8_t recommended_format,
+                    uint16_t capability)
+{
+    rx_capture_t *cap = (rx_capture_t *)user;
+    cap->link_count++;
+    cap->link_sender = sender;
+    cap->link_destination = destination;
+    cap->link_flags = flags;
+    cap->link_recommended = recommended_format;
+    cap->link_capability = capability;
+}
+
+static void ident_cb(void *user, uint8_t sender, const uint8_t *callsign,
+                     uint8_t callsign_len, uint16_t capability)
+{
+    rx_capture_t *cap = (rx_capture_t *)user;
+    cap->ident_count++;
+    cap->ident_sender = sender;
+    cap->ident_len = callsign_len;
+    cap->ident_capability = capability;
+    if (callsign_len <= sizeof(cap->ident_callsign)) {
+        memcpy(cap->ident_callsign, callsign, callsign_len);
+    }
+}
+
 static void decode_samples(const int16_t *samples, uint32_t n,
                            rx_capture_t *cap)
 {
@@ -67,6 +125,9 @@ static void decode_samples(const int16_t *samples, uint32_t n,
 
     memset(cap, 0, sizeof(*cap));
     m0_rx_init(&rx, rx_cb, cap);
+    m0_rx_set_report_callback(&rx, report_cb);
+    m0_rx_set_link_callback(&rx, link_cb);
+    m0_rx_set_identification_callback(&rx, ident_cb);
     for (i = 0u; i < n; i++) {
         m0_rx_push_sample(&rx, samples[i]);
     }
@@ -430,6 +491,292 @@ static void test_limits(void)
           "too-small output buffer should fail");
 }
 
+static void test_reference_multiformat_fixtures(void)
+{
+    rx_capture_t cap;
+    int16_t fixture[48u * M0_OFDM_SYMBOL_SAMPLES];
+    static const struct {
+        const char *path;
+        uint32_t samples;
+        uint8_t format;
+        uint32_t from_key;
+        uint8_t protocol;
+        const char *text;
+    } cases[2] = {
+        { "tests/fixtures/m0_ref_fmt193_12k.raw", 23u * M0_OFDM_SYMBOL_SAMPLES,
+          193u, 0x12345678ul, 0x33u, "Hi!" },
+        { "tests/fixtures/m0_ref_fmt198_8_12k.raw", 19u * M0_OFDM_SYMBOL_SAMPLES,
+          198u, 0x01020304ul, 0xCCu, "QPSK" }
+    };
+    int i;
+
+    CHECK(m0_format_supported(192u) && m0_format_supported(198u) &&
+          !m0_format_supported(191u) && !m0_format_supported(199u),
+          "format support table");
+    CHECK(m0_format_max_symbols(192u) == 32u &&
+          m0_format_max_symbols(195u) == 24u &&
+          m0_format_max_symbols(198u) == 16u, "format symbol maxima");
+    CHECK(m0_format_constellation_bits(197u) == 1u &&
+          m0_format_constellation_bits(198u) == 2u, "format constellations");
+    CHECK(m0_format_info_bits(193u, 12u) == 152u &&
+          m0_format_info_bits(198u, 16u) == 376u &&
+          m0_format_info_bits(193u, 32u) == 0u, "format info bits");
+
+    for (i = 0; i < 2; i++) {
+        FILE *f = fopen(cases[i].path, "rb");
+        size_t got;
+        uint16_t want_len = (uint16_t)strlen(cases[i].text);
+
+        CHECK(f != NULL, "open %s", cases[i].path);
+        if (f == NULL) {
+            continue;
+        }
+        got = fread(fixture, sizeof(int16_t), cases[i].samples, f);
+        fclose(f);
+        CHECK(got == cases[i].samples, "%s samples %lu",
+              cases[i].path, (unsigned long)got);
+        if (got != cases[i].samples) {
+            continue;
+        }
+        decode_samples(fixture, (uint32_t)got, &cap);
+        CHECK(cap.count == 1, "%s frame count %d", cases[i].path, cap.count);
+        CHECK(cap.from_key == cases[i].from_key &&
+              cap.protocol == cases[i].protocol &&
+              cap.addressing == 1u && cap.destination == 0u &&
+              cap.len == want_len &&
+              memcmp(cap.data, cases[i].text, want_len) == 0,
+              "%s payload fields", cases[i].path);
+        CHECK(cap.link_count == 1 && cap.link_sender == 2u + (uint8_t)(i * 2) &&
+              cap.link_destination == 0u && cap.link_flags == 0u,
+              "%s link callback", cases[i].path);
+    }
+}
+
+static void test_reference_report_fixture(void)
+{
+    rx_capture_t cap;
+    int16_t fixture[11u * M0_OFDM_SYMBOL_SAMPLES];
+    FILE *f = fopen("tests/fixtures/m0_ref_report194_12k.raw", "rb");
+    size_t got;
+
+    CHECK(f != NULL, "open report fixture");
+    if (f == NULL) {
+        return;
+    }
+    got = fread(fixture, sizeof(int16_t), 11u * M0_OFDM_SYMBOL_SAMPLES, f);
+    fclose(f);
+    CHECK(got == 11u * M0_OFDM_SYMBOL_SAMPLES, "report fixture samples %lu",
+          (unsigned long)got);
+    if (got != 11u * M0_OFDM_SYMBOL_SAMPLES) {
+        return;
+    }
+    decode_samples(fixture, (uint32_t)got, &cap);
+    CHECK(cap.count == 0, "report produced a data frame");
+    CHECK(cap.report_count == 1 && cap.report_sender == 5u &&
+          cap.report_destination == 6u &&
+          cap.report_recommended == 194u && cap.report_failed == 1u &&
+          cap.report_wanted == 1u && cap.report_not_held == 1u,
+          "report fields %d s%u d%u r%u f%u w%u n%u", cap.report_count,
+          (unsigned)cap.report_sender, (unsigned)cap.report_destination,
+          (unsigned)cap.report_recommended, (unsigned)cap.report_failed,
+          (unsigned)cap.report_wanted, (unsigned)cap.report_not_held);
+}
+
+static void test_reference_prelude_fixture(void)
+{
+    rx_capture_t cap;
+    int16_t fixture[23u * M0_OFDM_SYMBOL_SAMPLES];
+    FILE *f = fopen("tests/fixtures/m0_ref_prelude194_12k.raw", "rb");
+    size_t got;
+
+    CHECK(f != NULL, "open prelude fixture");
+    if (f == NULL) {
+        return;
+    }
+    got = fread(fixture, sizeof(int16_t), 23u * M0_OFDM_SYMBOL_SAMPLES, f);
+    fclose(f);
+    CHECK(got == 23u * M0_OFDM_SYMBOL_SAMPLES, "prelude fixture samples %lu",
+          (unsigned long)got);
+    if (got != 23u * M0_OFDM_SYMBOL_SAMPLES) {
+        return;
+    }
+    decode_samples(fixture, (uint32_t)got, &cap);
+    CHECK(cap.count == 1 && cap.from_key == 0x3ccb0a96ul &&
+          cap.protocol == 0xF0u && cap.addressing == 0u &&
+          cap.destination == 9u && cap.len == 3u &&
+          memcmp(cap.data, "Hi!", 3u) == 0, "prelude frame");
+    CHECK(cap.link_count == 1 && cap.link_sender == 7u &&
+          cap.link_destination == 9u &&
+          (cap.link_flags & 0xA8u) == 0xA8u &&
+          (cap.link_flags & 0x20u) != 0u &&
+          cap.link_recommended == 195u && cap.link_capability == 0u,
+          "prelude link callback flags %02x rec %u",
+          (unsigned)cap.link_flags, (unsigned)cap.link_recommended);
+}
+
+static void test_reference_identification_fixture(void)
+{
+    rx_capture_t cap;
+    int16_t fixture[27u * M0_OFDM_SYMBOL_SAMPLES];
+    FILE *f = fopen("tests/fixtures/m0_ref_ident192_12k.raw", "rb");
+    size_t got;
+
+    CHECK(f != NULL, "open identification fixture");
+    if (f == NULL) {
+        return;
+    }
+    got = fread(fixture, sizeof(int16_t), 27u * M0_OFDM_SYMBOL_SAMPLES, f);
+    fclose(f);
+    CHECK(got == 27u * M0_OFDM_SYMBOL_SAMPLES,
+          "identification fixture samples %lu", (unsigned long)got);
+    if (got != 27u * M0_OFDM_SYMBOL_SAMPLES) {
+        return;
+    }
+    decode_samples(fixture, (uint32_t)got, &cap);
+    CHECK(cap.count == 0 && cap.link_count == 0 && cap.report_count == 0,
+          "identification produced data/link/report callbacks");
+    CHECK(cap.ident_count == 1 && cap.ident_sender == 8u &&
+          cap.ident_len == 7u &&
+          memcmp(cap.ident_callsign, "M0LTE-1", 7u) == 0 &&
+          cap.ident_capability == 0x0123u,
+          "identification fields count %d sender %u len %u cap %04x",
+          cap.ident_count, (unsigned)cap.ident_sender,
+          (unsigned)cap.ident_len, (unsigned)cap.ident_capability);
+}
+
+static void test_all_formats_roundtrip(void)
+{
+    static const uint8_t formats[7] = { 192u, 193u, 194u, 195u, 196u, 197u, 198u };
+    uint32_t key = 0x12345678ul;
+    uint8_t msg[40];
+    uint16_t i;
+    int fi;
+
+    for (i = 0u; i < sizeof(msg); i++) {
+        msg[i] = (uint8_t)(0x20u + ((i * 7u) % 90u));
+    }
+    for (fi = 0; fi < 7; fi++) {
+        uint8_t fmt = formats[fi];
+        uint8_t maxsym = m0_format_max_symbols(fmt);
+        uint8_t sym;
+        for (sym = 4u; sym <= maxsym; sym = (uint8_t)(sym + 4u)) {
+            uint16_t info = m0_format_info_bits(fmt, sym);
+            uint16_t capacity = (uint16_t)((info - 32u) / 8u);
+            uint16_t dlen;
+            uint32_t n = 0ul;
+            rx_capture_t cap;
+            char tag[64];
+
+            if (capacity < 12u) {
+                continue; /* cannot hold the minimum to-everyone block + datagram */
+            }
+            dlen = (uint16_t)(capacity - 11u);
+            if (dlen > sizeof(msg)) {
+                dlen = sizeof(msg);
+            }
+            if (m0_ofdm_encode_burst_format_ex(fmt, 1u, 0u, 4u, key, 0ul,
+                                               0x55u, NULL, msg, dlen, sym,
+                                               burst, M0_OFDM_BURST_SAMPLES,
+                                               &n) != 0) {
+                CHECK(0, "encode fmt %u sym %u", (unsigned)fmt, (unsigned)sym);
+                continue;
+            }
+            CHECK(n == (uint32_t)(11u + sym) * M0_OFDM_SYMBOL_SAMPLES,
+                  "encode samples fmt %u sym %u: %lu", (unsigned)fmt,
+                  (unsigned)sym, (unsigned long)n);
+            decode_samples(burst, n, &cap);
+            snprintf(tag, sizeof(tag), "fmt %u sym %u", (unsigned)fmt,
+                     (unsigned)sym);
+            CHECK(cap.count == 1, "%s count %d", tag, cap.count);
+            CHECK(cap.count == 1 && cap.from_key == key &&
+                  cap.protocol == 0x55u && cap.addressing == 1u &&
+                  cap.len == dlen && memcmp(cap.data, msg, dlen) == 0,
+                  "%s payload", tag);
+        }
+        {
+            uint32_t n = 0ul;
+            rx_capture_t cap;
+            CHECK(m0_ofdm_encode_burst_format(fmt, 2u, 0u, 5u, key, key,
+                                              0x77u, msg, 4u, burst,
+                                              M0_OFDM_BURST_SAMPLES, &n) == 0,
+                  "auto encode fmt %u", (unsigned)fmt);
+            decode_samples(burst, n, &cap);
+            CHECK(cap.count == 1 && cap.has_for == 1u &&
+                  cap.for_key == key && cap.addressing == 2u &&
+                  cap.len == 4u && memcmp(cap.data, msg, 4u) == 0,
+                  "auto decode fmt %u", (unsigned)fmt);
+        }
+    }
+    CHECK(m0_ofdm_encode_burst_format_ex(191u, 1u, 0u, 0u, key, 0ul, 0u,
+                                         NULL, msg, 4u, 0u, burst,
+                                         M0_OFDM_BURST_SAMPLES, NULL) != 0,
+          "unsupported format rejected");
+    CHECK(m0_tx_prepare_format_sized(NULL, 193u, 1u, 0u, 0u, key, 0ul, 0u,
+                                     msg, 4u, 8u) != 0, "null tx rejected");
+    CHECK(m0_format_rate_bps(192u) == 255u &&
+          m0_format_rate_bps(198u) == 535u, "format rates");
+}
+
+static void test_report_and_prelude_roundtrip(void)
+{
+    uint32_t n = 0ul;
+    rx_capture_t cap;
+    m0_prelude_t pre;
+    uint8_t msg[4] = { 0x48u, 0x69u, 0x21u, 0x00u };
+
+    CHECK(m0_ofdm_encode_report(5u, 6u, 194u, 1u, 1u, 1u, burst,
+                                M0_OFDM_BURST_SAMPLES, &n) == 0,
+          "report encode");
+    CHECK(n == 11ul * M0_OFDM_SYMBOL_SAMPLES, "report samples %lu",
+          (unsigned long)n);
+    decode_samples(burst, n, &cap);
+    CHECK(cap.count == 0 && cap.report_count == 1 &&
+          cap.report_sender == 5u && cap.report_destination == 6u &&
+          cap.report_recommended == 194u && cap.report_failed == 1u &&
+          cap.report_wanted == 1u && cap.report_not_held == 1u,
+          "report roundtrip");
+
+    memset(&pre, 0, sizeof(pre));
+    pre.report_wanted = 1u;
+    pre.has_recommended = 1u;
+    pre.recommended_format = 196u;
+    pre.has_capability = 1u;
+    pre.capability = 0x0123u;
+    pre.failed = 1u;
+    CHECK(m0_ofdm_encode_burst_format_ex(194u, 2u, 9u, 6u, 0x3ccb0a96ul,
+                                         0ul, 0xF0u, &pre, msg, 3u, 0u,
+                                         burst, M0_OFDM_BURST_SAMPLES, &n) == 0,
+          "prelude encode");
+    decode_samples(burst, n, &cap);
+    CHECK(cap.count == 1 && cap.destination == 9u &&
+          cap.addressing == 0u && cap.len == 3u &&
+          memcmp(cap.data, msg, 3u) == 0, "prelude frame");
+    CHECK(cap.link_count == 1 && cap.link_flags == 0xF8u &&
+          cap.link_recommended == 196u && cap.link_capability == 0x0123u &&
+          cap.link_sender == 2u && cap.link_destination == 9u,
+          "prelude callback flags %02x rec %u cap %04x",
+          (unsigned)cap.link_flags, (unsigned)cap.link_recommended,
+          (unsigned)cap.link_capability);
+
+    /* Capability word costs two more payload bytes; 27 bytes fits the
+     * default to-one layout exactly but not with the extra word. */
+    memset(msg, 0x5A, sizeof(msg));
+    CHECK(m0_tx_prepare_ex(NULL, 192u, 1u, 9u, 0u, 0x12345678ul, 0ul, 0x44u,
+                           NULL, msg, 27u, 32u) != 0, "null prelude tx rejected");
+    {
+        m0_tx_t tx;
+        CHECK(m0_tx_prepare_ex(&tx, 192u, 1u, 9u, 0u, 0x12345678ul, 0ul,
+                               0x44u, &pre, msg, 25u, 32u) == 0,
+              "25-byte prelude burst fits with cap");
+        CHECK(m0_tx_prepare_ex(&tx, 192u, 1u, 9u, 0u, 0x12345678ul, 0ul,
+                               0x44u, &pre, msg, 26u, 32u) != 0,
+              "26-byte prelude burst overflows with cap");
+        CHECK(m0_tx_prepare_ex(&tx, 192u, 1u, 9u, 0u, 0x12345678ul, 0ul,
+                               0x44u, NULL, msg, 27u, 32u) == 0,
+              "27-byte base prelude burst fits");
+    }
+}
+
 int main(void)
 {
     test_reference_vectors();
@@ -441,6 +788,12 @@ int main(void)
     test_reference_cfo_fixture();
     test_variable_sizes();
     test_limits();
+    test_reference_multiformat_fixtures();
+    test_reference_report_fixture();
+    test_reference_prelude_fixture();
+    test_reference_identification_fixture();
+    test_all_formats_roundtrip();
+    test_report_and_prelude_roundtrip();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

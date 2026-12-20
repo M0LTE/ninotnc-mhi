@@ -26,7 +26,7 @@ internal `APP_MODE` 1 and 3 are the C4FSK modes, and OFDM uses 192):
 | mode 9 | 0.4.0 | 600 bit/s QPSK, 300 baud, 1500 Hz | opaque datagram; protocol 0 AX.25 frame, non-zero wrapped | IL2P+CRC, QPSK |
 | mode 10 | 0.4.0 | 1200 bit/s BPSK, 1200 baud, 1500 Hz | opaque datagram; protocol 0 AX.25 frame, non-zero wrapped | IL2P+CRC, BPSK |
 | mode 11 | 0.4.0 | 2400 bit/s QPSK, 1200 baud, 1500 Hz | opaque datagram; protocol 0 AX.25 frame, non-zero wrapped | IL2P+CRC, QPSK |
-| OFDM (experimental) | 0.6.0 | format 192, 56 BPSK carriers, 4-32 symbol payloads | opaque datagram and protocol carried natively | M0LTE.OfdmFm format 192 |
+| OFDM (experimental) | 0.6.0 | fixed host TX format 192; bounded codec formats 192-198 (56 carriers, BPSK/QPSK, Z=16 caps) | opaque datagram and protocol carried natively | M0LTE.OfdmFm bounded formats 192-198; fixed 192 TX |
 
 Modes 1/3 C4FSK waveform and fixed-point engines are in
 `docs/mode-1-3.md`; mode 5/9 waveform, IL2P+CRC and fixed-point QPSK
@@ -474,7 +474,7 @@ and airtime use it.
 | `firmware/src/modem/afsk.c/.h` | AFSK modulator, quadrature demodulator, sine table |
 | `firmware/src/modem/kiss.c/.h` | legacy KISS codec retained for host tests only |
 | `firmware/src/modem/il2p.c/.h` | portable IL2P+CRC encoder/decoder, RS, scrambler, Hamming trailer, streaming deframer |
-| `firmware/src/modem/ofdm.c/.h`, `ofdm_tables.inc`, `m0_ofdm.c/.h`, `m0_*.inc` | fixed-point 512-point Q15 FFT plus M0LTE.OfdmFm format 192 OFDM-FM codec (56 BPSK carriers, 4-32 symbol payloads, header and payload LDPC, interleaver, scrambler, CRC, carrier-offset tracking, streaming variable-length transmitter and receiver); integrated in the experimental `MODE=ofdm` v0.6.0 image |
+| `firmware/src/modem/ofdm.c/.h`, `ofdm_tables.inc`, `m0_ofdm.c/.h`, `m0_format_table.inc`, `m0_header_*.inc`, `m0_payload_base_tables.inc` | fixed-point 512-point Q15 FFT plus M0LTE.OfdmFm bounded formats 192-198 OFDM-FM codec (56 carriers; BPSK 192-197, QPSK 198; Z=16 symbol caps 32/28/24/24/20/16/16; runtime shortening, info-position and interleaver/permutation generation from the shared LDPC base tables; header/payload LDPC, scrambler, CRC, carrier-offset tracking, streaming TX/RX, report/prelude/identification callbacks); integrated in the experimental `MODE=ofdm` v0.6.0 image with fixed format 192 host TX |
 | `firmware/src/modem/c4fsk_tx.c/.h`, `c4fsk_tables.inc` | fixed-point C4FSK TX modulator for modes 3 and 1, 57-tap shaping tables |
 | `firmware/src/modem/c4fsk_rx.c/.h` | fixed-point C4FSK RX for modes 3 and 1, energy gate, envelope tracker, NLMS equaliser and IL2P integration |
 | `firmware/src/modem/qpsk_tx.c/.h`, `qpsk_tx_tables.inc` | fixed-point QPSK TX modulator for modes 5, 9 and 11, RRC and carrier tables |

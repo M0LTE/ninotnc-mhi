@@ -1,17 +1,24 @@
 /*
- * M0LTE.OfdmFm-compatible fixed-format 192 OFDM-FM codec.
+ * M0LTE.OfdmFm-compatible bounded multi-format OFDM-FM codec.
  *
- * Fixed standard format 192 (band 6, rung 0): 1500 Hz top, 56 carriers,
- * BPSK payload, rate 0.2, UpTo1500Hz opening (6 training plus 3 header
+ * Bounded subset of standard formats 192..198 (band 6, rungs 0..6):
+ * 1500 Hz top, 56 carriers, UpTo1500Hz opening (6 training plus 3 header
  * symbols, QPSK), 528-sample symbols at 12 kHz (equivalent to 2112 at
- * 48 kHz), payload bursts of 4 to 32 symbols in steps of four (up to 40
- * payload bytes before framing overhead; up to 352 info bits, Z=16).
- * Header CRC-16 0x1021 and LDPC header code; payload scrambler seed,
- * CRC-32 0x04C11DB7, M0LTE link QC-LDPC block (Z=16), Fisher-Yates
- * interleaver.
+ * 48 kHz). Formats 192..197 use BPSK payload, format 198 uses QPSK.
+ * Payload bursts are 4 to the format's Z=16 maximum symbols in steps of
+ * four (format 192 up to 32 symbols; shorter caps for higher code rates),
+ * at most 44 payload bytes and 384 info bits. Header CRC-16 0x1021 and
+ * LDPC header code; payload scrambler seed, CRC-32 0x04C11DB7, M0LTE
+ * link QC-LDPC block (Z=16), Fisher-Yates interleaver.
  *
- * Transmit state is a codeword plus packed header bits (about 1.9 KB);
- * symbols are rendered on demand so firmware can stream them.
+ * Payload shortening, info positions, row count and the interleaver/code
+ * permutation are generated at run time from the reference InfoBits table
+ * and the shared Z=16 LDPC base tables, so the bounded multi-format codec
+ * adds no large per-format tables. Reports (kind 1), data preludes with
+ * recommendation/capability flags and the report/query flags are supported.
+ *
+ * Transmit state is a codeword plus packed header bits and the generated
+ * permutation; symbols are rendered on demand so firmware can stream them.
  */
 #ifndef HELLO_M0_OFDM_H
 #define HELLO_M0_OFDM_H
@@ -23,8 +30,10 @@
 #define M0_OFDM_FORMAT 192u
 #define M0_OFDM_MIN_PAYLOAD_SYMBOLS 4u
 #define M0_OFDM_MAX_PAYLOAD_SYMBOLS 32u
-#define M0_OFDM_PAYLOAD_BYTES 40u
+#define M0_OFDM_PAYLOAD_BYTES 44u
 #define M0_OFDM_MAX_DATAGRAM 29u
+#define M0_OFDM_MAX_INFO_BITS 384u
+#define M0_OFDM_MAX_CODED_BITS 1792u
 #define M0_OFDM_LEAD_SYMBOLS 2u
 #define M0_OFDM_TRAINING_SYMBOLS 6u
 #define M0_OFDM_HEADER_SYMBOLS 3u
@@ -35,24 +44,67 @@
 #define M0_OFDM_BURST_SAMPLES M0_OFDM_MAX_BURST_SAMPLES
 #define M0_OFDM_CW_BITS 1856u
 #define M0_OFDM_HEADER_PACKED_BYTES 42u
+#define M0_OFDM_PAYLOAD_KB 24u
+
+typedef struct {
+    uint8_t report_wanted;
+    uint8_t has_recommended;
+    uint8_t recommended_format;
+    uint8_t has_capability;
+    uint16_t capability;
+    uint8_t failed;
+    uint8_t pad;
+} m0_prelude_t;
 
 typedef struct {
     uint8_t cw[M0_OFDM_CW_BITS];
     uint8_t header_coded[M0_OFDM_HEADER_PACKED_BYTES];
     uint8_t payload_symbols;
+    uint8_t format;
+    uint8_t constellation_bits;
+    uint8_t kind;
+    uint16_t info_bits;
+    uint16_t coded_bits;
+    uint8_t rows;
+    uint8_t pad;
     int16_t fft_re[512];
     int16_t fft_im[512];
+    uint16_t perm[M0_OFDM_MAX_CODED_BITS];
 } m0_tx_t;
 
+/* Format metadata for the bounded 192..198 subset. */
+uint8_t m0_format_supported(uint8_t format);
+uint8_t m0_format_max_symbols(uint8_t format);
+uint8_t m0_format_constellation_bits(uint8_t format);
+uint16_t m0_format_info_bits(uint8_t format, uint8_t payload_symbols);
+uint16_t m0_format_rate_bps(uint8_t format);
+
 /* Prepares one data burst in tx using the shortest payload size from 4 to
- * 32 symbols that fits the payload. sender and destination are 6-bit M0LTE
- * station numbers (destination 0 is everyone); burst_number is 0..15.
- * from_key is the sender's link address key; to_key is included as a For
- * item when destination is 0 and to_key is nonzero. When destination is
- * nonzero the payload is a prelude plus extension block rather than a
- * to-everyone leading block. Returns 0, or negative when the datagram does
- * not fit. m0_tx_prepare_sized selects an explicit payload symbol count
- * (4..32, multiple of four). */
+ * the format's Z=16 maximum (multiple of four) that fits. sender and
+ * destination are 6-bit M0LTE station numbers (destination 0 is everyone);
+ * burst_number is 0..15. from_key is the sender's link address key; to_key
+ * is included as a For item when destination is 0 and to_key is nonzero.
+ * When destination is nonzero the payload is a prelude plus extension block
+ * rather than a to-everyone leading block. prelude may be NULL for the
+ * original flags (extension block, no recommendation/capability/report
+ * request); it is ignored for destination 0. payload_symbols in the _ex
+ * form selects an explicit size when nonzero, otherwise the shortest fit.
+ * Returns 0, or negative when the datagram does not fit. */
+int m0_tx_prepare_ex(m0_tx_t *tx, uint8_t format, uint8_t sender,
+                     uint8_t destination, uint8_t burst_number,
+                     uint32_t from_key, uint32_t to_key, uint8_t protocol,
+                     const m0_prelude_t *prelude, const uint8_t *datagram,
+                     uint16_t datagram_len, uint8_t payload_symbols);
+int m0_tx_prepare_format(m0_tx_t *tx, uint8_t format, uint8_t sender,
+                         uint8_t destination, uint8_t burst_number,
+                         uint32_t from_key, uint32_t to_key, uint8_t protocol,
+                         const uint8_t *datagram, uint16_t datagram_len);
+int m0_tx_prepare_format_sized(m0_tx_t *tx, uint8_t format, uint8_t sender,
+                               uint8_t destination, uint8_t burst_number,
+                               uint32_t from_key, uint32_t to_key,
+                               uint8_t protocol, const uint8_t *datagram,
+                               uint16_t datagram_len,
+                               uint8_t payload_symbols);
 int m0_tx_prepare(m0_tx_t *tx, uint8_t sender, uint8_t destination,
                   uint8_t burst_number, uint32_t from_key, uint32_t to_key,
                   uint8_t protocol, const uint8_t *datagram,
@@ -62,6 +114,13 @@ int m0_tx_prepare_sized(m0_tx_t *tx, uint8_t sender, uint8_t destination,
                         uint32_t to_key, uint8_t protocol,
                         const uint8_t *datagram, uint16_t datagram_len,
                         uint8_t payload_symbols);
+
+/* Prepares a header-only report burst (kind 1, no payload) recommending a
+ * format to destination. failed, report_wanted (query) and not_held map to
+ * the burst-number bits defined by M0LTE.OfdmFm. */
+int m0_tx_prepare_report(m0_tx_t *tx, uint8_t sender, uint8_t destination,
+                         uint8_t recommended_format, uint8_t failed,
+                         uint8_t report_wanted, uint8_t not_held);
 
 /* Renders one symbol of a prepared burst into 528 12 kHz int16 samples.
  * Symbols 0 and 1 are the silent lead-in; symbols 2..7 are the six QPSK
@@ -86,9 +145,33 @@ int m0_ofdm_encode_burst_sized(uint8_t sender, uint8_t destination,
                                uint8_t payload_symbols,
                                int16_t *out_samples, uint32_t capacity_samples,
                                uint32_t *out_samples_count);
+int m0_ofdm_encode_burst_format(uint8_t format, uint8_t sender,
+                                uint8_t destination, uint8_t burst_number,
+                                uint32_t from_key, uint32_t to_key,
+                                uint8_t protocol, const uint8_t *datagram,
+                                uint16_t datagram_len, int16_t *out_samples,
+                                uint32_t capacity_samples,
+                                uint32_t *out_samples_count);
+int m0_ofdm_encode_burst_format_ex(uint8_t format, uint8_t sender,
+                                   uint8_t destination, uint8_t burst_number,
+                                   uint32_t from_key, uint32_t to_key,
+                                   uint8_t protocol,
+                                   const m0_prelude_t *prelude,
+                                   const uint8_t *datagram,
+                                   uint16_t datagram_len,
+                                   uint8_t payload_symbols,
+                                   int16_t *out_samples,
+                                   uint32_t capacity_samples,
+                                   uint32_t *out_samples_count);
+int m0_ofdm_encode_report(uint8_t sender, uint8_t destination,
+                          uint8_t recommended_format, uint8_t failed,
+                          uint8_t report_wanted, uint8_t not_held,
+                          int16_t *out_samples, uint32_t capacity_samples,
+                          uint32_t *out_samples_count);
 
 
-/* Streaming receiver for fixed format 192 data bursts (4 to 32 payload symbols). */
+/* Streaming receiver for formats 192..198 data bursts within the bounded
+ * Z=16 symbol limits, plus report headers. */
 #define M0_OFDM_RX_RING_SAMPLES (M0_OFDM_SYMBOL_SAMPLES + 2u)
 #define M0_OFDM_PAYLOAD_Z 16u
 #define M0_OFDM_PAYLOAD_EDGES 483u
@@ -98,6 +181,18 @@ typedef void (*m0_rx_frame_cb_t)(void *user, uint32_t from_key,
                                  uint8_t protocol, uint8_t addressing,
                                  uint8_t destination,
                                  const uint8_t *datagram, uint16_t len);
+typedef void (*m0_rx_report_cb_t)(void *user, uint8_t sender,
+                                  uint8_t destination,
+                                  uint8_t recommended_format, uint8_t failed,
+                                  uint8_t report_wanted, uint8_t not_held);
+typedef void (*m0_rx_link_cb_t)(void *user, uint8_t sender,
+                                uint8_t destination, uint8_t flags,
+                                uint8_t recommended_format,
+                                uint16_t capability);
+typedef void (*m0_rx_identification_cb_t)(void *user, uint8_t sender,
+                                          const uint8_t *callsign,
+                                          uint8_t callsign_len,
+                                          uint16_t capability);
 
 typedef struct {
     int16_t ring[M0_OFDM_RX_RING_SAMPLES];
@@ -116,10 +211,14 @@ typedef struct {
             int16_t h_im[OFDM_CARRIERS];
             int16_t train_re[6][OFDM_CARRIERS];
             int16_t train_im[6][OFDM_CARRIERS];
+            uint16_t perm[M0_OFDM_MAX_CODED_BITS];
         } demod;
         int8_t chk[M0_OFDM_PAYLOAD_EDGES * M0_OFDM_PAYLOAD_Z];
     } u;
     m0_rx_frame_cb_t callback;
+    m0_rx_report_cb_t report_callback;
+    m0_rx_link_cb_t link_callback;
+    m0_rx_identification_cb_t identification_callback;
     void *user;
     uint16_t ring_pos;
     uint16_t filled;
@@ -136,9 +235,16 @@ typedef struct {
     uint8_t destination;
     uint8_t burst_number;
     uint8_t payload_symbols;
+    uint8_t format;
+    uint8_t kind;
+    uint8_t short_per[M0_OFDM_PAYLOAD_KB];
 } m0_rx_t;
 
 void m0_rx_init(m0_rx_t *rx, m0_rx_frame_cb_t callback, void *user);
+void m0_rx_set_report_callback(m0_rx_t *rx, m0_rx_report_cb_t callback);
+void m0_rx_set_link_callback(m0_rx_t *rx, m0_rx_link_cb_t callback);
+void m0_rx_set_identification_callback(m0_rx_t *rx,
+                                       m0_rx_identification_cb_t callback);
 void m0_rx_push_sample(m0_rx_t *rx, int16_t sample);
 
 /* Accessors for host tests. */

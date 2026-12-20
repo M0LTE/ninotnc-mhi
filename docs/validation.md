@@ -17,10 +17,11 @@ PSK engines and the single-mode images. Technical details are in `docs/design.md
   +/-1000 and +/-500 ppm clock error, noise, long frames, two-burst reset,
   pdn-generated 57.6 kHz fixtures and state size), `tests/test_il2p.c` (5336
   checks against IL2P v0.6/M0LTE vectors and error cases),
-  `tests/test_ofdm.c` (624 checks for the M0LTE format 192 codec,
-  variable 4-32 symbol bursts, 5 Hz carrier-offset fixture, reference bit
-  vectors, streaming receiver, reference and bench-capture waveform
-  fixtures and limits), `tests/test_qpsk_tx.c` (168204 checks),
+  `tests/test_ofdm.c` (767 checks for the M0LTE bounded formats 192-198
+  codec, variable symbol bursts, format/report/prelude/identification
+  reference fixtures, 5 Hz carrier-offset fixture, reference bit vectors,
+  streaming receiver, reference and bench-capture waveform fixtures and
+  limits), `tests/test_qpsk_tx.c` (168204 checks),
   `tests/test_bpsk_tx.c` (288685 checks) and `tests/test_qpsk_rx.c`
   (1662 checks across QPSK modes 5/9/11 and BPSK modes 8/10, including
   a weak-tone lead regression test).
@@ -203,13 +204,15 @@ Prebuilt images (byte-identical to the `make` outputs):
 | `prebuilt/N9600A-mode9-v0.4.0.hex` | 6181 | 84480 | `ef8dbf82254091bbb6ece13013e29863b8e0a7764d8bc8082fffdab20a10e594` |
 | `prebuilt/N9600A-mode10-v0.4.0.hex` | 5416 | 72244 | `1cb950d3fdadd68a37751771a18b2bf91cc7e1cd15995ea92017f59df29f1525` |
 | `prebuilt/N9600A-mode11-v0.4.0.hex` | 6180 | 84460 | `f326aea828b779613fb20a394e9671728f83d42be67bd16aad12a98f32c1ad2c` |
-| `prebuilt/N9600A-ofdm-v0.6.0.hex` | 7360 | 103344 | `186f227cfdca4babee47bb2f48233b625d0094055ec639b43566d3dddb1317bf` |
+| `prebuilt/N9600A-ofdm-v0.6.0.hex` | 4855 | 63272 | `13516aefbbbb9a95f4ae6d244c13ee2583e9d3cf469bc7023547b6473b349e38` |
 
 The C4FSK images are 42104 application bytes, XC16 reports 31095 bytes
 program memory, 19694 bytes static data and 8978 bytes stack headroom.
-The PSK and OFDM image hashes are unchanged from the earlier bench
-session; the C4FSK sync word is a build-time IL2P override, leaving the
-PSK images byte-identical to their earlier builds.
+The PSK image hashes are unchanged from the earlier bench session; the
+C4FSK sync word is a build-time IL2P override, leaving the PSK images
+byte-identical to their earlier builds. The OFDM image was rebuilt for
+the bounded 192-198 codec: 46971 bytes program memory, 23674 bytes static
+data and 4998 bytes stack headroom.
 
 ### Flashing
 
@@ -360,13 +363,68 @@ header symbols, 32 payload symbols):
   +/-5.7 Hz) and +/-500 ppm sample-clock error; wider tracking and the
   notch remain open.
 
+### OFDM-FM bounded formats 192-198 and report/prelude validation
+
+The OFDM mode layer was extended from fixed format 192 to the bounded
+Z=16 subset of standard formats 192-198 (same 56 carriers and
+`UpTo1500Hz` opening; formats 192-197 BPSK, 198 QPSK). The reference
+`InfoBits` values are stored in a 40-entry table; shortening positions,
+information positions, check-row count and the Fisher-Yates/LDPC
+permutation are generated at run time from the shared Z=16 base tables.
+The generated shortening, info-position and transmit-permutation arrays
+match the previous committed format 192 tables byte for byte for all
+eight sizes, and the previous format 192 tests, bit vectors and fixtures
+still pass unchanged. Per-format maximum payload symbols keep all data
+within one Z=16 block: 32 (192), 28 (193), 24 (194, 195), 20 (196), 16
+(197, 198). Maximum payload room is 44 bytes (format 195, 24 symbols).
+
+Host validation on 2026-12-20:
+
+- Exhaustive valid-size roundtrips in `tests/test_ofdm.c` for every
+  format and symbol count whose capacity holds the minimum to-everyone
+  frame, plus auto-size and For-item cases for all seven formats (763
+  checks before adding identification; 767 now). Invalid formats and
+  oversized symbol counts are rejected.
+- Reference-rendered 12 kHz fixtures generated with `M0LTE.OfdmFm` were
+  committed and decoded by the firmware receiver: format 193 12 symbols
+  (`m0_ref_fmt193_12k.raw`, `Hi!` from key `12345678`, protocol `0x33`),
+  format 198 QPSK 8 symbols (`m0_ref_fmt198_8_12k.raw`, `QPSK` from key
+  `01020304`, protocol `0xCC`), a report header (`m0_ref_report194_12k.raw`,
+  sender 5, destination 6, recommended 194, failed/query/not-held set),
+  a to-one data burst with prelude (`m0_ref_prelude194_12k.raw`, sender 7,
+  destination 9, report wanted, recommendation 195, `Hi!` from key
+  `3ccb0a96`), and an identification burst (`m0_ref_ident192_12k.raw`,
+  sender 8, callsign `M0LTE-1`, capability `0x0123`).
+- The C packet encoder was decoded by the `M0LTE.OfdmFm` reference
+  `BurstFinder`/`HeaderReader`/`PayloadReceiver` for every format 192-198
+  (10-byte datagram `Hello OFDM`, all blocks satisfied, CRC check passed,
+  From/protocol/datagram correct), and for a format 194 prelude burst
+  (report wanted, recommendation 196, capability `0x0123`, protocol
+  `0xF0`) and a format 194 report burst (recommended 194, failed, query
+  and not-held flags all set). The C encoder was run at 12 kHz and
+  band-limited resampled 4x for the 48 kHz reference decoder.
+- The rebuilt OFDM v0.6.0 image (4855 hex lines, 63272 application bytes,
+  SHA-256 `13516aefbbbb9a95f4ae6d244c13ee2583e9d3cf469bc7023547b6473b349e38`)
+  was flashed on `pi@radio3` through the native path. `status` still
+  reports 19 metadata items with the fixed format 192 host TX description,
+  capabilities `0x0000070e` and mode number 0. The capture-only microphone
+  rig recorded the same 23-byte `QSO` For burst (airtime 108979 ticks) and
+  two back-to-back Everyone bursts (12 and 18 bytes, airtime 78566 and
+  88703 ticks); the rebuilt firmware receiver decoded all three frames and
+  their protocol/address fields from the capture. Report and
+  identification callbacks are in the codec only; the host interface still
+  advertises `Adaptive=false` and does not emit path-report events, and
+  station-number negotiation/lone-report scheduling remains unimplemented.
+
 ### OFDM-FM v0.6.0 image
 
-The fixed format 192 single-mode image was built (`MODE=ofdm`, 7360 hex
-lines, 103344 application bytes in the hex, 77025 bytes program memory,
-23642 bytes static data and 5030 bytes stack headroom per the linker map)
-and flashed on `pi@radio3` from v0.5.0 through the web flasher core and
-stock bootloader:
+The single-mode image (format 192 host TX, bounded formats 192-198 codec)
+was built (`MODE=ofdm`, 4855 hex lines, 63272 application bytes in the
+hex, 46971 bytes program memory, 23674 bytes static data and 4998 bytes
+stack headroom per the linker map) and flashed on `pi@radio3` from
+v0.5.0 through the web flasher core and stock bootloader; the earlier
+pre-multiformat build of the same version had 7360 hex lines and 77025
+bytes program memory:
 
 - `info` returned firmware 0.6.0, max datagram 23 bytes, capabilities
   `0x0000070e` and protocol features `0x00000007`.
@@ -390,8 +448,9 @@ stock bootloader:
   below). Hardware audio injection/ADC receive, bidirectional loopback,
   calibrated level measurements and over-air tests with `M0LTE.OfdmFm`
   remain pending a bidirectional audio interface. Payload bursts are
-limited to 4-32 symbols (one Z=16 LDPC block) by the stock RAM budget;
-longer M0LTE format 192 bursts are not decoded yet.
+limited to the bounded Z=16 format/symbol caps by the stock RAM budget
+(format 192 up to 32 symbols; shorter caps for formats 193-198); longer
+or multi-block M0LTE bursts are not decoded yet.
 
 The earlier v0.5.0 custom-format prototype (IL2P+CRC payload, two repeated
 header symbols) was flashed and exercised before this format; it was
@@ -536,8 +595,9 @@ used for the 57.6 kHz host WAVs above.
 - The board was restored to `N9600A-ofdm-v0.6.0.hex` after the earlier
   mode 5/9 captures and answered `info` as firmware 0.6.0; it ran the
   mode 8/10/11 v0.4.0 images for their captures, then the final C4FSK
-  mode 1 and mode 3 v0.4.0 images, and was left running mode 3 v0.4.0
-  after the final checks.
+  mode 1 and mode 3 v0.4.0 images, and was finally reflashed with the
+  rebuilt OFDM v0.6.0 bounded 192-198 codec image and the capture check
+  above passed; it was left running that OFDM image.
 
 ## Web flasher validation
 

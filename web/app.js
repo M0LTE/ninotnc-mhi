@@ -54,7 +54,7 @@ const IMAGES = {
   ofdm: {
     url: "firmware/N9600A-ofdm-v0.6.0.hex",
     name: "NinoTNC OFDM-FM format 192, MHI v0.6.0",
-    note: "M0LTE.OfdmFm-compatible fixed format 192, 4 to 32-symbol bursts; experimental.",
+    note: "M0LTE.OfdmFm-compatible fixed format 192 host TX, bounded 192-198 codec with report/prelude/identification support; experimental.",
   },
 };
 
