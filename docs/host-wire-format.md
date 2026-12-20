@@ -53,8 +53,9 @@ modem to host.
   progress is aborted without an event, and the modem then sends
   `HELLO_ACK`.
 - Reliable messages in each direction use stop-and-wait with 16-bit
-  sequence numbers starting at 1, wrapping after 65535. The receiver keeps
-  `expected_seq` and `last_acked_seq`.
+  sequence numbers starting at 1, wrapping from 65535 back to 1 and
+  skipping 0 (which is reserved for unsequenced messages). The receiver
+  keeps `expected_seq` and `last_acked_seq`.
   - A frame with `seq == expected_seq` is accepted, delivered/answered,
     `last_acked_seq = seq`, `expected_seq = seq + 1`, and a `MSG_ACK` with
     `ack = seq` is sent immediately.
@@ -66,15 +67,20 @@ modem to host.
   encoded frame. A new reliable frame is sent only after the previous one
   is acknowledged. `MSG_ACK` itself is not acknowledged.
 - The modem sends at most one reliable message at a time and holds further
-  responses/events in a FIFO queue. It never silently drops an accepted
-  datagram's outcome; if its event queue is full it stops accepting new
-  `SEND` requests (`SendResult.QueueFull`) and defers processing received
-  frames rather than losing an outcome.
+  responses/events in a FIFO queue. It reserves room for every accepted
+  datagram's eventual `TRANSMITTED`/`DROPPED` outcome, and defers
+  processing a new reliable host request (no transport ACK, so the host
+  retransmits) when the event queue lacks headroom for its response. It
+  therefore never silently loses an accepted datagram's outcome or a
+  reliable request's response.
+- Receivers tolerate repeated `0x00` delimiters between frames; a single
+  `0x00` starts a frame and the next `0x00` after a non-empty COBS payload
+  ends it.
 - **Heartbeat and lease:** the host sends `PING` at least every 1000 ms
   when otherwise idle. The modem sends `PONG`. Any valid frame from the
   host resets the lease timer. If 5000 ms pass with no valid host frame,
   the modem treats the host as gone, drops queued datagrams without
-  events, aborts an unkeyed transmission, and clears the session. A new
+  events, aborts any transmission in progress, and clears the session. A new
   `HELLO` starts again.
 - `MSG_CLOSE` is a reliable host request. On acceptance the modem drops
   every queued datagram with `DROPPED(LinkClosed)`, emits `CLOSED`, and
@@ -306,8 +312,8 @@ and ReceivingBracket are false.
   the first time `SEND` is accepted for it. `SNAPSHOT` returns those entries
   in first-sent order. Up to 8 addresses are remembered; further new
   addresses get `QueueFull`.
-- Queue: four datagram slots shared by all destinations, bounded by count
-  rather than estimated airtime. Accepted datagrams end in exactly one
+- Queue: four queued datagram slots shared by all destinations (plus the
+  burst currently on air), bounded by count rather than estimated airtime. Accepted datagrams end in exactly one
   `TRANSMITTED` or `DROPPED`. `CANCEL` removes queued datagrams and emits
   `DROPPED(Cancelled)` in queue order. Accepting the fourth datagram raises
   `CONGESTION(writable=false)` for its destination; sends arriving while

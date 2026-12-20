@@ -45,6 +45,10 @@ int16_t hdlc_encode(const uint8_t *frame, uint16_t frame_len,
 /* Initialise the decoder with a destination buffer. */
 void hdlc_rx_init(hdlc_rx_t *rx, uint8_t *buf, uint16_t cap);
 
+/* Switch the destination buffer while preserving frame/flag state. Used
+ * after a completed frame so a shared closing/opening flag is not lost. */
+void hdlc_rx_rebind(hdlc_rx_t *rx, uint8_t *buf, uint16_t cap);
+
 /* Feed one HDLC data bit (after NRZI decoding). Returns 1 when a flag
  * closed a frame that contained at least one complete byte. The bytes are
  * in rx->buf[0..rx->frame_len), and rx->frame_len is set. The caller should

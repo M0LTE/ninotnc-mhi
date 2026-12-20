@@ -45,6 +45,8 @@
 
 /* Native host buffers and queue limits. */
 #define EVT_RING_SIZE 4096u
+#define OUTCOME_RESERVE_BYTES 66u
+#define REQUEST_HEADROOM_BYTES 600u
 #define MAX_ADDRESSES 8u
 #define MAX_QUEUE 4u
 #define ACK_TIMEOUT_MS 400u
@@ -124,7 +126,7 @@ static volatile uint16_t g_rx_len[RX_SLOTS];
 static uint8_t g_rx_active;
 static afsk_demod_t g_demod;
 static hdlc_rx_t g_hdlc;
-static volatile int32_t g_demod_energy;
+static volatile uint16_t g_demod_energy;
 
 /* LEDs and time. */
 static uint16_t g_pkt_led_until;
@@ -174,6 +176,7 @@ static uint8_t g_event_payload[600];
 static uint8_t g_evt_ring[EVT_RING_SIZE];
 static uint16_t g_evt_head;
 static uint16_t g_evt_tail;
+static uint16_t g_outcome_reserve;
 
 /* Identity (persists across sessions until reboot). */
 static uint8_t g_has_identity;
@@ -207,7 +210,7 @@ typedef struct {
     uint8_t priority;
     uint8_t addr_idx;      /* 0..7 table, ADDR_IDX_EVERYONE */
     uint32_t tag;
-    uint16_t order;
+    uint32_t order;
     uint16_t len;
     uint8_t data[AX25_MAX_PAYLOAD + 2u]; /* FCS appended at kickoff */
 } txq_entry_t;
@@ -221,7 +224,7 @@ typedef struct {
 } tx_active_t;
 
 static txq_entry_t g_txq[MAX_QUEUE];
-static uint16_t g_queue_order;
+static uint32_t g_queue_order;
 static tx_active_t g_tx_active;
 static uint32_t g_burst_counter;
 
@@ -266,6 +269,18 @@ static uint8_t utx_write(const uint8_t *data, uint16_t len)
         g_utx_head = next;
     }
     if (!IEC0bits.U1TXIE) {
+        /* Prime the UART if TXREG is empty. U1TXIF was cleared when the
+         * previous transmission finished and does not set itself again
+         * until a character is written, so an interrupt-only start can
+         * leave the ring stalled. */
+        IFS0bits.U1TXIF = 0;
+        if (!U1STAbits.UTXBF && g_utx_tail != g_utx_head) {
+            U1TXREG = g_utx[g_utx_tail];
+            g_utx_tail++;
+            if (g_utx_tail >= UTX_RING_SIZE) {
+                g_utx_tail = 0u;
+            }
+        }
         IEC0bits.U1TXIE = 1;
     }
     return 1u;
@@ -315,12 +330,18 @@ static uint16_t evt_free(void)
     return (uint16_t)(EVT_RING_SIZE - 1u - evt_used());
 }
 
-static uint8_t evt_put(uint8_t type, const uint8_t *payload, uint16_t len)
+static uint8_t evt_put_checked(uint8_t type, const uint8_t *payload,
+                               uint16_t len, uint8_t outcome)
 {
     uint16_t need = (uint16_t)(3u + len);
+    uint16_t free_bytes = evt_free();
     uint16_t i;
 
-    if (need > evt_free()) {
+    if (outcome) {
+        if (need > free_bytes) {
+            return 0u;
+        }
+    } else if ((uint32_t)need + (uint32_t)g_outcome_reserve > (uint32_t)free_bytes) {
         return 0u;
     }
     g_evt_ring[g_evt_head] = type;
@@ -346,6 +367,26 @@ static uint8_t evt_put(uint8_t type, const uint8_t *payload, uint16_t len)
         }
     }
     return 1u;
+}
+
+static uint8_t evt_put(uint8_t type, const uint8_t *payload, uint16_t len)
+{
+    return evt_put_checked(type, payload, len, 0u);
+}
+
+static uint8_t evt_put_outcome(uint8_t type, const uint8_t *payload,
+                               uint16_t len)
+{
+    return evt_put_checked(type, payload, len, 1u);
+}
+
+static void outcome_release(void)
+{
+    if (g_outcome_reserve >= OUTCOME_RESERVE_BYTES) {
+        g_outcome_reserve = (uint16_t)(g_outcome_reserve - OUTCOME_RESERVE_BYTES);
+    } else {
+        g_outcome_reserve = 0u;
+    }
 }
 
 static uint8_t evt_peek_size(uint8_t *type, uint16_t *len)
@@ -592,7 +633,11 @@ static uint8_t emit_dropped(uint32_t tag, uint8_t reason)
     uint16_t p = 0u;
     put32(g_event_payload, &p, tag);
     put8(g_event_payload, &p, reason);
-    return evt_put(MSG_DROPPED, g_event_payload, p);
+    if (!evt_put_outcome(MSG_DROPPED, g_event_payload, p)) {
+        return 0u;
+    }
+    outcome_release();
+    return 1u;
 }
 
 static uint8_t emit_transmitted(void)
@@ -610,7 +655,11 @@ static uint8_t emit_transmitted(void)
     put32(g_event_payload, &p, APP_RATE_BPS);
     put64(g_event_payload, &p, end);
     put64(g_event_payload, &p, air);
-    return evt_put(MSG_TRANSMITTED, g_event_payload, p);
+    if (!evt_put_outcome(MSG_TRANSMITTED, g_event_payload, p)) {
+        return 0u;
+    }
+    outcome_release();
+    return 1u;
 }
 
 static uint8_t emit_link_state_idx(uint8_t addr_idx)
@@ -629,17 +678,17 @@ static uint8_t emit_link_state_idx(uint8_t addr_idx)
     return evt_put(MSG_LINK_STATE, g_event_payload, p);
 }
 
-static void emit_channel_busy(uint8_t busy)
+static uint8_t emit_channel_busy(uint8_t busy)
 {
-    (void)evt_put(MSG_CHANNEL_BUSY, &busy, 1u);
+    return evt_put(MSG_CHANNEL_BUSY, &busy, 1u);
 }
 
-static void emit_congestion(uint8_t addr_idx, uint8_t writable)
+static uint8_t emit_congestion(uint8_t addr_idx, uint8_t writable)
 {
     uint16_t p = 0u;
     p = (uint16_t)(p + addr_encode_idx(g_event_payload + p, addr_idx));
     put8(g_event_payload, &p, writable);
-    (void)evt_put(MSG_CONGESTION, g_event_payload, p);
+    return evt_put(MSG_CONGESTION, g_event_payload, p);
 }
 
 static uint32_t occ_ppm_min(uint16_t ms)
@@ -652,7 +701,7 @@ static uint32_t occ_ppm_ten(uint32_t ms)
     return (ms * 5ul) / 3ul;
 }
 
-static void emit_occupancy(void)
+static uint8_t emit_occupancy(void)
 {
     uint16_t p = 0u;
     uint16_t own_min = 0u;
@@ -673,6 +722,12 @@ static void emit_occupancy(void)
     }
     o = occ_ppm_min(own_min);
     r = occ_ppm_min(rx_min);
+    if (o > 1000000ul) o = 1000000ul;
+    if (r > 1000000ul) r = 1000000ul;
+    if (o + r > 1000000ul) {
+        /* Defensive clamp; bucket accounting keeps the sum within range. */
+        r = 1000000ul - o;
+    }
     put64(g_event_payload, &p, read_clock_ticks());
     put32(g_event_payload, &p, o + r);
     put32(g_event_payload, &p, o);
@@ -680,11 +735,16 @@ static void emit_occupancy(void)
     put32(g_event_payload, &p, r);
     o = occ_ppm_ten(own_ten);
     r = occ_ppm_ten(rx_ten);
+    if (o > 1000000ul) o = 1000000ul;
+    if (r > 1000000ul) r = 1000000ul;
+    if (o + r > 1000000ul) {
+        r = 1000000ul - o;
+    }
     put32(g_event_payload, &p, o + r);
     put32(g_event_payload, &p, o);
     put32(g_event_payload, &p, 0ul);
     put32(g_event_payload, &p, r);
-    (void)evt_put(MSG_OCCUPANCY, g_event_payload, p);
+    return evt_put(MSG_OCCUPANCY, g_event_payload, p);
 }
 
 /* ------------------------------------------------------------------ */
@@ -726,36 +786,44 @@ static void queue_clear_all(void)
     for (i = 0u; i < MAX_QUEUE; i++) {
         g_txq[i].used = 0u;
     }
+    g_outcome_reserve = 0u;
+    g_queue_order = 0ul;
     g_everyone_congestion_full = 0u;
     for (i = 0u; i < MAX_ADDRESSES; i++) {
         g_addrs[i].congestion_full = 0u;
     }
 }
 
-static void queue_remove(uint8_t slot, uint8_t emit_reason, uint8_t reason)
+static uint8_t queue_remove(uint8_t slot, uint8_t emit_reason, uint8_t reason)
 {
     uint32_t tag = g_txq[slot].tag;
     uint8_t i;
 
     if (!g_txq[slot].used) {
-        return;
+        return 0u;
+    }
+    if (emit_reason) {
+        if (!emit_dropped(tag, reason)) {
+            return 0u;
+        }
     }
     g_txq[slot].used = 0u;
-    if (emit_reason) {
-        (void)emit_dropped(tag, reason);
+    if (queue_total_used() == 0u) {
+        g_queue_order = 0ul;
     }
     if (!g_closing && g_session_active && queue_total_used() < MAX_QUEUE) {
         if (g_everyone_congestion_full) {
             congestion_set(ADDR_IDX_EVERYONE, 0u);
-            emit_congestion(ADDR_IDX_EVERYONE, 1u);
+            (void)emit_congestion(ADDR_IDX_EVERYONE, 1u);
         }
         for (i = 0u; i < g_addr_count; i++) {
             if (g_addrs[i].valid && g_addrs[i].congestion_full) {
                 congestion_set(i, 0u);
-                emit_congestion(i, 1u);
+                (void)emit_congestion(i, 1u);
             }
         }
     }
+    return 1u;
 }
 
 /* ------------------------------------------------------------------ */
@@ -794,15 +862,24 @@ static void occupancy_reset(void)
 
 static void session_deactivate(void)
 {
+    uint8_t i;
+
     g_session_active = 0u;
     g_closing = 0u;
     g_close_queued = 0u;
     g_modem_waiting_ack = 0u;
     g_modem_out_len = 0u;
+    for (i = 0u; i < RX_SLOTS; i++) {
+        g_rx_full[i] = 0u;
+    }
     evt_clear();
     queue_clear_all();
     tx_abort_now();
     utx_flush();
+    g_rx_in_frame = 0u;
+    g_cobs_len = 0u;
+    g_cobs_overflow = 0u;
+    g_legacy_idx = 0u;
 }
 
 static void send_wire_unsequenced(uint8_t type, const uint8_t *payload,
@@ -870,6 +947,7 @@ static uint8_t host_start_session(const uint8_t *payload, uint16_t len)
     uint8_t max_v;
     uint16_t host_max;
     uint8_t name_len;
+    uint8_t i;
 
     if (len < 5u) {
         return 0u;
@@ -904,6 +982,13 @@ static uint8_t host_start_session(const uint8_t *payload, uint16_t len)
     g_last_host_ms = g_ms_ticks;
     g_own_tail_until = 0u;
     g_busy_state = 0u;
+    for (i = 0u; i < RX_SLOTS; i++) {
+        g_rx_full[i] = 0u;
+    }
+    g_rx_in_frame = 0u;
+    g_cobs_len = 0u;
+    g_cobs_overflow = 0u;
+    g_legacy_idx = 0u;
     occupancy_reset();
 
     send_hello_ack();
@@ -1069,7 +1154,7 @@ static void handle_send(const wire_msg_t *msg)
     int8_t addr_idx;
     uint8_t is_new = 0u;
     uint8_t slot;
-    uint8_t i;
+    uint16_t i;
     uint8_t found = 0u;
     uint8_t resp;
 
@@ -1104,20 +1189,18 @@ static void handle_send(const wire_msg_t *msg)
         result = SEND_NO_IDENTITY;
     } else if (dlen == 0u || dlen > APP_MAX_DATAGRAM) {
         result = SEND_TOO_LARGE;
-    } else if (evt_free() < 220u) {
-        result = SEND_QUEUE_FULL;
     } else if (queue_total_used() >= MAX_QUEUE) {
         result = SEND_QUEUE_FULL;
         if (to.kind == 3u) {
             if (!g_everyone_congestion_full) {
                 congestion_set(ADDR_IDX_EVERYONE, 1u);
-                emit_congestion(ADDR_IDX_EVERYONE, 0u);
+                (void)emit_congestion(ADDR_IDX_EVERYONE, 0u);
             }
         } else {
             int8_t existing = addr_table_find_by_key(to.key);
             if (existing >= 0 && !g_addrs[existing].congestion_full) {
                 congestion_set((uint8_t)existing, 1u);
-                emit_congestion((uint8_t)existing, 0u);
+                (void)emit_congestion((uint8_t)existing, 0u);
             }
         }
     } else {
@@ -1159,11 +1242,16 @@ static void handle_send(const wire_msg_t *msg)
         g_txq[slot].priority = (uint8_t)((flags & 0x01u) ? 1u : 0u);
         g_txq[slot].addr_idx = (uint8_t)addr_idx;
         g_txq[slot].tag = tag;
-        g_txq[slot].order = ++g_queue_order;
+        g_queue_order++;
+        if (g_queue_order == 0ul || g_queue_order == 0xFFFFFFFFul) {
+            g_queue_order = 1ul;
+        }
+        g_txq[slot].order = g_queue_order;
         g_txq[slot].len = dlen;
         for (i = 0u; i < dlen; i++) {
             g_txq[slot].data[i] = msg->payload[pos + i];
         }
+        g_outcome_reserve = (uint16_t)(g_outcome_reserve + OUTCOME_RESERVE_BYTES);
 
         if (is_new) {
             (void)emit_link_state_idx((uint8_t)addr_idx);
@@ -1171,7 +1259,7 @@ static void handle_send(const wire_msg_t *msg)
         if (queue_total_used() >= MAX_QUEUE &&
             !congestion_get((uint8_t)addr_idx)) {
             congestion_set((uint8_t)addr_idx, 1u);
-            emit_congestion((uint8_t)addr_idx, 0u);
+            (void)emit_congestion((uint8_t)addr_idx, 0u);
         }
         result = SEND_ACCEPTED;
     }
@@ -1182,7 +1270,7 @@ send_refused:
 }
 
 static uint16_t cancel_matching(uint32_t tag, uint8_t by_tag,
-                                uint32_t key, uint8_t target_addr_idx)
+                                uint8_t target_addr_idx)
 {
     uint16_t count = 0u;
     uint8_t i;
@@ -1190,7 +1278,7 @@ static uint16_t cancel_matching(uint32_t tag, uint8_t by_tag,
     /* Remove in FIFO order. */
     for (;;) {
         uint8_t best = 0xFFu;
-        uint16_t best_order = 0xFFFFu;
+        uint32_t best_order = 0xFFFFFFFFul;
         for (i = 0u; i < MAX_QUEUE; i++) {
             if (!g_txq[i].used) {
                 continue;
@@ -1212,10 +1300,11 @@ static uint16_t cancel_matching(uint32_t tag, uint8_t by_tag,
         if (best == 0xFFu) {
             break;
         }
-        queue_remove(best, 1u, DROP_CANCELLED);
+        if (!queue_remove(best, 1u, DROP_CANCELLED)) {
+            break;
+        }
         count++;
     }
-    (void)key;
     return count;
 }
 
@@ -1230,7 +1319,7 @@ static void handle_cancel_tag(const wire_msg_t *msg)
     }
     tag = rd_u32(msg->payload);
     if (!g_closing) {
-        count = cancel_matching(tag, 1u, 0ul, 0u);
+        count = cancel_matching(tag, 1u, 0u);
     }
     wr_u16(extra, count);
     enqueue_response(MSG_CANCEL_RESPONSE, msg->seq, extra, 2u);
@@ -1241,7 +1330,8 @@ static void handle_cancel_address(const wire_msg_t *msg)
     uint16_t pos = 0u;
     net_addr_t addr;
     uint16_t count = 0u;
-    uint8_t addr_idx = 0xFFu;
+    uint8_t addr_idx = 0u;
+    uint8_t found = 0u;
     int8_t idx;
     uint8_t extra[2];
 
@@ -1251,14 +1341,16 @@ static void handle_cancel_address(const wire_msg_t *msg)
     if (!g_closing) {
         if (addr.kind == 3u) {
             addr_idx = ADDR_IDX_EVERYONE;
+            found = 1u;
         } else {
             idx = addr_table_find_by_key(addr.key);
             if (idx >= 0) {
                 addr_idx = (uint8_t)idx;
+                found = 1u;
             }
         }
-        if (addr_idx != 0xFFu) {
-            count = cancel_matching(0ul, 0u, 0ul, addr_idx);
+        if (found) {
+            count = cancel_matching(0ul, 0u, addr_idx);
         }
     }
     wr_u16(extra, count);
@@ -1324,18 +1416,11 @@ static void handle_meta_get(const wire_msg_t *msg)
     (void)evt_put(MSG_META_LIST, g_event_payload, p);
 }
 
-static void handle_close(const wire_msg_t *msg)
+static void drop_all_queued(uint8_t reason)
 {
-    (void)msg;
-    if (g_closing) {
-        return;
-    }
-    g_closing = 1u;
-    g_close_queued = 0u;
-    /* Drop every queued datagram in FIFO order while still connected. */
     for (;;) {
         uint8_t best = 0xFFu;
-        uint16_t best_order = 0xFFFFu;
+        uint32_t best_order = 0xFFFFFFFFul;
         uint8_t i;
         for (i = 0u; i < MAX_QUEUE; i++) {
             if (g_txq[i].used && g_txq[i].order < best_order) {
@@ -1346,17 +1431,33 @@ static void handle_close(const wire_msg_t *msg)
         if (best == 0xFFu) {
             break;
         }
-        queue_remove(best, 1u, DROP_LINK_CLOSED);
+        if (!queue_remove(best, 1u, reason)) {
+            break;
+        }
     }
 }
 
-static void handle_enter_bootloader(void)
+static void handle_close(const wire_msg_t *msg)
 {
-    uint32_t guard = 0ul;
+    if (msg->len != 0u) {
+        return;
+    }
+    if (g_closing) {
+        return;
+    }
+    g_closing = 1u;
+    g_close_queued = 0u;
+    /* Drop every queued datagram in FIFO order while still connected. */
+    drop_all_queued(DROP_LINK_CLOSED);
+}
 
-    while ((g_utx_head != g_utx_tail || !U1STAbits.TRMT) && guard < 200000u) {
+static void handle_enter_bootloader(const wire_msg_t *msg)
+{
+    if (msg->len != 0u) {
+        return;
+    }
+    while (g_utx_head != g_utx_tail || !U1STAbits.TRMT) {
         ClrWdt();
-        guard++;
     }
     board_enter_stock_bootloader();
 }
@@ -1391,7 +1492,7 @@ static void host_handle_reliable(const wire_msg_t *msg)
         handle_close(msg);
         break;
     case MSG_ENTER_BOOTLOADER:
-        handle_enter_bootloader();
+        handle_enter_bootloader(msg);
         break;
     default:
         break;
@@ -1453,6 +1554,18 @@ static void host_handle_message(const wire_msg_t *msg)
         return;
     }
     if (msg->seq == g_host_seq_expected) {
+        if (g_closing && msg->type != MSG_CLOSE) {
+            /* Do not accept new work while close events are draining. */
+            return;
+        }
+        if ((uint32_t)evt_free() <
+            (uint32_t)g_outcome_reserve + (uint32_t)REQUEST_HEADROOM_BYTES) {
+            /* Defer: the host retransmits after its ACK timeout. */
+            return;
+        }
+        if (utx_free() < 32u) {
+            return;
+        }
         send_wire_ack(msg->seq);
         g_host_seq_last_acked = msg->seq;
         g_host_seq_expected++;
@@ -1461,7 +1574,9 @@ static void host_handle_message(const wire_msg_t *msg)
         }
         host_handle_reliable(msg);
     } else if (msg->seq == g_host_seq_last_acked) {
-        send_wire_ack(msg->seq);
+        if (utx_free() >= 32u) {
+            send_wire_ack(msg->seq);
+        }
     }
     (void)p;
     (void)busy;
@@ -1489,13 +1604,18 @@ static void host_rx_byte(uint8_t b)
 
     if (g_rx_in_frame) {
         if (b == 0x00u) {
-            if (!g_cobs_overflow && g_cobs_len > 0u) {
-                host_process_decoded();
+            if (g_cobs_len == 0u && !g_cobs_overflow) {
+                /* Repeated delimiter: still between frames, stay ready. */
+                g_legacy_idx = 0u;
+            } else {
+                if (!g_cobs_overflow) {
+                    host_process_decoded();
+                }
+                g_rx_in_frame = 0u;
+                g_cobs_len = 0u;
+                g_cobs_overflow = 0u;
+                g_legacy_idx = 0u;
             }
-            g_rx_in_frame = 0u;
-            g_cobs_len = 0u;
-            g_cobs_overflow = 0u;
-            g_legacy_idx = 0u;
         } else if (g_cobs_len < sizeof(g_cobs_rx)) {
             g_cobs_rx[g_cobs_len++] = b;
         } else {
@@ -1592,7 +1712,7 @@ static uint32_t ms_to_samples(uint16_t ms)
 static void tx_kickoff(void)
 {
     uint8_t slot = 0xFFu;
-    uint16_t best_order = 0xFFFFu;
+    uint32_t best_order = 0xFFFFFFFFul;
     uint8_t i;
     uint8_t want_priority;
     uint16_t flen;
@@ -1632,11 +1752,11 @@ static void tx_kickoff(void)
             hdlc_encode(g_txq[slot].data, flen, g_tx_bits, sizeof(g_tx_bits),
                         TX_PREAMBLE_FLAGS, TX_TAIL_FLAGS);
     if (flen == 0u || nbits <= 0) {
-        queue_remove(slot, 1u, DROP_NO_LONGER_FITS);
+        (void)queue_remove(slot, 1u, DROP_NO_LONGER_FITS);
         return;
     }
     /* Release the queue slot (and possibly congestion) before keying. */
-    queue_remove(slot, 0u, 0u);
+    (void)queue_remove(slot, 0u, 0u);
     g_tx_nbits = (uint16_t)nbits;
     g_tx_bit_idx = 0u;
     g_tx_bit_phase = 0u;
@@ -1657,7 +1777,8 @@ static void tx_kickoff(void)
 
 static void service_tx_completion(void)
 {
-    if (g_tx_active.active && g_tx_state == TX_IDLE) {
+    if (g_tx_active.active &&
+        (g_tx_state == TX_TAIL || g_tx_state == TX_IDLE)) {
         if (emit_transmitted()) {
             g_tx_active.active = 0u;
             g_own_tail_until = (uint16_t)(g_ms_ticks + OWN_TAIL_MS);
@@ -1667,9 +1788,14 @@ static void service_tx_completion(void)
 
 static void service_close(void)
 {
-    if (g_closing && !g_close_queued && !g_tx_active.active) {
-        if (evt_put(MSG_CLOSED, 0, 0u)) {
-            g_close_queued = 1u;
+    if (g_closing && !g_close_queued) {
+        if (queue_total_used() > 0u) {
+            drop_all_queued(DROP_LINK_CLOSED);
+        }
+        if (!g_tx_active.active && queue_total_used() == 0u) {
+            if (evt_put(MSG_CLOSED, 0, 0u)) {
+                g_close_queued = 1u;
+            }
         }
     }
 }
@@ -1700,9 +1826,12 @@ static void service_channel_and_occupancy(void)
     uint16_t dt;
 
     if (busy != g_busy_state) {
-        g_busy_state = busy;
-        if (g_session_active) {
-            emit_channel_busy(busy);
+        if (g_session_active && !g_closing) {
+            if (emit_channel_busy(busy)) {
+                g_busy_state = busy;
+            }
+        } else {
+            g_busy_state = busy;
         }
     }
 
@@ -1730,7 +1859,10 @@ static void service_channel_and_occupancy(void)
         uint16_t br = g_occ_sec_rx_ms;
         if (bo > 1000u) bo = 1000u;
         if (br > 1000u) br = 1000u;
-        g_occ_sec_ms = 0u;
+        if ((uint32_t)bo + (uint32_t)br > 1000ul) {
+            br = (uint16_t)(1000u - bo);
+        }
+        g_occ_sec_ms = (uint16_t)(g_occ_sec_ms - 1000u);
         g_occ_sec_own_bucket[g_occ_sec_idx] = bo;
         g_occ_sec_rx_bucket[g_occ_sec_idx] = br;
         g_occ_sec_idx++;
@@ -1755,9 +1887,11 @@ static void service_channel_and_occupancy(void)
         }
     }
 
-    if (g_session_active && time_after16(now, g_occ_report_at_ms)) {
-        emit_occupancy();
-        g_occ_report_at_ms = (uint16_t)(now + 10000u);
+    if (g_session_active && !g_closing &&
+        time_after16(now, g_occ_report_at_ms)) {
+        if (emit_occupancy()) {
+            g_occ_report_at_ms = (uint16_t)(now + 10000u);
+        }
     }
 }
 
@@ -1793,12 +1927,13 @@ static void service_rx_frames(void)
     for (i = 0u; i < RX_SLOTS; i++) {
         if (g_rx_full[i]) {
             uint16_t len = g_rx_len[i];
-            uint8_t valid = (uint8_t)(len >= 18u && len <= AX25_MAX_FRAME &&
+            uint8_t valid = (uint8_t)(len >= 3u && len <= AX25_MAX_FRAME &&
                                       ax25_check_frame(g_rx_buf[i], len));
             if (!g_session_active || g_closing) {
                 g_rx_full[i] = 0u;
             } else if (valid) {
-                if (evt_free() >= (uint16_t)(3u + 10u + len)) {
+                if ((uint32_t)evt_free() >=
+                    (uint32_t)3u + 10u + len + g_outcome_reserve) {
                     if (emit_received(g_rx_buf[i], (uint16_t)(len - 2u))) {
                         g_rx_packets++;
                         pulse_pkt_led();
@@ -2022,7 +2157,8 @@ void __attribute__((interrupt, no_auto_psv)) _T3Interrupt(void)
             if (g_tx_bit_idx >= g_tx_nbits) {
                 g_tx_state = TX_TAIL;
                 g_tx_count = g_tx_tail_samples;
-                g_tx_audio_end_tick = g_clock_ticks;
+                g_tx_audio_end_tick = (g_clock_ticks > 0ul) ?
+                                      (g_clock_ticks - 1ul) : 0ul;
                 break;
             }
             bit = (uint8_t)((g_tx_bits[g_tx_bit_idx >> 3] >>
@@ -2085,12 +2221,20 @@ void __attribute__((interrupt, no_auto_psv)) _AD1Interrupt(void)
             }
             g_rx_active = next;
             if (next < RX_SLOTS) {
-                hdlc_rx_init(&g_hdlc, g_rx_buf[next], AX25_MAX_FRAME);
+                hdlc_rx_rebind(&g_hdlc, g_rx_buf[next], AX25_MAX_FRAME);
             } else {
-                hdlc_rx_init(&g_hdlc, g_rx_scratch, AX25_MAX_FRAME);
+                hdlc_rx_rebind(&g_hdlc, g_rx_scratch, AX25_MAX_FRAME);
             }
         }
     }
 
-    g_demod_energy = g_demod.energy_avg;
+    {
+        int32_t e = g_demod.energy_avg;
+        if (e < 0) {
+            e = 0;
+        } else if (e > 65535) {
+            e = 65535;
+        }
+        g_demod_energy = (uint16_t)e;
+    }
 }

@@ -1,0 +1,132 @@
+# Hardware bench log
+
+## 2026-12-20: first v0.2.0 native firmware bring-up
+
+Board: NinoTNC N9600A4r2 on `pi@radio3`, `/dev/ttyACM0` (MCP2221A
+USB-UART). Before flashing it ran stock firmware 3.44 (`GETVER` returned
+`c0 e0 33 2e 34 34 c0`; `GETALL` reported `BrdSwchMod:040F0002`,
+`FirmwareVr:3.44`), confirming the 256GP dsPIC33EP256GP502 and board
+revision 04. The unrelated `/dev/ttyUSB0` CP2102 was not touched.
+
+Final image exercised: `prebuilt/N9600A-native-v0.2.0.hex`, 2315 hex
+lines, application 22632 bytes at hex addresses `0x0..0x59e3`, SHA-256
+`bf6fe6af17907ffb6a7e42d45d7ea4bbfdbaa971b8d09501cd5b28cdfdb664f5`.
+Stock v3.44 restore image cached at `/tmp/opencode/N9600A-v3-44.hex`
+and `/tmp/ninotnc-bench/stock-v3.44.hex` on radio3, SHA-256
+`2df3405029bc349689d6ac91199b5ccc3ba80fca10a3a293f946c726f0fb94a9`.
+
+### Flashing
+
+- Stock firmware to v0.2.0: `ninotnc_flash.py --legacy` (drain, GETALL
+  flush, `C0 0D 37 C0`, bootloader `K`, `V` -> `d`, 2252 lines in 21.7 s)
+  succeeded.
+- First v0.2.0 boot exposed a UART TX stall: the transport ACK/interrupt
+  flag had been cleared at shutdown and the TX ISR never primed `U1TXREG`,
+  so the modem received requests but sent no native frames. Fixed by
+  writing the first queued byte to `U1TXREG` when enabling the TX
+  interrupt from idle. Legacy magic entry still worked during this state
+  and was used to reflash.
+- After protocol review fixes, the native flasher path was verified:
+  `ninotnc_flash.py N9600A-native-v0.2.0.hex /dev/ttyACM0` handshook,
+  sent `ENTER_BOOTLOADER`, received the transport ACK, waited for the
+  bootloader `K`, then `V` -> `d`, wrote 2315 lines in 22.3 s and saw `Z`.
+- The legacy escape from running v0.2.0 was re-verified the same day:
+  `ninotnc_flash.py ... --legacy` entered the stock bootloader via the
+  idle `C0 0D 37 C0` scanner, read `d`, wrote 2315 lines in 22.3 s and
+  succeeded.
+
+### Protocol checks
+
+`ninotnc_host.py --port /dev/ttyACM0 --timeout 2 info`:
+
+```
+protocol: 1
+modem: N9600A native modem
+firmware: 0.2.0
+max frame: 640 bytes
+max datagram: 512 bytes
+clock: 57604 Hz
+lease: 5000 ms
+ack timeout: 400 ms
+capabilities: 0x0000670e (exact_transmitted, cancel, channel_busy, congestion, occupancy, expedited_first_slot, closed, metadata)
+```
+
+`status` returned 17 metadata items: firmware name `N9600A native modem`,
+version `0.2.0`, board `N9600A4r2`, MCU `dsPIC33EP256GP502`, Fcy
+66360000 Hz, mode `1200 AFSK AX.25 (native mule)`, modulation
+`AFSK Bell 202`, framing `AX.25 HDLC`, bit and symbol rate 1200, carrier
+0, occupied bandwidth 0, max datagram 512, NinoTNC mode number 6, DIP
+switch nibble 15 on the bench board, PTT state 0 and a rising 64-bit
+modem clock.
+
+`send-hello --identity M0LTE`:
+
+```
+identity M0LTE: Accepted
+send result: Accepted
+sent 27 byte AX.25 UI frame: HELLO>CQ: hello world
+TRANSMITTED tag=0x00000001 to=everyone burst=6 format=6 rate_bps=1200 time_ticks=1076615 airtime_ticks=18048
+```
+
+The 27-byte frame becomes 29 bytes with the AX.25 FCS and 376 HDLC bits
+with flags; 376 * 48 samples = 18048 ticks at 57604 Hz = 0.3133 s of
+audio, which is the reported airtime (excluding the 300 ms TXDELAY and
+20 ms PTT tail).
+
+`tools/bench_exercise.py /dev/ttyACM0` passed end to end:
+
+```
+INFO N9600A native modem 0.2.0 0x670e
+IDENTITY same Accepted
+IDENTITY different Different
+SNAPSHOT empty ok
+LINK_STATE/SNAPSHOT Bob ok 1200 6 512 Configured
+KEY-ONLY send maps to Bob, transmitted address G9XYZ (473958595a)
+EVERYONE send ok, snapshot still 1 entry
+TOO LARGE result TooLarge
+BIG send accepted, airtime about 4.3 s; filling queue
+  send tag 0x202 -> Accepted
+  send tag 0x203 -> Accepted
+  send tag 0x204 -> Accepted
+  send tag 0x205 -> Accepted
+  send tag 0x206 -> QueueFull
+events so far: link_state 2 congestion [('M0ABC (4d30414243)', False)] dropped 0
+CANCEL_TAG 0x202 count 1
+DROPPED events [('0x202', 'Cancelled')]
+CANCEL_ADDRESS Bob count 1
+SNAPSHOT addresses ['G9XYZ (473958595a)', 'M0ABC (4d30414243)']
+CLOSED received True
+events after CLOSED 0
+summary: transmitted 5 dropped 4 dropped reasons ['Cancelled', 'LinkClosed']
+accepted datagram outcome invariant ok
+```
+
+### Bugs found and fixed during bring-up
+
+- UART TX interrupt start: `U1TXIF` was cleared after the last frame and
+  never set again until `U1TXREG` was written, so enabling `U1TXIE` alone
+  stalled the ring. The TX ring now primes `U1TXREG` with the first byte.
+- 8-bit copy loop in `handle_send`: datagrams of 256 bytes or more caused
+  an endless copy loop and watchdog reset. The loop index is now 16-bit;
+  512-byte datagrams work.
+- Protocol review fixes applied before the final image: tolerate repeated
+  `0x00` delimiters and reset parser state on session teardown; fix
+  `CANCEL_ADDRESS` for `Everyone`; reserve 66 event bytes per accepted
+  datagram and defer reliable host requests when headroom is missing;
+  preserve HDLC flag state across buffer rebind for shared flags; emit
+  `TRANSMITTED` when audio ends (before the PTT tail) with exact airtime;
+  accept FCS-valid frames from 3 wire bytes; wait for the full ACK drain
+  before bootloader handoff; clear RX slots on a new session; do not
+  ACK requests while closing; use a 32-bit FIFO order counter; snapshot
+  `g_demod_energy` as a 16-bit value; clamp occupancy buckets/PPM;
+  suppress channel/occupancy events while closing.
+
+### Not yet verified on hardware
+
+- Receive audio path and AFSK decode: no sound card or radio is connected
+  to the bench board, so the RX path is covered only by host simulation.
+- Over-the-air decode of the transmitted AFSK by a second receiver.
+- Restoring stock v3.44 end to end (stock hex is cached, and the stock
+  bootloader handshake and `V` -> `d` were verified).
+- PTT electrical timing, PWM spectrum and filtered audio levels were not
+  instrumented during this session.

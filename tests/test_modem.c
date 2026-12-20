@@ -256,12 +256,17 @@ static void test_hdlc_codec(void)
     {
         uint8_t f1[32];
         uint8_t f2[32];
+        uint8_t out1[AX25_MAX_FRAME];
+        uint8_t out2[AX25_MAX_FRAME];
         uint16_t l1;
         uint16_t l2;
-        uint16_t b1[HDLC_TX_BITS_CAP_BYTES];
         uint8_t bits2[HDLC_TX_BITS_CAP_BYTES];
         uint16_t n1, n2;
-        (void)b1;
+        uint16_t total;
+        int got1 = 0;
+        int got2 = 0;
+        uint16_t len1 = 0;
+        uint16_t len2 = 0;
         for (i = 0; i < 8u; i++) {
             f1[i] = (uint8_t)(0x10u + i);
             f2[i] = (uint8_t)(0x80u + i);
@@ -272,9 +277,32 @@ static void test_hdlc_codec(void)
         n2 = (uint16_t)hdlc_encode(f2, l2, bits2, sizeof(bits2), 1u, 1u);
         CHECK(n1 > 0u, "enc f1");
         CHECK(n2 > 0u, "enc f2");
-        /* Take f1's preamble+frame (stop before its single tail flag) and
-         * f2's frame+tail (skip its preamble flag and the duplicate flag). */
-        (void)n1;
+        /* f1's stream ends with the shared flag; skip f2's leading flag. */
+        total = (uint16_t)(n1 + n2 - 8u);
+        hdlc_rx_init(&rx, out1, sizeof(out1));
+        for (i = 0; i < total; i++) {
+            uint8_t b;
+            if (i < n1) {
+                b = (uint8_t)((bits[i >> 3] >> (i & 7u)) & 1u);
+            } else {
+                uint16_t j = (uint16_t)(i - (uint16_t)(n1 - 8u));
+                b = (uint8_t)((bits2[j >> 3] >> (j & 7u)) & 1u);
+            }
+            if (hdlc_rx_bit(&rx, b)) {
+                if (!got1) {
+                    got1 = 1;
+                    len1 = rx.frame_len;
+                    hdlc_rx_rebind(&rx, out2, sizeof(out2));
+                } else {
+                    got2 = 1;
+                    len2 = rx.frame_len;
+                }
+            }
+        }
+        CHECK(got1 && len1 == l1 && memcmp(out1, f1, l1) == 0,
+              "shared-flag frame 1");
+        CHECK(got2 && len2 == l2 && memcmp(out2, f2, l2) == 0,
+              "shared-flag frame 2 after rebind");
     }
 
     /* Capacity refusal. */

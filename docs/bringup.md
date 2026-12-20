@@ -2,8 +2,8 @@
 
 This is the bench checklist for an N9600A4r2 (dsPIC33EP256GP502 in a
 28-pin SPDIP, stock bootloader v3.06 or later, ideally v3.44) running
-v0.2.0. Host-side builds and tests pass; see `docs/status.md` for the
-latest hardware record.
+v0.2.0. Host-side builds and tests pass, and the first full bench run on
+`pi@radio3` is recorded in [bench-log.md](bench-log.md).
 
 ## 1. Build and check locally
 
@@ -14,12 +14,12 @@ make test
 
 Outputs:
 
-- `firmware/build/N9600A-native-v0.2.0.hex` (flashable, about 2252 lines)
+- `firmware/build/N9600A-native-v0.2.0.hex` (flashable, 2315 lines)
 - `firmware/build/app.elf`, `app.hex`, `app.map` (application only, for
   inspection)
 
-`make test` runs the AFSK loopback simulation (1045 checks), the C wire
-codec tests, image contract checks, and the Python tool tests. The image
+`make test` runs the AFSK loopback simulation (1047 checks), the C wire
+and IL2P codec tests, image contract checks, and the Python tool tests. The image
 test confirms the stock bootloader bytes, config words, reset and vector
 entries, the exact `flashtnc.py` 256GP signature line, and lowercase
 canonical Intel HEX.
@@ -57,7 +57,7 @@ Expected log shape:
 - target identified as dsPIC33EP256GP via the bootloader signature line
 - bootloader entered and answers `K`
 - bootloader version `d` (v3.44 256GP)
-- about 2252 hex lines accepted
+- about 2315 hex lines accepted
 - `Z` / firmware update successful, the TNC resets and the PKT LED (D4)
   blinks once for about 250 ms.
 
@@ -97,7 +97,7 @@ the board actually reset into v0.2.0 (PKT LED blink, D6 off).
 ## 5. Identity, transmit and events
 
 ```sh
-python3 tools/ninotnc_host.py --port /dev/ttyACM0 --identity M0LTE send-hello
+python3 tools/ninotnc_host.py --port /dev/ttyACM0 send-hello --identity M0LTE
 ```
 
 The helper sets the identity, sends the canned AX.25 UI frame
@@ -133,7 +133,7 @@ Other queue behaviour to try:
 ## 6. Receive test
 
 ```sh
-python3 tools/ninotnc_host.py --port /dev/ttyACM0 --seconds 30 monitor
+python3 tools/ninotnc_host.py --port /dev/ttyACM0 monitor --seconds 30
 ```
 
 Feed a 1200 baud AFSK AX.25 signal into the TNC DB9 RX pin (TP3) from

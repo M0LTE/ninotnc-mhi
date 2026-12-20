@@ -30,8 +30,8 @@ convention.
 |---|---|---|
 | `0x000000..0x000003` | `0x00000..0x00007` | reset: `GOTO 0x000200` |
 | `0x000004..0x0001ff` | `0x00008..0x003ff` | interrupt vector table (T3, AD1, U1RX, U1TX populated) |
-| `0x000200..0x002af9` | `0x00400..0x055f3` | v0.2.0 XC16 startup, application code, ISRs, and initialized data image |
-| `0x002afa..0x0293ff` | not in image | unused application flash, left as-is |
+| `0x000200..0x002cf1` | `0x00400..0x059e3` | v0.2.0 XC16 startup, application code, ISRs, and initialized data image |
+| `0x002cf2..0x0293ff` | not in image | unused application flash, left as-is |
 | `0x029400..0x02afeb` | `0x52800..0x55fd7` | stock bootloader |
 | `0x02afec..0x02afef` | `0x55fd8..0x55fdf` | erased gap (stock hex omits these bytes; written as `0xff`) |
 | `0x02aff0..0x02affb` | `0x55fe0..0x55ff7` | stock config words: FICD, FPOR, FWDT, FOSC, FOSCSEL, FGS |

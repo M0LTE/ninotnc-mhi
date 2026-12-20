@@ -25,12 +25,12 @@ Current work and continuation notes are in [docs/status.md](docs/status.md).
 | Item | Result |
 |---|---|
 | Schematic pin/peripheral analysis | done, cross-checked against stock v3.44 PPS and GPIO setup |
-| Firmware builds with XC16 v2.10 | yes, -O2; about 21.6 KB application code |
-| Host modem simulation (`make host-test`) | 1045 AFSK checks plus C wire codec tests pass |
-| Flashable image (`make firmware`) | generated: app + stock bootloader + config, 2252 hex lines |
+| Firmware builds with XC16 v2.10 | yes, -O2; 22632 bytes of application code |
+| Host modem simulation (`make host-test`) | 1047 AFSK checks, wire codec tests and 5336 IL2P checks pass |
+| Flashable image (`make firmware`) | generated: app + stock bootloader + config, 2315 hex lines |
 | Bootloader compatibility checks | exact `flashtnc.py` 256GP fingerprint line, stock bootloader bytes, config words, IVT/reset checks pass |
-| Host library and flasher | `tools/ninotnc_host.py`, `tools/ninotnc_flash.py`; see tests |
-| Physical N9600A4r2 bench | stock v3.44 board attached on `pi@radio3` `/dev/ttyACM0`; custom firmware flash pending |
+| Host library and flasher | `tools/ninotnc_host.py`, `tools/ninotnc_flash.py`; 32 Python tests pass |
+| Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; native handshake, metadata, send, queue, cancel, snapshot, close and native/legacy reflash verified; see [docs/bench-log.md](docs/bench-log.md) |
 
 ## What it does
 
@@ -109,8 +109,8 @@ python3 flashtnc/flashtnc.py prebuilt/N9600A-native-v0.2.0.hex /dev/ttyACM0
 ```sh
 python3 tools/ninotnc_host.py --port /dev/ttyACM0 info
 python3 tools/ninotnc_host.py --port /dev/ttyACM0 meta
-python3 tools/ninotnc_host.py --port /dev/ttyACM0 --identity M0LTE send-hello
-python3 tools/ninotnc_host.py --port /dev/ttyACM0 --seconds 30 monitor
+python3 tools/ninotnc_host.py --port /dev/ttyACM0 send-hello --identity M0LTE
+python3 tools/ninotnc_host.py --port /dev/ttyACM0 monitor --seconds 30
 ```
 
 Set **SW3 TDC open** (AC coupling) before transmitting. SW1 is ignored by
@@ -134,6 +134,7 @@ tools/
   extract_bootloader.py              regenerate the blob from stock hex
   ninotnc_host.py                    native host library and CLI
   ninotnc_flash.py                   native/legacy flasher over the stock bootloader
+  bench_exercise.py                  live protocol exercise against a real modem
   gen_hello_wav.c                    builds the hello-world AFSK WAV
   kiss_demo.py                       older v0.1.0 KISS helper, kept for stock firmware
 prebuilt/                            prebuilt hex and hello-world.wav
@@ -145,6 +146,7 @@ tests/
   test_tools.py                      build helper tests
 docs/
   hardware.md, bootloader.md, design.md, bringup.md, host-wire-format.md
+  bench-log.md                       hardware bench record and observed results
   status.md                          current state and continuation notes
   adr/                               architecture decisions
   research/                          supporting analysis and mode notes

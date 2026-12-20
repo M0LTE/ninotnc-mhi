@@ -109,6 +109,17 @@ void hdlc_rx_init(hdlc_rx_t *rx, uint8_t *buf, uint16_t cap)
     rx->overflow = 0u;
 }
 
+void hdlc_rx_rebind(hdlc_rx_t *rx, uint8_t *buf, uint16_t cap)
+{
+    rx->buf = buf;
+    rx->cap = cap;
+    rx->len = 0u;
+    rx->frame_len = 0u;
+    rx->cur = 0u;
+    rx->fbits = 0u;
+    rx->overflow = 0u;
+}
+
 static void push_data_bit(hdlc_rx_t *rx, uint8_t bit)
 {
     if (rx->buf == 0 || rx->len >= rx->cap) {

@@ -16,18 +16,22 @@ background.
 - Host port: `0x00` + COBS(payload) + `0x00` frames over UART1 at
   57600 8N1 (MCP2221A USB-UART). KISS is not part of the host API.
 - Session: host `HELLO` / modem `HELLO_ACK`, stop-and-wait reliable
-  delivery in each direction with 16-bit sequences and 400 ms retransmit,
-  PING/PONG heartbeat, 5000 ms lease, `CLOSE`.
+  delivery in each direction with 16-bit sequences (1..65535, 0 reserved)
+  and 400 ms retransmit, PING/PONG heartbeat, 5000 ms lease, `CLOSE`.
+  Repeated `0x00` delimiters are tolerated, and a new reliable request is
+  deferred (left unacknowledged for host retry) if the event ring lacks
+  headroom for its response.
 - Requests: `SET_IDENTITY`, `SEND`, `CANCEL_TAG`, `CANCEL_ADDRESS`,
   `SNAPSHOT`, `META_GET`, `CLOSE`, `ENTER_BOOTLOADER`.
 - Events: `TRANSMITTED`, `DROPPED`, `RECEIVED`, `LINK_STATE`,
   `CHANNEL_BUSY`, `CONGESTION`, `OCCUPANCY`, `CLOSED`.
-- TX: host datagram -> queue -> AX.25 FCS (CRC-16/X.25) -> HDLC flags,
-  bit stuffing and NRZI -> AFSK DDS -> OC1 PWM on RB10 -> stock Bessel
-  filter -> DB9 TX, with PTT on RB0.
+- TX: queued host datagram (up to 512 bytes) -> AX.25 FCS (CRC-16/X.25)
+  -> HDLC flags, bit stuffing and NRZI -> AFSK DDS -> OC1 PWM on RB10 ->
+  stock Bessel filter -> DB9 TX, with PTT on RB0.
 - RX: DB9 RX -> stock U1D amplifier -> RA0/AN0 -> ADC at 57.6 kHz ->
   quadrature AFSK demodulator -> DPLL and NRZI decoder -> HDLC deframer ->
-  FCS check -> `RECEIVED` event with the datagram (without FCS).
+  FCS check (any 1..512 byte datagram, 3..514 wire bytes) -> `RECEIVED`
+  event with the datagram (without FCS).
 - Bootloader: reliable `ENTER_BOOTLOADER` request returns a transport ACK
   and then calls the stock bootloader at `0x029400`. In addition, while
   the wire receiver is idle it scans raw non-zero bytes for the literal
@@ -64,9 +68,9 @@ correctly with +/-500 ppm clock error and +/-50 Hz tone offset.
 
 ## TX path and queue
 
-`g_txq` holds four datagram slots shared by all destinations. Each slot
-stores the tag, priority, destination table index, datagram length and up
-to 512 bytes. A host `SEND` is
+`g_txq` holds four queued datagram slots shared by all destinations, plus
+the burst currently on air. Each slot stores the tag, 32-bit FIFO order,
+priority, destination table index, datagram length and up to 512 bytes. A host `SEND` is
 accepted only after the identity is set, the datagram is 1..512 bytes and
 a slot is free. The response is queued before any transmission starts.
 
@@ -93,10 +97,13 @@ Timer3 ISR (`_T3Interrupt`, 57.6 kHz):
   start and end ticks are captured around this phase.
 - `TX_TAIL`: hold PTT for 20 ms, then drop PTT and return to `TX_IDLE`.
 
-When the ISR returns to `TX_IDLE`, the main loop queues one `TRANSMITTED`
-event with the end tick and audio airtime. If the event ring is full at
-that moment, the completed burst is held and the event retried rather than
-dropped. There is no CSMA: the modem keys when a queue slot exists.
+When `TX_BITS` ends, the ISR records the last audio sample tick as the end
+tick and enters `TX_TAIL`. The main loop queues one `TRANSMITTED` event at
+that point while the 20 ms PTT tail is still running; airtime is the exact
+number of packed bit samples (48 per HDLC bit). The event ring reserves
+66 bytes per accepted datagram for its outcome, so the event cannot be
+lost; the completed burst is held and retried if needed. There is no CSMA:
+the modem keys when a queue slot exists.
 
 Cancelling removes queued datagrams and queues `DROPPED(Cancelled)` in FIFO
 order. A burst already keyed is not affected by cancel. `CLOSE` drops
@@ -133,9 +140,12 @@ The demodulator is integer-only:
 called directly into one of four RX slot buffers (4 x 514 bytes). When a
 flag closes a frame, the ISR marks the slot full, stores the length and
 switches to the next free slot (or a scratch buffer if all four are still
-full). The main loop validates the FCS and queues one `RECEIVED` event
-with the datagram without its FCS. If the event ring lacks room for the
-event, the slot is kept and retried on the next pass.
+full). The main loop validates the FCS over any frame of 3..514 bytes and queues
+one `RECEIVED` event with the datagram without its FCS. If the event ring
+lacks room for the event (above the outcome reserve), the slot is kept and
+retried on the next pass. After a completed frame the ISR rebinds the HDLC
+buffer with `hdlc_rx_rebind()`, preserving flag state so back-to-back
+frames that share a closing/opening flag decode correctly.
 
 The demodulator was validated on the host with the exact same C code:
 100% decode of random 12..84 byte UI frames at 6 dB SNR, +/-500 ppm
@@ -148,7 +158,9 @@ UART1 runs at 57600 8N1 with PPS RP38 = U1TX and RP37 = U1RXR. Interrupt
 driven RX and TX rings decouple the main loop from the serial port:
 
 - RX ring 1024 bytes (U1RX ISR producer, main consumer),
-- TX ring 2048 bytes (main producer, U1TX ISR consumer).
+- TX ring 2048 bytes (main producer, U1TX ISR consumer). When the TX ring
+  starts from idle the main loop primes `U1TXREG` with the first byte, so
+  the TX interrupt is driven even after `U1TXIF` was cleared at shutdown.
 
 `host/wire.c` implements COBS, CRC-16/X.25 framing, frame build and
 parse. Frame limits are 640 decoded bytes, 648 encoded bytes including
