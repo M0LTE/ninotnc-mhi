@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Web Serial flasher for NinoTNC MHI firmware, with stock NinoTNC restore.">
+  <title>NinoTNC MHI Flasher</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <div class="eyebrow">NinoTNC N9600A4r2 / dsPIC33EP256GP</div>
+      <h1>Web flasher</h1>
+      <p class="lede">Flash NinoTNC MHI firmware over USB serial, or put the board back on stock NinoTNC v3.44. Uses the resident stock bootloader, so the bootloader stays intact.</p>
+    </header>
+
+    <div id="unsupported" class="notice bad" hidden>
+      <strong>Web Serial is not available in this browser.</strong>
+      Use a Chromium-based browser (Chrome, Edge or Opera) on a secure origin. GitHub Pages is HTTPS.
+    </div>
+
+    <section class="card" aria-labelledby="connect-heading">
+      <div class="step">1</div>
+      <div class="body">
+        <h2 id="connect-heading">Connect the board</h2>
+        <p>Plug the NinoTNC into USB and connect. The board may be running stock firmware or any MHI firmware image; the flasher enters the stock bootloader using the recovery sequence.</p>
+        <div class="row">
+          <button id="connectBtn" class="primary" type="button">Connect serial port</button>
+          <button id="disconnectBtn" type="button" disabled>Disconnect</button>
+          <span id="portStatus" class="status">Not connected</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="image-heading">
+      <div class="step">2</div>
+      <div class="body">
+        <h2 id="image-heading">Choose firmware</h2>
+        <label for="imageSelect">Image</label>
+        <select id="imageSelect">
+          <option value="stock">NinoTNC stock firmware v3.44 (restore)</option>
+          <option value="mode9" selected>NinoTNC mode 9, MHI v0.4.0 (600 QPSK)</option>
+          <option value="mode5">NinoTNC mode 5, MHI v0.4.0 (3600 QPSK)</option>
+          <option value="mule">NinoTNC AFSK mule, MHI v0.4.0 (1200 AFSK)</option>
+          <option value="ofdm">NinoTNC OFDM experimental, MHI v0.5.0</option>
+          <option value="file">Local .hex file...</option>
+        </select>
+        <input id="fileInput" type="file" accept=".hex,text/plain" hidden>
+        <div id="imageInfo" class="image-info" aria-live="polite">Loading image...</div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="flash-heading">
+      <div class="step">3</div>
+      <div class="body">
+        <h2 id="flash-heading">Flash</h2>
+        <p>Keep the board connected and do not unplug it while flashing. If the transfer is interrupted, reconnect and flash again; the bootloader can resume a stranded board.</p>
+        <div class="row">
+          <button id="flashBtn" class="primary" type="button" disabled>Flash board</button>
+          <span id="progressText" class="status"></span>
+        </div>
+        <div class="progress" role="progressbar" aria-label="Flash progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="progressBar"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card log-card" aria-labelledby="log-heading">
+      <div class="log-head">
+        <h2 id="log-heading">Log</h2>
+        <button id="clearLogBtn" class="small" type="button">Clear</button>
+      </div>
+      <pre id="log" aria-live="polite"></pre>
+    </section>
+
+    <footer>
+      <p><a href="https://github.com/M0LTE/ninotnc-mhi">Source and firmware documentation</a>. Stock image source: <a href="https://github.com/ninocarrillo/flashtnc">ninocarrillo/flashtnc</a> (GPL-3.0).</p>
+      <p>Flashing uses the stock-compatible <code>C0 0D 37 C0</code> recovery entry and the NinoTNC Intel HEX bootloader protocol at 57600 baud.</p>
+    </footer>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

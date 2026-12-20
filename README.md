@@ -26,6 +26,16 @@ standard-track direction in ADR 0007. Architecture is in
 [docs/validation.md](docs/validation.md). Decisions are recorded in
 [docs/adr/](docs/adr/README.md).
 
+## Web flasher
+
+A browser-based flasher is published at
+<https://m0lte.github.io/ninotnc-mhi/>. It uses Web Serial in a
+Chromium-based browser, enters the stock bootloader through the legacy
+recovery sequence (from stock or custom firmware), flashes the prebuilt
+MHI images or a local Intel HEX file, and can restore the stock NinoTNC
+v3.44 image. The source is in `web/` and deploys through
+`.github/workflows/pages.yml`.
+
 The baseline schematic is the published
 [2020-11-21 N9600A4r2 schematic](https://wiki.oarc.uk/_media/packet:2020-11-21-ninotnc-n9600a4r2-sch.pdf).
 Pin map, signal paths and bootloader details are in
