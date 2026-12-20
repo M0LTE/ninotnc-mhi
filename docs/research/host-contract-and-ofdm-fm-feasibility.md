@@ -176,12 +176,15 @@ Read-only inspection on 2026-12-20, without flashing:
 - Firmware 3.xx means a dsPIC33EP256GP502 (256GP, board revision 04). It
   matches the current repository image and 256GP bootloader blob. A 512GP
   would report 4.xx and use the 512GP bootloader at PC 0x054400.
-- A CP2102 USB-UART is also present on `/dev/ttyUSB0` (identity and wiring
-  not yet established). No USB sound card was enumerated at inspection;
-  `/proc/asound/cards` showed only the Pi onboard headphone and HDMI
-  outputs. The sound-card loop needs that connection confirmed.
-- No radio is connected. No bootloader entry or flashing was attempted;
-  bootloader version and chip package marking remain unverified.
+- A CP2102 USB-UART is also present on `/dev/ttyUSB0`; it belongs to an
+  unrelated project and is not to be used.
+- No sound card is available yet; the closed-loop audio bench was a
+  theoretical question. `/proc/asound/cards` showed only the Pi onboard
+  headphone and HDMI outputs. It can be wired up later.
+- No radio is connected. Flashing this 256GP unit is permitted by the owner
+  for testing; no bootloader entry or flashing was attempted during this
+  read-only inspection, so the bootloader version and package marking
+  remain unverified.
 
 Inspection without flashing can establish the variant:
 
@@ -210,5 +213,5 @@ bootloader and a tested entry path intact.
 5. Which mode is implemented first. Mode 5 (FM 3600) is the easier DSP
    path; mode 9 (SSB 600) carries the frequency-tolerance and 500 Hz
    compliance requirements and has more immediate radio value.
-6. Flashing permission for the spare 256GP TNC on pi@radio3, confirmation
-   of the sound-card wiring, and what the CP2102 adapter is for.
+6. Sound-card wiring when available. Flashing is already permitted on the
+   spare 256GP TNC; the CP2102 on `/dev/ttyUSB0` is unrelated and ignored.

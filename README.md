@@ -135,6 +135,7 @@ docs/
   hardware.md, bootloader.md, design.md, bringup.md
   adr/                                decisions for the post-v0.1.0 direction
   research/host-contract-and-ofdm-fm-feasibility.md
+  research/host-metadata-exchange-notes.md
 ```
 
 ## Why the image is laid out the way it is
