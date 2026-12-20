@@ -298,8 +298,11 @@ PSK receive path in v0.3.0:
    into a free RX slot; `service_rx_frames()` queues `RECEIVED` events with
    event-ring backpressure. RS/CRC/format failure counters pulse the CRC
    LED and increment the error counter.
-4. `rx_busy_now()` combines `dcd` and in-band `energy_busy` for DCD LED,
-   `CHANNEL_BUSY` and RX occupancy.
+4. `rx_busy_now()` uses `dcd` for the DCD LED and `CHANNEL_BUSY` edges;
+   `rx_energy_now()` uses `dcd || energy_busy` for RX occupancy
+   (`unreadable`), avoiding energy-detector chatter on idle noise. Pulse
+   deadline helpers treat a zero deadline as expired (the 16-bit ms clock
+   wraps through 0x8000 every 32.8 s).
 5. `META_GET` exposes the tracked carrier offset at key `0x0200` as i32
    centi-Hz (zero until the offset window is coherent; it was observed
    nonzero on bench noise without an audio source).

@@ -199,3 +199,20 @@ DCD LED, and `META_GET` adds `0x0200 rx_freq_offset` (i32, 0.01 Hz).
   or radio is attached, so the ADC audio path and over-the-air decode
   could not be exercised on hardware; RX validation is host-side only for
   now. Prebuilt mode 5 and mode 9 hex files were added.
+
+
+### Final fixes and final mode 9 v0.3.0 image
+
+Bench monitoring on mode 5 exposed a long-uptime bug in the 16-bit pulse
+deadline helper: a zero `g_own_tail_until` deadline was treated as active
+whenever `g_ms_ticks` was in the upper half of its 65.536 s wrap, making
+idle time count as own busy occupancy. Zero deadlines are now treated as
+expired. `CHANNEL_BUSY` and the DCD LED now use receiver DCD only; the
+in-band energy detector remains in occupancy `unreadable` so idle noise
+does not generate busy-edge floods. The final mode 9 v0.3.0 image
+(5680 hex lines, 52.5 s native flash) was monitored for 11 s with no
+false `CHANNEL_BUSY` events, one occupancy report (idle unreadable about
+1.3% from bench noise), and a clean `send-hello`
+(`format=9 rate_bps=600 airtime_ticks=70081`). The bench board is left
+running that final mode 9 image. Prebuilt hex files and hashes were
+refreshed for mule v0.2.0 and mode 5/9 v0.3.0.

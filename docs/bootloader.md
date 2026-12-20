@@ -30,8 +30,8 @@ convention.
 |---|---|---|
 | `0x000000..0x000003` | `0x00000..0x00007` | reset: `GOTO 0x000200` |
 | `0x000004..0x0001ff` | `0x00008..0x003ff` | interrupt vector table (T3, AD1, U1RX, U1TX populated) |
-| `0x000200..0x002cf3` | `0x00400..0x059e7` | v0.2.0 mule XC16 startup, application code, ISRs, and initialized data image |
-| `0x002cf4..0x0293ff` | not in image | unused application flash, left as-is |
+| `0x000200..0x002d03` | `0x00400..0x05a07` | v0.2.0 mule XC16 startup, application code, ISRs, and initialized data image |
+| `0x002d04..0x0293ff` | not in image | unused application flash, left as-is |
 | `0x029400..0x02afeb` | `0x52800..0x55fd7` | stock bootloader |
 | `0x02afec..0x02afef` | `0x55fd8..0x55fdf` | erased gap (stock hex omits these bytes; written as `0xff`) |
 | `0x02aff0..0x02affb` | `0x55fe0..0x55ff7` | stock config words: FICD, FPOR, FWDT, FOSC, FOSCSEL, FGS |
@@ -152,7 +152,6 @@ KISS framing, exactly as the probe expects from an application.
 - If a future custom build hangs before its UART is running, software
   recovery via `C0 0D 37 C0` is unavailable and ICSP (J4) with a PICkit or
   equivalent is required. Keep a stock hex and a known-good build handy.
-- This repository's image was built and validated on the host (image
-  checks, bootloader bytes, vector table, host modem simulation) but was
-  not flashed to a physical N9600A4r2 in the environment where it was
-  produced. See `docs/bringup.md` for the bench checklist.
+- This repository's images were built and validated on the host and
+  flashed to a physical N9600A4r2 on `pi@radio3`; see `docs/bench-log.md`
+  for the bring-up record.

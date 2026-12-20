@@ -123,12 +123,12 @@ make host-test        # includes 614 QPSK RX checks
 make qpsk-rx-oracle   # pdn/stock/QtSM/demo fixtures, off-air XFAIL
 ```
 
-Both mode 5 and mode 9 images have been flashed on the N9600A4r2 with the
-QPSK RX integrated; native status, metadata (18 items including
-`0x0200 rx_freq_offset`), `send-hello` and a 512-byte mode 9 transmission
-were re-verified. The audio input path has no sound card or radio on the
-bench yet, so RX decoding is validated on host WAVs only until a closed
-loop is wired.
+Both complete mode 5 and mode 9 images have been flashed on the
+N9600A4r2; native status, metadata (18 items including
+`0x0200 rx_freq_offset`), `send-hello`, idle monitor/occupancy and a
+512-byte mode 9 transmission were re-verified. The audio input path has
+no sound card or radio on the bench yet, so RX decoding is validated on
+host WAVs only until a closed loop is wired.
 
 ## Pending
 

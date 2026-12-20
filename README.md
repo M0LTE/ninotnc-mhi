@@ -25,10 +25,10 @@ Current work and continuation notes are in [docs/status.md](docs/status.md).
 | Item | Result |
 |---|---|
 | Schematic pin/peripheral analysis | done, cross-checked against stock v3.44 PPS and GPIO setup |
-| Firmware builds with XC16 v2.10 | yes, -O2; mule 22636 bytes, mode 5/9 images about 76.3 KB of application code and tables |
+| Firmware builds with XC16 v2.10 | yes, -O2; mule 22668 bytes, mode 5/9 images about 76.5 KB of application code and tables |
 | Host modem simulation (`make host-test`) | 1047 AFSK checks, wire codec tests, 5336 IL2P checks, 138623 QPSK TX checks and 614 QPSK RX checks pass |
 | pdn-soundmodem QPSK oracle | mode 9/5 TX WAVs decode with IL2P+CRC; mode 9 99% OBW 351.6 Hz, mode 5 1.87 kHz; RX decodes pdn 10/10, QtSM 10/10, stock NinoTNC 6/6 and 3/3, demo 1/1 |
-| Flashable images | mule v0.2.0 (2315 hex lines) and mode 5/9 v0.3.0 (5670/5669 lines); prebuilt copies committed |
+| Flashable images | mule v0.2.0 (2317 hex lines) and mode 5/9 v0.3.0 (5681/5680 lines); prebuilt copies committed |
 | Bootloader compatibility checks | exact `flashtnc.py` 256GP fingerprint line, stock bootloader bytes, config words, IVT/reset checks pass |
 | Host library and flasher | `tools/ninotnc_host.py`, `tools/ninotnc_flash.py`; 33 Python tests pass |
 | Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; mule protocol suite, mode 5/9 metadata and transmit timing, native and legacy reflash verified; audio RX/closed loop awaits a sound card or radio; see [docs/bench-log.md](docs/bench-log.md) |

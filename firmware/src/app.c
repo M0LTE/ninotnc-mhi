@@ -1919,10 +1919,26 @@ static void service_host_timeout(void)
 
 static uint8_t pulse_time_before(uint16_t now, uint16_t deadline)
 {
+    if (deadline == 0u) {
+        return 0u;
+    }
     return (uint8_t)((int16_t)(now - deadline) < 0);
 }
 
 static uint8_t rx_busy_now(void)
+{
+#if APP_MODE == 0
+    return (uint8_t)(g_demod_energy > DCD_THRESHOLD);
+#else
+    /* DCD is decision coherence; energy_busy is too prone to noise bursts
+     * for channel-busy edges. */
+    qpsk_rx_stats_t st;
+    qpsk_rx_get_stats(&g_qpsk_rx, &st);
+    return (uint8_t)(st.dcd != 0u ? 1u : 0u);
+#endif
+}
+
+static uint8_t rx_energy_now(void)
 {
 #if APP_MODE == 0
     return (uint8_t)(g_demod_energy > DCD_THRESHOLD);
@@ -1940,6 +1956,7 @@ static void service_channel_and_occupancy(void)
                                 g_tx_active.active ||
                                 pulse_time_before(now, g_own_tail_until));
     uint8_t rx_dcd = rx_busy_now();
+    uint8_t rx_energy = rx_energy_now();
     uint8_t busy = (uint8_t)(own_now || rx_dcd);
     uint16_t dt;
 
@@ -1964,7 +1981,7 @@ static void service_channel_and_occupancy(void)
         } else {
             g_occ_sec_own_ms = (uint16_t)(g_occ_sec_own_ms + dt);
         }
-    } else if (rx_dcd) {
+    } else if (rx_energy) {
         if ((uint32_t)g_occ_sec_rx_ms + dt > 65000ul) {
             g_occ_sec_rx_ms = 65000u;
         } else {

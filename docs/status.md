@@ -20,9 +20,9 @@ Updated: 2026-12-20.
 - Build commands: `make XC16_BIN=/opt/microchip/xc16/v2.10/bin firmware`
   (mule v0.2.0), `MODE=mode5 firmware`, `MODE=mode9 firmware` (v0.3.0).
 - Prebuilt images: `prebuilt/N9600A-native-v0.2.0.hex` (SHA-256
-  `520b1df9...96`), `prebuilt/N9600A-mode5-v0.3.0.hex`
-  (`cdaa3c23...a0`), `prebuilt/N9600A-mode9-v0.3.0.hex`
-  (`cdde32f4...69`), each byte-identical to its `make` output and carrying
+  `b506e688...7a`), `prebuilt/N9600A-mode5-v0.3.0.hex`
+  (`945ca5ee...5e`), `prebuilt/N9600A-mode9-v0.3.0.hex`
+  (`f07869ea...3e`), each byte-identical to its `make` output and carrying
   the stock bootloader and config.
 - ADRs 0001 to 0005 are recorded in `docs/adr/`. ADR 0001, 0002 and 0003
   are accepted; 0004 and 0005 are proposed.
@@ -44,8 +44,8 @@ Updated: 2026-12-20.
 ## Hardware bench
 
 - Attached NinoTNC on `pi@radio3` at `/dev/ttyACM0` (MCP2221A) is left
-  running the mode 5 v0.3.0 image. `/dev/ttyUSB0` is an unrelated CP2102;
-  do not touch it.
+  running the final mode 9 v0.3.0 image. `/dev/ttyUSB0` is an unrelated
+  CP2102; do not touch it.
 - Verified on hardware: legacy flash from stock v3.44, native
   `ENTER_BOOTLOADER` reflash (with automatic V-probe fallback when the
   bootloader ready K is missed), legacy `C0 0D 37 C0` recovery reflash,
@@ -77,6 +77,10 @@ Updated: 2026-12-20.
   chunk limit.
 - `rx_freq_offset` metadata reflects the last tracker/seed value and can
   be nonzero on idle noise before any burst.
+- Occupancy `unreadable` counts the receiver's in-band energy detector
+  (small idle-noise figure of about 1% on the bench); `CHANNEL_BUSY` and
+  the DCD LED use DCD only so idle noise does not flood the host with
+  busy edges.
 
 ## Next steps
 
