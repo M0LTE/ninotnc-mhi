@@ -58,6 +58,57 @@ int ofdm_decode_burst(const int16_t *samples, uint32_t sample_count,
                       uint8_t *from, uint8_t from_cap, uint8_t *from_len,
                       uint8_t *datagram, uint16_t *datagram_len);
 
+/* Prepares the IL2P wire bytes and repeated 7-byte header for a host frame.
+ * Returns 0 on success. */
+int ofdm_prepare_host_frame(const uint8_t *protocol,
+                            const uint8_t *to, uint8_t to_len,
+                            const uint8_t *from, uint8_t from_len,
+                            const uint8_t *datagram, uint16_t datagram_len,
+                            uint8_t header[OFDM_HEADER_BYTES],
+                            uint8_t *wire_out, uint16_t wire_cap,
+                            uint16_t *wire_len);
+
+/* Number of payload symbols for an IL2P wire length, or 0 if invalid. */
+uint16_t ofdm_payload_symbols(uint16_t wire_bytes);
+
+/* Packs one payload symbol's 56 bits from the wire bytes into 7 bytes. */
+void ofdm_make_payload_symbol(const uint8_t *wire, uint16_t wire_len,
+                              uint16_t symbol_index,
+                              uint8_t bits[OFDM_HEADER_BYTES]);
+
+/* Streaming single-hypothesis receiver fed 12 kHz int16 samples. */
+typedef void (*ofdm_rx_frame_cb_t)(void *user,
+                                   uint8_t protocol,
+                                   const uint8_t *to, uint8_t to_len,
+                                   const uint8_t *from, uint8_t from_len,
+                                   const uint8_t *datagram, uint16_t datagram_len);
+
+typedef struct {
+    ofdm_rx_frame_cb_t callback;
+    void *user;
+    int16_t samples[OFDM_SYMBOL_SAMPLES + 2u];
+    int16_t h_re[OFDM_FFT_SIZE];
+    int16_t h_im[OFDM_FFT_SIZE];
+    uint8_t wire[OFDM_MAX_RAW_WIRE];
+    uint8_t raw[OFDM_MAX_HOST_FRAME];
+    uint8_t header[OFDM_HEADER_BYTES];
+    uint16_t ring_pos;
+    uint16_t filled;
+    uint16_t collect_count;
+    uint16_t wire_len;
+    uint16_t pending_wire_len;
+    uint16_t payload_symbols;
+    uint16_t payload_index;
+    int32_t best_score;
+    uint8_t state;
+    uint8_t frames;
+    uint8_t header_failures;
+    uint8_t header_ok;
+} ofdm_rx_t;
+
+void ofdm_rx_init(ofdm_rx_t *rx, ofdm_rx_frame_cb_t callback, void *user);
+void ofdm_rx_push_sample(ofdm_rx_t *rx, int16_t sample);
+
 /* Burst size in samples for a given IL2P wire byte length (0 if invalid). */
 uint32_t ofdm_burst_samples(uint16_t wire_bytes);
 

@@ -76,8 +76,29 @@
 #define APP_OCC_BW_HZ 500ul
 #define DEFAULT_KEYUP_MS 0u
 #define DEFAULT_PREAMBLE_MS 50u
+#elif APP_MODE == 3
+/* Experimental fixed-format OFDM-FM: 56-carrier BPSK at 12 kHz baseband. */
+#include "modem/il2p.h"
+#include "modem/ofdm.h"
+#define APP_VERSION "0.5.0"
+#define APP_MODE_NAME "Fixed OFDM-FM 56-carrier BPSK (experimental)"
+#define APP_MODULATION "OFDM-FM 56 BPSK"
+#define APP_FRAMING "IL2P+CRC"
+#define APP_FORMAT_ID 0u
+#define APP_RATE_BPS 1273ul
+#define APP_BIT_RATE 1273ul
+#define APP_SYMBOL_RATE 23ul
+#define APP_CARRIER_HZ 1500ul
+#define APP_OCC_BW_HZ 1500ul
+#define DEFAULT_KEYUP_MS 0u
+#define DEFAULT_PREAMBLE_MS 0u
 #else
-#error "APP_MODE must be 0 (mule), 5 or 9"
+#error "APP_MODE must be 0 (mule), 3 (OFDM), 5 or 9"
+#endif
+
+#if APP_MODE == 3
+#undef APP_MAX_DATAGRAM
+#define APP_MAX_DATAGRAM 443u
 #endif
 
 /* PWM audio deviation around mid-scale (BOARD_PWM_MID +/- about 100). */
@@ -162,6 +183,22 @@ static volatile uint64_t g_tx_audio_end_tick;
 static volatile uint8_t g_tx_abort;
 #if APP_MODE == 0
 static afsk_mod_t g_tx_mod;
+#elif APP_MODE == 3
+static uint8_t g_ofdm_tx_wire[OFDM_MAX_RAW_WIRE];
+static uint8_t g_ofdm_tx_header[OFDM_HEADER_BYTES];
+static uint16_t g_ofdm_tx_wire_len;
+static volatile uint16_t g_ofdm_tx_total_symbols;
+static volatile uint16_t g_ofdm_tx_cur_symbol;
+static uint16_t g_ofdm_tx_next_symbol;
+static int16_t g_ofdm_tx_slots[2][OFDM_SYMBOL_SAMPLES];
+static volatile uint8_t g_ofdm_tx_slot_ready[2];
+static volatile uint8_t g_ofdm_tx_slot_symbol[2];
+static volatile uint8_t g_ofdm_tx_cur_slot;
+static volatile uint8_t g_ofdm_tx_next_slot;
+static volatile uint16_t g_ofdm_tx_sample_pos;
+static volatile uint8_t g_ofdm_tx_phase;
+static volatile uint8_t g_ofdm_tx_active;
+static volatile uint32_t g_ofdm_tx_underruns;
 #else
 static qpsk_tx_t g_qpsk_tx;
 static uint8_t g_psk_wire[IL2P_MAX_WIRE_BYTES];
@@ -181,12 +218,21 @@ static hdlc_rx_t g_hdlc;
 static volatile uint16_t g_demod_energy;
 #else
 #define PSK_ADC_RING_SIZE 1024u
-static qpsk_rx_t g_qpsk_rx;
 static volatile int16_t g_psk_adc_ring[PSK_ADC_RING_SIZE];
 static volatile uint16_t g_psk_adc_head;
 static volatile uint16_t g_psk_adc_tail;
 static volatile uint16_t g_psk_adc_drops;
+#if APP_MODE == 3
+static ofdm_rx_t g_ofdm_rx;
+static uint8_t g_ofdm_adc_phase;
+static int16_t g_ofdm_adc_hist[5];
+static uint8_t g_ofdm_adc_hist_pos;
+static int32_t g_ofdm_adc_sum;
+static volatile uint16_t g_ofdm_rx_energy;
+#else
+static qpsk_rx_t g_qpsk_rx;
 static uint32_t g_psk_last_failures;
+#endif
 #endif
 
 /* LEDs and time. */
@@ -243,7 +289,7 @@ static uint16_t g_outcome_reserve;
 /* Radio timing configuration (persists across sessions until reboot). */
 static uint16_t g_tx_keyup_ms;
 static uint16_t g_tx_tail_ms;
-#if APP_MODE != 0
+#if APP_MODE == 5 || APP_MODE == 9
 static uint16_t g_tx_preamble_ms;
 #endif
 
@@ -282,6 +328,7 @@ typedef struct {
     uint32_t tag;
     uint32_t order;
     uint16_t len;
+    net_addr_t from;       /* opaque from address, used by OFDM host framing */
     uint8_t data[AX25_MAX_PAYLOAD + 4u]; /* wrapper and FCS at kickoff */
 } txq_entry_t;
 
@@ -301,6 +348,8 @@ static uint32_t g_burst_counter;
 /* Counters for diagnostics. */
 static volatile uint32_t g_rx_packets;
 static volatile uint32_t g_rx_crc_errors;
+
+static void pulse_pkt_led(void);
 
 /* ------------------------------------------------------------------ */
 /* UART rings                                                          */
@@ -1104,7 +1153,7 @@ static uint8_t meta_append_num(uint8_t *b, uint16_t *p, uint16_t cap,
     return 1u;
 }
 
-#if APP_MODE != 0
+#if APP_MODE == 5 || APP_MODE == 9
 static uint8_t meta_append_i32(uint8_t *b, uint16_t *p, uint16_t cap,
                                uint16_t key, int32_t v)
 {
@@ -1151,7 +1200,7 @@ static uint8_t meta_append_key(uint8_t *b, uint16_t *p, uint16_t cap,
         return meta_append_num(b, p, cap, key, META_TYPE_U16, APP_MAX_DATAGRAM, 2u);
     case META_NINO_MODE:
         return meta_append_num(b, p, cap, key, META_TYPE_U16, APP_FORMAT_ID, 2u);
-#if APP_MODE != 0
+#if APP_MODE == 5 || APP_MODE == 9
     case META_RX_FREQ_OFFSET:
         return meta_append_i32(b, p, cap, key,
                                qpsk_rx_frequency_offset_centihz(&g_qpsk_rx));
@@ -1351,6 +1400,7 @@ static void handle_send(const wire_msg_t *msg)
         g_txq[slot].addr_idx = (uint8_t)addr_idx;
         g_txq[slot].tag = tag;
         g_txq[slot].protocol = protocol;
+        g_txq[slot].from = from;
         g_queue_order++;
         if (g_queue_order == 0ul || g_queue_order == 0xFFFFFFFFul) {
             g_queue_order = 1ul;
@@ -1532,7 +1582,7 @@ static void handle_set_config(const wire_msg_t *msg)
     uint16_t i;
     uint16_t new_keyup = g_tx_keyup_ms;
     uint16_t new_tail = g_tx_tail_ms;
-#if APP_MODE != 0
+#if APP_MODE == 5 || APP_MODE == 9
     uint16_t new_preamble = g_tx_preamble_ms;
 #endif
     uint8_t result = CONFIG_ACCEPTED;
@@ -1573,7 +1623,7 @@ static void handle_set_config(const wire_msg_t *msg)
                 } else if (key == META_TX_TAIL_MS) {
                     new_tail = value;
                 } else {
-#if APP_MODE != 0
+#if APP_MODE == 5 || APP_MODE == 9
                     new_preamble = value;
 #else
                     result = CONFIG_UNSUPPORTED;
@@ -1593,7 +1643,7 @@ static void handle_set_config(const wire_msg_t *msg)
     if (result == CONFIG_ACCEPTED) {
         g_tx_keyup_ms = new_keyup;
         g_tx_tail_ms = new_tail;
-#if APP_MODE != 0
+#if APP_MODE == 5 || APP_MODE == 9
         g_tx_preamble_ms = new_preamble;
 #endif
     }
@@ -1902,6 +1952,125 @@ static uint32_t ms_to_samples(uint16_t ms)
     return ((uint32_t)ms * 576ul) / 10ul;
 }
 
+#if APP_MODE == 3
+static void ofdm_tx_fill_slot(uint8_t slot, uint16_t symbol_index)
+{
+    uint8_t bits[OFDM_HEADER_BYTES];
+
+    if (symbol_index < OFDM_TRAINING_SYMBOLS) {
+        ofdm_tx_symbol(ofdm_training_bits, g_ofdm_tx_slots[slot]);
+    } else if (symbol_index < OFDM_TRAINING_SYMBOLS + OFDM_HEADER_SYMBOLS) {
+        ofdm_tx_symbol(g_ofdm_tx_header, g_ofdm_tx_slots[slot]);
+    } else {
+        ofdm_make_payload_symbol(g_ofdm_tx_wire, g_ofdm_tx_wire_len,
+                                 (uint16_t)(symbol_index - OFDM_TRAINING_SYMBOLS - OFDM_HEADER_SYMBOLS),
+                                 bits);
+        ofdm_tx_symbol(bits, g_ofdm_tx_slots[slot]);
+    }
+    g_ofdm_tx_slot_symbol[slot] = (uint8_t)symbol_index;
+    g_ofdm_tx_slot_ready[slot] = 1u;
+}
+
+static void service_ofdm_tx(void)
+{
+    uint8_t slot;
+    uint16_t sym;
+
+    if (!g_ofdm_tx_active || g_tx_state == TX_IDLE) {
+        return;
+    }
+    for (slot = 0u; slot < 2u; slot++) {
+        if (!g_ofdm_tx_slot_ready[slot] &&
+            g_ofdm_tx_next_symbol < g_ofdm_tx_total_symbols) {
+            sym = g_ofdm_tx_next_symbol;
+            g_ofdm_tx_next_symbol++;
+            ofdm_tx_fill_slot(slot, sym);
+        }
+    }
+}
+
+static void ofdm_rx_frame_callback(void *user, uint8_t protocol,
+                                   const uint8_t *to, uint8_t to_len,
+                                   const uint8_t *from, uint8_t from_len,
+                                   const uint8_t *datagram, uint16_t datagram_len)
+{
+    uint16_t p = 0u;
+    uint8_t flags = 0u;
+    uint8_t addressing;
+
+    (void)user;
+    if (!g_session_active || g_closing || datagram_len > APP_MAX_DATAGRAM) {
+        return;
+    }
+    if (from_len > 0u) {
+        flags |= 0x01u;
+    }
+    if (to_len > 0u) {
+        flags |= 0x02u;
+    }
+    addressing = (to_len == 0u) ? 1u : 3u;
+    if ((uint32_t)3u + 10u + (uint32_t)to_len + (uint32_t)from_len +
+        (uint32_t)datagram_len + g_outcome_reserve > evt_free()) {
+        return;
+    }
+    put8(g_event_payload, &p, flags);
+    put8(g_event_payload, &p, protocol);
+    put8(g_event_payload, &p, addressing);
+    if (from_len > 0u) {
+        put8(g_event_payload, &p, from_len);
+        put_bytes(g_event_payload, &p, from, from_len);
+    }
+    if (to_len > 0u) {
+        put8(g_event_payload, &p, to_len);
+        put_bytes(g_event_payload, &p, to, to_len);
+    }
+    put16(g_event_payload, &p, datagram_len);
+    put_bytes(g_event_payload, &p, datagram, datagram_len);
+    if (evt_put(MSG_RECEIVED, g_event_payload, p)) {
+        g_rx_packets++;
+        pulse_pkt_led();
+    }
+}
+
+static void service_ofdm_rx(void)
+{
+    uint16_t budget = 256u;
+    uint32_t sum_abs = 0ul;
+    uint16_t count = 0u;
+
+    while (budget-- > 0u && g_psk_adc_tail != g_psk_adc_head) {
+        int16_t sample = g_psk_adc_ring[g_psk_adc_tail];
+        g_psk_adc_tail++;
+        if (g_psk_adc_tail >= PSK_ADC_RING_SIZE) {
+            g_psk_adc_tail = 0u;
+        }
+        g_ofdm_adc_sum -= g_ofdm_adc_hist[g_ofdm_adc_hist_pos];
+        g_ofdm_adc_hist[g_ofdm_adc_hist_pos] = sample;
+        g_ofdm_adc_sum += sample;
+        g_ofdm_adc_hist_pos++;
+        if (g_ofdm_adc_hist_pos >= 5u) {
+            g_ofdm_adc_hist_pos = 0u;
+        }
+        g_ofdm_adc_phase = (uint8_t)(g_ofdm_adc_phase + 5u);
+        if (g_ofdm_adc_phase >= 24u) {
+            int32_t avg;
+            g_ofdm_adc_phase = (uint8_t)(g_ofdm_adc_phase - 24u);
+            avg = g_ofdm_adc_sum / 5;
+            sum_abs += (uint32_t)(avg < 0 ? -avg : avg);
+            count++;
+            ofdm_rx_push_sample(&g_ofdm_rx, (int16_t)avg);
+        }
+    }
+    if (count > 0u) {
+        uint32_t e = sum_abs / count;
+        if (e > 65535ul) {
+            e = 65535ul;
+        }
+        g_ofdm_rx_energy = (uint16_t)e;
+    }
+}
+#endif
+
 static void tx_kickoff(void)
 {
     uint8_t slot = 0xFFu;
@@ -1942,6 +2111,55 @@ static void tx_kickoff(void)
     tag = g_txq[slot].tag;
     priority = g_txq[slot].priority;
     work_len = g_txq[slot].len;
+#if APP_MODE == 3
+    {
+        uint8_t to_len = 0u;
+        const uint8_t *to_bytes = NULL;
+        uint8_t from_len = 0u;
+        const uint8_t *from_bytes = NULL;
+        uint16_t payload_symbols;
+        uint16_t total_symbols;
+
+        if (addr_idx != ADDR_IDX_EVERYONE && g_addrs[addr_idx].kind == 1u) {
+            to_len = g_addrs[addr_idx].len;
+            to_bytes = g_addrs[addr_idx].bytes;
+        }
+        if (g_txq[slot].from.kind == 1u) {
+            from_len = g_txq[slot].from.len;
+            from_bytes = g_txq[slot].from.bytes;
+        }
+        if (ofdm_prepare_host_frame(&g_txq[slot].protocol,
+                                    to_bytes, to_len, from_bytes, from_len,
+                                    g_txq[slot].data, work_len,
+                                    g_ofdm_tx_header, g_ofdm_tx_wire,
+                                    sizeof(g_ofdm_tx_wire),
+                                    &g_ofdm_tx_wire_len) != 0) {
+            (void)queue_remove(slot, 1u, DROP_NO_LONGER_FITS);
+            return;
+        }
+        payload_symbols = ofdm_payload_symbols(g_ofdm_tx_wire_len);
+        total_symbols = (uint16_t)(OFDM_TRAINING_SYMBOLS + OFDM_HEADER_SYMBOLS + payload_symbols);
+        if (payload_symbols == 0u || total_symbols <= 2u) {
+            (void)queue_remove(slot, 1u, DROP_NO_LONGER_FITS);
+            return;
+        }
+        g_ofdm_tx_total_symbols = total_symbols;
+        g_ofdm_tx_next_symbol = 2u;
+        g_ofdm_tx_cur_symbol = 0u;
+        g_ofdm_tx_slot_ready[0] = 0u;
+        g_ofdm_tx_slot_ready[1] = 0u;
+        g_ofdm_tx_slot_symbol[0] = 0u;
+        g_ofdm_tx_slot_symbol[1] = 0u;
+        ofdm_tx_fill_slot(0u, 0u);
+        ofdm_tx_fill_slot(1u, 1u);
+        g_ofdm_tx_cur_slot = 0u;
+        g_ofdm_tx_next_slot = 1u;
+        g_ofdm_tx_sample_pos = 0u;
+        g_ofdm_tx_phase = 0u;
+        g_ofdm_tx_active = 1u;
+        g_ofdm_tx_underruns = 0ul;
+    }
+#else
     if (g_txq[slot].protocol != 0u) {
         /* Profile encapsulation for non-AX.25 host protocols: a leading
          * 0xFF cannot be the first byte of an AX.25 address field. */
@@ -1952,6 +2170,7 @@ static void tx_kickoff(void)
         g_txq[slot].data[1] = g_txq[slot].protocol;
         work_len = (uint16_t)(work_len + 2u);
     }
+#endif
 #if APP_MODE == 0
     flen = ax25_append_fcs(g_txq[slot].data, work_len,
                            sizeof(g_txq[slot].data));
@@ -1962,6 +2181,10 @@ static void tx_kickoff(void)
         (void)queue_remove(slot, 1u, DROP_NO_LONGER_FITS);
         return;
     }
+#elif APP_MODE == 3
+    (void)flen;
+    (void)nbits;
+    (void)work_len;
 #else
     {
         uint16_t wire_len = 0u;
@@ -2057,6 +2280,8 @@ static uint8_t rx_busy_now(void)
 {
 #if APP_MODE == 0
     return (uint8_t)(g_demod_energy > DCD_THRESHOLD);
+#elif APP_MODE == 3
+    return (uint8_t)(g_ofdm_rx.state != 0u ? 1u : 0u);
 #else
     /* DCD is decision coherence; energy_busy is too prone to noise bursts
      * for channel-busy edges. */
@@ -2070,6 +2295,8 @@ static uint8_t rx_energy_now(void)
 {
 #if APP_MODE == 0
     return (uint8_t)(g_demod_energy > DCD_THRESHOLD);
+#elif APP_MODE == 3
+    return (uint8_t)((g_ofdm_rx.state != 0u || g_ofdm_rx_energy > 2048u) ? 1u : 0u);
 #else
     qpsk_rx_stats_t st;
     qpsk_rx_get_stats(&g_qpsk_rx, &st);
@@ -2236,7 +2463,7 @@ static void service_rx_frames(void)
     }
 }
 
-#if APP_MODE != 0
+#if APP_MODE == 5 || APP_MODE == 9
 static void psk_rx_frame_cb(void *user, const uint8_t *frame, uint16_t len)
 {
     uint8_t i;
@@ -2349,8 +2576,22 @@ void app_init(void)
     g_psk_adc_head = 0u;
     g_psk_adc_tail = 0u;
     g_psk_adc_drops = 0u;
+#if APP_MODE == 3
+    g_ofdm_adc_phase = 0u;
+    g_ofdm_adc_hist_pos = 0u;
+    g_ofdm_adc_sum = 0;
+    g_ofdm_rx_energy = 0u;
+    memset(g_ofdm_adc_hist, 0, sizeof(g_ofdm_adc_hist));
+    ofdm_rx_init(&g_ofdm_rx, ofdm_rx_frame_callback, NULL);
+    g_ofdm_tx_active = 0u;
+    g_ofdm_tx_slot_ready[0] = 0u;
+    g_ofdm_tx_slot_ready[1] = 0u;
+    g_ofdm_tx_total_symbols = 0u;
+    g_ofdm_tx_next_symbol = 0u;
+#else
     g_psk_last_failures = 0ul;
     (void)qpsk_rx_init(&g_qpsk_rx, (uint8_t)APP_MODE, psk_rx_frame_cb, 0);
+#endif
 #endif
 
     g_rx_packets = 0ul;
@@ -2372,7 +2613,7 @@ void app_init(void)
 
     g_tx_keyup_ms = DEFAULT_KEYUP_MS;
     g_tx_tail_ms = DEFAULT_TXTAIL_MS;
-#if APP_MODE != 0
+#if APP_MODE == 5 || APP_MODE == 9
     g_tx_preamble_ms = DEFAULT_PREAMBLE_MS;
 #endif
 
@@ -2408,7 +2649,10 @@ void app_service(void)
     ClrWdt();
 
     service_host_rx();
-#if APP_MODE != 0
+#if APP_MODE == 3
+    service_ofdm_rx();
+    service_ofdm_tx();
+#elif APP_MODE != 0
     service_psk_rx();
 #endif
     service_tx_completion();
@@ -2483,6 +2727,9 @@ void __attribute__((interrupt, no_auto_psv)) _T3Interrupt(void)
         g_tx_count = 0ul;
         PIN_PTT_LAT = 0;
         g_tx_abort = 0u;
+#if APP_MODE == 3
+        g_ofdm_tx_active = 0u;
+#endif
         OC1R = duty;
         return;
     }
@@ -2528,6 +2775,65 @@ void __attribute__((interrupt, no_auto_psv)) _T3Interrupt(void)
         if (g_tx_bit_phase >= AFSK_SAMPLES_PER_BIT) {
             g_tx_bit_phase = 0u;
         }
+#elif APP_MODE == 3
+        {
+            uint8_t cur_slot = g_ofdm_tx_cur_slot;
+            uint8_t next_slot = (uint8_t)(cur_slot ^ 1u);
+            uint16_t pos = g_ofdm_tx_sample_pos;
+            int16_t cur;
+            int16_t next;
+            int32_t v;
+            int32_t d;
+
+            if (!g_ofdm_tx_active) {
+                g_tx_state = TX_TAIL;
+                g_tx_count = g_tx_tail_samples;
+                g_tx_audio_end_tick = (g_clock_ticks > 0ul) ? (g_clock_ticks - 1ul) : 0ul;
+                break;
+            }
+            cur = g_ofdm_tx_slots[cur_slot][pos];
+            if ((uint16_t)(pos + 1u) < OFDM_SYMBOL_SAMPLES) {
+                next = g_ofdm_tx_slots[cur_slot][pos + 1u];
+            } else if (g_ofdm_tx_slot_ready[next_slot]) {
+                next = g_ofdm_tx_slots[next_slot][0];
+            } else {
+                next = cur;
+                g_ofdm_tx_underruns++;
+            }
+            v = (int32_t)cur + ((((int32_t)next - (int32_t)cur) * (int32_t)g_ofdm_tx_phase) / 24);
+            d = (int32_t)BOARD_PWM_MID + ((v * 375L) >> 15);
+            if (d < 0) {
+                d = 0;
+            } else if (d > (int32_t)BOARD_PWM_PERIOD) {
+                d = (int32_t)BOARD_PWM_PERIOD;
+            }
+            duty = (uint16_t)d;
+            g_ofdm_tx_phase = (uint8_t)(g_ofdm_tx_phase + 5u);
+            if (g_ofdm_tx_phase >= 24u) {
+                g_ofdm_tx_phase = (uint8_t)(g_ofdm_tx_phase - 24u);
+                pos++;
+                if (pos >= OFDM_SYMBOL_SAMPLES) {
+                    g_ofdm_tx_slot_ready[cur_slot] = 0u;
+                    g_ofdm_tx_cur_symbol++;
+                    if (g_ofdm_tx_cur_symbol >= g_ofdm_tx_total_symbols) {
+                        g_ofdm_tx_active = 0u;
+                        g_tx_state = TX_TAIL;
+                        g_tx_count = g_tx_tail_samples;
+                        g_tx_audio_end_tick = (g_clock_ticks > 0ul) ?
+                                              (g_clock_ticks - 1ul) : 0ul;
+                    } else {
+                        g_ofdm_tx_cur_slot = next_slot;
+                        g_ofdm_tx_next_slot = cur_slot;
+                        if (!g_ofdm_tx_slot_ready[next_slot]) {
+                            g_ofdm_tx_underruns++;
+                        }
+                        pos = 0u;
+                    }
+                }
+                g_ofdm_tx_sample_pos = pos;
+            }
+        }
+        (void)s;
 #else
         {
             int16_t ps;

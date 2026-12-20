@@ -1,9 +1,11 @@
 # Reduced OFDM-FM subset: implementation plan
 
-Status: research plan, companion to ADR 0006. First fixed-format
-host-side fixed-point prototype landed; no OFDM code is part of the
-delivered v0.4.0 images and no OFDM firmware image has been flashed yet.
-This is a single-mode spike, separate from the mule and NinoTNC modes 5/9.
+Status: research plan, companion to ADR 0006. Fixed-format host-side
+prototype and experimental single-mode firmware image `N9600A-ofdm-v0.5.0.hex`
+built and flashed with host TX verified; audio loopback and M0LTE.OfdmFm
+compatibility are still pending. No OFDM code is part of the delivered
+v0.4.0 mule or mode 5/9 images. This is a single-mode spike, separate from
+the mule and NinoTNC modes 5/9.
 
 ## Goal
 
@@ -267,7 +269,7 @@ not a claim of this slice.
 - **Fixed-point:** Q15 twiddles, int16 FFT butterflies with per-stage
   normalisation, saturating int16 output, no allocation, no floating
   point and no recursion. `ofdm.c` compiles standalone with XC16; the
-  host test links the existing IL2P codec and passes 145 checks covering
+  host test links the existing IL2P codec and passes 152 checks covering
   symbol mapping, cyclic prefix, encode/decode with leading offset and
   amplitude loss, protocol byte 0, and malformed inputs (`make host-test`).
 
@@ -282,12 +284,33 @@ FFT workspace plus a sample ring. The 512-point / 12 kHz choice is what
 makes the 32 KB RAM budget plausible; the 2048-point complex FFT would
 not fit comfortably beside the host layer and stack.
 
+### Firmware integration (same day)
+
+The single-mode `MODE=ofdm` target builds `N9600A-ofdm-v0.5.0.hex`:
+52660 application bytes, 26854 bytes static data, 1818 bytes stack per
+the linker map. The 57.6 kHz Timer3 ISR interpolates the 12 kHz symbol
+stream by 5/24 phase steps into the PWM output from two 528-sample
+slots; the main loop fills one symbol ahead (about 44 ms per symbol).
+The ADC ISR feeds the shared ring; the main loop applies a 5-sample
+boxcar and 5/24 phase decimation to 12 kHz, then calls the streaming
+receiver. Host RX frames are emitted as `RECEIVED` with the carried
+protocol byte, from and to addresses. Metadata reports the experimental
+mode name, 1273 bit/s, 1500 Hz occupied bandwidth limit and timing
+settings without PSK preamble keys; the host datagram limit is 443
+bytes so the worst-case addressed frame fits the 512-byte raw cap.
+
+Flashed on `pi@radio3`, the image answered `info` and `status`, sent a
+27-byte AX.25-shaped datagram with `airtime_ticks=38015`, and sent a
+custom protocol `0xCC` addressed frame with `airtime_ticks=43084`.
+The board was left running this image. What remains: analog loopback
+and ADC RX check once an audio interface is attached, OBW/crest and
+level measurements, reference compatibility, and the adaptive formats.
+
 ### What this slice does not yet do
 
-- It does not run in a flashed NinoTNC image. Integrating a single-mode
-  `ofdm` target, the 57.6 kHz to 12 kHz 24/5 resampling path, TX streaming
-  and ADC RX capture is the next firmware step, after which the on-air
-  OBW/crest/loopback gates apply.
+- The ADC receive path and over-air decode are not yet verified with an
+  audio interface; only the host streaming test and TX timing have been
+  exercised.
 - It does not interoperate with M0LTE.OfdmFm yet: replacing the custom
   header and IL2P+CRC with the reference payload codec, header code and
   LDPC encoder/decoder for the low-band format is the compatibility step.

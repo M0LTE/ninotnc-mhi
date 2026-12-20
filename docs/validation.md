@@ -13,8 +13,8 @@ single-mode images. Technical details are in `docs/design.md`,
   HDLC, AX.25, KISS, shared-flag HDLC rebind and AFSK loopback),
   `tests/test_wire.c` (COBS and wire framing), `tests/test_il2p.c` (5336
   checks against IL2P v0.6/M0LTE vectors and error cases),
-  `tests/test_ofdm.c` (145 checks for the fixed-format OFDM-FM fixed-point
-  prototype), `tests/test_qpsk_tx.c` (138623 checks) and
+  `tests/test_ofdm.c` (152 checks for the fixed-format OFDM-FM fixed-point
+  prototype and streaming receiver), `tests/test_qpsk_tx.c` (138623 checks) and
   `tests/test_qpsk_rx.c` (614 checks).
 - `make image-test`: `tools/verify_image.py`, `tests/test_image.py` (13
   checks on the built hex, bootloader bytes, signature line, config words
@@ -124,9 +124,10 @@ Prebuilt images (byte-identical to the `make` outputs):
 
 | Image | Hex lines | Application bytes | SHA-256 |
 |---|---:|---:|---|
-| `prebuilt/N9600A-native-v0.4.0.hex` | 2383 | 23720 | `158e1ed9bfc1b1687b273cabe509fdf2709d0a354b151e9b594b4fc64aaa2f95` |
-| `prebuilt/N9600A-mode5-v0.4.0.hex` | 5762 | 77776 | `3ebf344a93283a025b5e0b7a2ae0781f0f82fd0c28bb37528817080d3833602d` |
-| `prebuilt/N9600A-mode9-v0.4.0.hex` | 5761 | 77756 | `7471a37b24a5b03c31ada56be6285eb78f099353aca4ba6cd27909980835e49d` |
+| `prebuilt/N9600A-native-v0.4.0.hex` | 2386 | 23768 | `4c553274f7a0b897edff67138ba59655faa6e8b46ff5fab29fa1223520acb6d2` |
+| `prebuilt/N9600A-mode5-v0.4.0.hex` | 5763 | 77788 | `b55a78fad3ed230a4d75bc7ff0d407922f7b4951610048b6d274f0ca57bc6b5e` |
+| `prebuilt/N9600A-mode9-v0.4.0.hex` | 5762 | 77768 | `5999fb7256f1afdb201bb3d939cf421b2c1fd3cc7bcd6770f50edf566c5129cb` |
+| `prebuilt/N9600A-ofdm-v0.5.0.hex` | 4191 | 52660 | `95cb8b1156bd492bb599a93096df760b156a41143f89b08a2eef554f3d36b826` |
 
 ### Flashing
 
@@ -191,3 +192,27 @@ On the mode 9 v0.4.0 image on `pi@radio3`:
 - PTT electrical timing, PWM spectrum, Bessel filter response, 8-bit PWM
   quantisation and deviation calibration.
 - Measured QPSK RX CPU load and TX+RX coexistence on the target.
+
+
+### Experimental OFDM-FM v0.5.0 image
+
+The fixed-format non-adaptive OFDM-FM single-mode image was built
+(`MODE=ofdm`, 4191 hex lines, 52660 application bytes, 26854 bytes
+static data and 1818 bytes stack per the linker map) and flashed on
+`pi@radio3` over the native protocol from v0.4.0 mode 9:
+
+- `info` returned firmware 0.5.0, max datagram 443 bytes, capabilities
+  `0x0000070e` and protocol features `0x00000007`.
+- `status` returned 19 metadata items, including the experimental mode
+  name, BPSK modulation, IL2P+CRC framing, rate 1273 bit/s, occupied
+  bandwidth limit 1500 Hz and timing settings (no PSK preamble keys).
+- `send-hello` transmitted a 27-byte AX.25-shaped datagram through the
+  OFDM host frame and reported `airtime_ticks=38015` (15 symbols of
+  528 samples at 12 kHz, resampled 24/5 to the 57.6 kHz board tick).
+- A custom protocol byte `0xCC` send to `QSO` from `M0LTE` was accepted
+  and transmitted (`airtime_ticks=43084`), exercising the opaque
+  protocol and address fields in the OFDM host frame.
+- The board was left running the OFDM v0.5.0 image. Analog loopback,
+  on-air decoding, the ADC receive path, occupied bandwidth and
+  M0LTE.OfdmFm interoperability are not yet verified because no audio
+  interface is attached.

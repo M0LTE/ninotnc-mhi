@@ -181,11 +181,81 @@ static void test_bad_inputs(void)
     CHECK(ofdm_burst_samples(OFDM_MAX_RAW_WIRE + 1u) == 0ul, "wire bytes too large");
 }
 
+typedef struct {
+    int called;
+    uint8_t protocol;
+    uint8_t to[32];
+    uint8_t from[32];
+    uint8_t to_len;
+    uint8_t from_len;
+    uint8_t datagram[64];
+    uint16_t datagram_len;
+} rx_capture_t;
+
+static void rx_callback(void *user, uint8_t protocol,
+                        const uint8_t *to, uint8_t to_len,
+                        const uint8_t *from, uint8_t from_len,
+                        const uint8_t *datagram, uint16_t datagram_len)
+{
+    rx_capture_t *c = (rx_capture_t *)user;
+    if (c->called) {
+        return;
+    }
+    c->called = 1;
+    c->protocol = protocol;
+    c->to_len = to_len < sizeof(c->to) ? to_len : (uint8_t)sizeof(c->to);
+    c->from_len = from_len < sizeof(c->from) ? from_len : (uint8_t)sizeof(c->from);
+    c->datagram_len = datagram_len < sizeof(c->datagram)
+                          ? datagram_len : (uint16_t)sizeof(c->datagram);
+    memcpy(c->to, to, c->to_len);
+    memcpy(c->from, from, c->from_len);
+    memcpy(c->datagram, datagram, c->datagram_len);
+}
+
+static void test_streaming_receiver(void)
+{
+    static const uint8_t protocol = 0x42u;
+    static const uint8_t to[] = { 'Q', 'S', 'O' };
+    static const uint8_t from[] = { 'M', '0', 'L', 'T', 'E' };
+    static const uint8_t message[] = "streaming ofdm receiver";
+    static ofdm_rx_t rx;
+    rx_capture_t cap;
+    uint32_t n = 0ul;
+    uint32_t i;
+    const uint32_t offset = 123ul;
+
+    memset(&cap, 0, sizeof(cap));
+    CHECK(ofdm_encode_burst(&protocol, to, (uint8_t)sizeof(to), from,
+                            (uint8_t)sizeof(from), message,
+                            (uint16_t)(sizeof(message) - 1u),
+                            burst, (uint32_t)(sizeof(burst) / sizeof(burst[0])),
+                            &n) == 0,
+          "stream encode failed");
+    ofdm_rx_init(&rx, rx_callback, &cap);
+    for (i = 0ul; i < offset; i++) {
+        ofdm_rx_push_sample(&rx, 0);
+    }
+    for (i = 0ul; i < n; i++) {
+        ofdm_rx_push_sample(&rx, burst[i]);
+    }
+    CHECK(cap.called == 1, "stream callback not called once: %d", cap.called);
+    CHECK(cap.protocol == protocol, "stream protocol %u", (unsigned)cap.protocol);
+    CHECK(cap.to_len == sizeof(to) && memcmp(cap.to, to, sizeof(to)) == 0,
+          "stream to mismatch");
+    CHECK(cap.from_len == sizeof(from) && memcmp(cap.from, from, sizeof(from)) == 0,
+          "stream from mismatch");
+    CHECK(cap.datagram_len == sizeof(message) - 1u
+              && memcmp(cap.datagram, message, sizeof(message) - 1u) == 0,
+          "stream datagram mismatch");
+    CHECK(rx.frames == 1u, "stream frame counter %u", (unsigned)rx.frames);
+}
+
 int main(void)
 {
     test_symbol_primitives();
     test_burst_roundtrip();
     test_bad_inputs();
+    test_streaming_receiver();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

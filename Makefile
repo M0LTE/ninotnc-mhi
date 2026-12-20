@@ -28,8 +28,11 @@ FW_HEX := $(BUILD_DIR)/N9600A-mode5-v0.4.0.hex
 else ifeq ($(MODE),mode9)
 APP_MODE_DEF := 9
 FW_HEX := $(BUILD_DIR)/N9600A-mode9-v0.4.0.hex
+else ifeq ($(MODE),ofdm)
+APP_MODE_DEF := 3
+FW_HEX := $(BUILD_DIR)/N9600A-ofdm-v0.5.0.hex
 else
-$(error MODE must be mule, mode5 or mode9)
+$(error MODE must be mule, mode5, mode9 or ofdm)
 endif
 MODE_STAMP := $(BUILD_DIR)/.mode-$(MODE)
 
@@ -50,8 +53,12 @@ FW_SOURCES := \
 	firmware/src/modem/afsk.c
 
 ifneq ($(APP_MODE_DEF),0)
-FW_SOURCES += firmware/src/modem/il2p.c firmware/src/modem/qpsk_tx.c \
-	firmware/src/modem/qpsk_rx.c
+FW_SOURCES += firmware/src/modem/il2p.c
+endif
+ifeq ($(APP_MODE_DEF),3)
+FW_SOURCES += firmware/src/modem/ofdm.c
+else ifneq ($(APP_MODE_DEF),0)
+FW_SOURCES += firmware/src/modem/qpsk_tx.c firmware/src/modem/qpsk_rx.c
 endif
 
 MODEM_SOURCES := \
@@ -79,6 +86,7 @@ $(APP_ELF): $(MODE_STAMP) $(FW_SOURCES) firmware/src/board.h firmware/src/app.h 
 		firmware/src/modem/qpsk_rx.h firmware/src/modem/qpsk_rx_tables.inc \
 		firmware/src/modem/il2p.c firmware/src/modem/qpsk_tx.c \
 		firmware/src/modem/qpsk_rx.c \
+		firmware/src/modem/ofdm.c firmware/src/modem/ofdm.h firmware/src/modem/ofdm_tables.inc \
 		firmware/linker/p33EP256GP502_app.gld
 	@mkdir -p $(BUILD_DIR)
 	$(XC16_GCC) $(CFLAGS_XC16) $(FW_SOURCES) -o $@

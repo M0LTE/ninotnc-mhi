@@ -392,7 +392,7 @@ and airtime use it.
 | `firmware/src/modem/afsk.c/.h` | AFSK modulator, quadrature demodulator, sine table |
 | `firmware/src/modem/kiss.c/.h` | legacy KISS codec retained for host tests only |
 | `firmware/src/modem/il2p.c/.h` | portable IL2P+CRC encoder/decoder, RS, scrambler, Hamming trailer, streaming deframer |
-| `firmware/src/modem/ofdm.c/.h`, `ofdm_tables.inc` | host-side fixed-point first slice of the fixed-format low-band OFDM-FM prototype and its 512-point Q15 twiddle table (not yet in a firmware image) |
+| `firmware/src/modem/ofdm.c/.h`, `ofdm_tables.inc` | fixed-point low-band OFDM-FM engine (512-point Q15 FFT, 56 BPSK carriers, streaming receiver, IL2P+CRC host framing); integrated in the experimental `MODE=ofdm` v0.5.0 image |
 | `firmware/src/modem/qpsk_tx.c/.h`, `qpsk_tx_tables.inc` | fixed-point QPSK TX modulator, RRC and carrier tables |
 | `firmware/src/modem/qpsk_rx.c/.h`, `qpsk_rx_tables.inc` | fixed-point QPSK RX demodulator, filters and IL2P integration |
 | `firmware/linker/p33EP256GP502_app.gld` | application region capped below PC 0x029400 |
