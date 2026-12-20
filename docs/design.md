@@ -64,9 +64,9 @@ correctly with +/-500 ppm clock error and +/-50 Hz tone offset.
 
 ## TX path and queue
 
-`g_txq` holds four datagram slots, at most two per destination address
-(and two to `Everyone`). Each slot stores the tag, priority, destination
-table index, datagram length and up to 512 bytes. A host `SEND` is
+`g_txq` holds four datagram slots shared by all destinations. Each slot
+stores the tag, priority, destination table index, datagram length and up
+to 512 bytes. A host `SEND` is
 accepted only after the identity is set, the datagram is 1..512 bytes and
 a slot is free. The response is queued before any transmission starts.
 
@@ -185,6 +185,13 @@ Plain-profile semantics (v0.2.0):
   new address raises `LINK_STATE` (Configured, format 6, rate 1200,
   datagram/burst room 512, age 0, located, not gone). `SNAPSHOT` returns
   the remembered entries in that order; `Everyone` is not entered.
+- The shared queue is bounded by four datagrams. When the fourth is
+  accepted, `CONGESTION(writable=false)` is raised for its destination;
+  when a slot frees so the queue has room again, `CONGESTION(writable=true)`
+  is raised for the marked addresses. A send arriving while the queue is
+  full gets `QueueFull`. If a send to a known address is refused while the
+  queue is full, that address is marked too (if not already) so the host
+  learns when it can resume.
 - Capability bits set in `HELLO_ACK`: `ExactTransmitted`, `Cancel`,
   `ChannelBusy`, `Congestion`, `Occupancy`, `ExpeditedFirstSlot`,
   `Closed/Lifetime` (wire bit 13), `Metadata` (wire bit 14). `Adaptive`,

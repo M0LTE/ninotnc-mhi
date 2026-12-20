@@ -30,8 +30,8 @@ convention.
 |---|---|---|
 | `0x000000..0x000003` | `0x00000..0x00007` | reset: `GOTO 0x000200` |
 | `0x000004..0x0001ff` | `0x00008..0x003ff` | interrupt vector table (T3, AD1, U1RX, U1TX populated) |
-| `0x000200..0x00165b` | `0x00400..0x02cb7` | XC16 startup, application code, ISRs, and flash image of initialized data (includes the 256-byte sine table) |
-| `0x00165c..0x0293ff` | not in image | unused application flash, left as-is |
+| `0x000200..0x002af9` | `0x00400..0x055f3` | v0.2.0 XC16 startup, application code, ISRs, and initialized data image |
+| `0x002afa..0x0293ff` | not in image | unused application flash, left as-is |
 | `0x029400..0x02afeb` | `0x52800..0x55fd7` | stock bootloader |
 | `0x02afec..0x02afef` | `0x55fd8..0x55fdf` | erased gap (stock hex omits these bytes; written as `0xff`) |
 | `0x02aff0..0x02affb` | `0x55fe0..0x55ff7` | stock config words: FICD, FPOR, FWDT, FOSC, FOSCSEL, FGS |
@@ -66,15 +66,41 @@ words, so an accidentally swapped 512GP blob cannot slip into an image.
 
 ## Entering the bootloader from this firmware
 
-The stock application and bootloader agree on this host-visible trigger:
+There are two host-visible entry paths. Both call
+`board_enter_stock_bootloader()` in `firmware/src/board.c`.
+
+### Native entry (primary)
+
+`docs/host-wire-format.md` defines the reliable request `ENTER_BOOTLOADER`
+(type `0x2b`, empty payload). The firmware sends the transport `MSG_ACK`,
+drains the UART TX ring and shift register while clearing the watchdog,
+and jumps to the stock bootloader. `tools/ninotnc_flash.py` uses this path
+by default once v0.2.0 firmware is running, then speaks the stock
+bootloader's ASCII and Intel HEX protocol.
+
+### Legacy escape (recovery)
+
+The stock application, stock `flashtnc.py` and the stock bootloader agree
+on this host-visible trigger:
 
 ```
 C0 0D 37 C0    KISS frame: type 0x0D (BOOTLOADER), one payload byte 0x37
 ```
 
-In this firmware the KISS parser (`firmware/src/modem/kiss.c`) passes
-that frame to `app_kiss_frame()` in `firmware/src/app.c`, which calls
-`board_enter_stock_bootloader()` in `firmware/src/board.c`. That function:
+v0.2.0 has no KISS parser. Instead, the native wire receiver
+(`host_rx_byte()` in `firmware/src/app.c`) scans raw non-zero bytes for
+that exact four-byte sequence whenever it is idle outside a native frame.
+Native frames are `0x00` + COBS bytes + `0x00`; COBS bytes are never zero,
+and the scanner is not run between a frame's leading zero and terminator.
+On a match it calls `board_enter_stock_bootloader()` immediately. The
+GETALL frames and lone `R` probe sent by stock `flashtnc.py` before the
+magic are ignored harmlessly. This path is a maintenance escape, not part
+of the host API, and keeps `tools/ninotnc_flash.py --legacy` and stock
+`flashtnc.py` able to reflash the board.
+
+### Handoff
+
+`board_enter_stock_bootloader()`:
 
 1. clears GIE and disables Timer3, ADC and UART interrupts,
 2. drops PTT and the LEDs, returns OC1 to mid-scale, clears the watchdog,
@@ -91,9 +117,9 @@ After that handoff the stock bootloader answers `K` on the UART, accepts
 reset. That is why the stock `flashtnc.py` can flash this firmware again,
 or flash the stock image back over it, with no special host changes.
 
-Before the first custom flash, the chip is running the stock application,
-which already implements the same `C0 0D 37 C0` handshake, so the normal
-`flashtnc.py` flow applies unchanged.
+Before the first custom flash, the chip runs the stock application, which
+implements the `C0 0D 37 C0` handshake, so the normal stock `flashtnc.py`
+flow or `tools/ninotnc_flash.py --legacy` applies unchanged.
 
 ## Stock host protocol summary
 
@@ -103,9 +129,8 @@ At 57600 8N1, no flow control:
 2. Probe a stranded bootloader with a single `R`; `K` means a previous
    flash was interrupted and the bootloader is already listening.
 3. Otherwise send three payload-less GETALL KISS frames (`C0 0B C0`) and
-   drain them. This firmware replies to GETALL with a diagnostic string
-   on KISS type `0xE0`; `flashtnc.py` discards it. The bare `C0 0B C0`
-   form has no payload byte, which the KISS parser accepts.
+   drain them. Stock firmware replies with a diagnostic string on KISS
+   type `0xE0`; `flashtnc.py` discards it. v0.2.0 ignores those bytes.
 4. Send `C0 0D 37 C0`; wait for `K` (up to 15 s).
 5. Send `V`; one letter comes back (lowercase = dsPIC33EP256GP, uppercase
    = dsPIC33EP512GP). A hex target mismatch aborts.

@@ -2,7 +2,7 @@
 """Checks on the built flashable image and the build helpers.
 
 Run with the final hex path, or let the default locate
-firmware/build/N9600A-hello-v0.1.0.hex.
+firmware/build/N9600A-native-v0.2.0.hex.
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import build_image  # noqa: E402
 import verify_image  # noqa: E402
 
-DEFAULT_HEX = ROOT / "firmware" / "build" / "N9600A-hello-v0.1.0.hex"
+DEFAULT_HEX = ROOT / "firmware" / "build" / "N9600A-native-v0.2.0.hex"
 HEX_PATH = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else DEFAULT_HEX
 if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
     del sys.argv[1]
@@ -101,7 +101,7 @@ class ImageTests(unittest.TestCase):
         self.assertEqual(verify_image.verify(HEX_PATH, build_image.DEFAULT_BOOT), [])
 
     def test_prebuilt_hex_is_in_sync(self) -> None:
-        prebuilt = ROOT / "prebuilt" / "N9600A-hello-v0.1.0.hex"
+        prebuilt = ROOT / "prebuilt" / "N9600A-native-v0.2.0.hex"
         if HEX_PATH.resolve() == prebuilt.resolve():
             self.skipTest("running against prebuilt file itself")
         if not prebuilt.exists():

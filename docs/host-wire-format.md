@@ -306,14 +306,15 @@ and ReceivingBracket are false.
   the first time `SEND` is accepted for it. `SNAPSHOT` returns those entries
   in first-sent order. Up to 8 addresses are remembered; further new
   addresses get `QueueFull`.
-- Queue: four datagram slots, at most two per destination (and two to
-  `Everyone`). Contract semantics win: accepted datagrams end in exactly
-  one `TRANSMITTED` or `DROPPED`. `CANCEL` removes queued datagrams and
-  emits `DROPPED(Cancelled)` in queue order. Accepting the second datagram
-  for a destination raises `CONGESTION(writable=false)`; further sends to
-  it return `QueueFull`; when the count falls to one or zero,
-  `CONGESTION(true)` is raised. Expedited datagrams are sent before
-  ordinary ones. The queue is bounded by count, not by estimated airtime.
+- Queue: four datagram slots shared by all destinations, bounded by count
+  rather than estimated airtime. Accepted datagrams end in exactly one
+  `TRANSMITTED` or `DROPPED`. `CANCEL` removes queued datagrams and emits
+  `DROPPED(Cancelled)` in queue order. Accepting the fourth datagram raises
+  `CONGESTION(writable=false)` for its destination; sends arriving while
+  the queue is full return `QueueFull` (and if the destination is already
+  in the address table it is marked too). When a slot frees,
+  `CONGESTION(writable=true)` is raised for each marked address. Expedited
+  datagrams are sent before ordinary ones.
 - A burst already keyed when `CANCEL`, `CLOSE` or a new `HELLO` arrives is
   handled as follows: `CANCEL` does not affect it, `CLOSE` lets it finish
   and emits its `TRANSMITTED` before `CLOSED`, and a new `HELLO` aborts it

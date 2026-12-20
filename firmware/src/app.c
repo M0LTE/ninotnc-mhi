@@ -47,7 +47,6 @@
 #define EVT_RING_SIZE 4096u
 #define MAX_ADDRESSES 8u
 #define MAX_QUEUE 4u
-#define MAX_PER_DEST 2u
 #define ACK_TIMEOUT_MS 400u
 #define LEASE_TIMEOUT_MS 5000u
 #define OWN_TAIL_MS 100u
@@ -721,18 +720,6 @@ static uint8_t queue_total_used(void)
     return n;
 }
 
-static uint8_t queue_count_for(uint8_t addr_idx)
-{
-    uint8_t i;
-    uint8_t n = 0u;
-    for (i = 0u; i < MAX_QUEUE; i++) {
-        if (g_txq[i].used && g_txq[i].addr_idx == addr_idx) {
-            n++;
-        }
-    }
-    return n;
-}
-
 static void queue_clear_all(void)
 {
     uint8_t i;
@@ -747,8 +734,8 @@ static void queue_clear_all(void)
 
 static void queue_remove(uint8_t slot, uint8_t emit_reason, uint8_t reason)
 {
-    uint8_t addr_idx = g_txq[slot].addr_idx;
     uint32_t tag = g_txq[slot].tag;
+    uint8_t i;
 
     if (!g_txq[slot].used) {
         return;
@@ -757,10 +744,17 @@ static void queue_remove(uint8_t slot, uint8_t emit_reason, uint8_t reason)
     if (emit_reason) {
         (void)emit_dropped(tag, reason);
     }
-    if (!g_closing && g_session_active && congestion_get(addr_idx) &&
-        queue_count_for(addr_idx) <= (MAX_PER_DEST / 2u)) {
-        congestion_set(addr_idx, 0u);
-        emit_congestion(addr_idx, 1u);
+    if (!g_closing && g_session_active && queue_total_used() < MAX_QUEUE) {
+        if (g_everyone_congestion_full) {
+            congestion_set(ADDR_IDX_EVERYONE, 0u);
+            emit_congestion(ADDR_IDX_EVERYONE, 1u);
+        }
+        for (i = 0u; i < g_addr_count; i++) {
+            if (g_addrs[i].valid && g_addrs[i].congestion_full) {
+                congestion_set(i, 0u);
+                emit_congestion(i, 1u);
+            }
+        }
     }
 }
 
@@ -1110,12 +1104,27 @@ static void handle_send(const wire_msg_t *msg)
         result = SEND_NO_IDENTITY;
     } else if (dlen == 0u || dlen > APP_MAX_DATAGRAM) {
         result = SEND_TOO_LARGE;
-    } else if (evt_free() < 220u || queue_total_used() >= MAX_QUEUE) {
+    } else if (evt_free() < 220u) {
         result = SEND_QUEUE_FULL;
+    } else if (queue_total_used() >= MAX_QUEUE) {
+        result = SEND_QUEUE_FULL;
+        if (to.kind == 3u) {
+            if (!g_everyone_congestion_full) {
+                congestion_set(ADDR_IDX_EVERYONE, 1u);
+                emit_congestion(ADDR_IDX_EVERYONE, 0u);
+            }
+        } else {
+            int8_t existing = addr_table_find_by_key(to.key);
+            if (existing >= 0 && !g_addrs[existing].congestion_full) {
+                congestion_set((uint8_t)existing, 1u);
+                emit_congestion((uint8_t)existing, 0u);
+            }
+        }
     } else {
+        addr_idx = -1;
+        is_new = 0u;
         if (to.kind == 3u) {
             addr_idx = (int8_t)ADDR_IDX_EVERYONE;
-            is_new = 0u;
         } else {
             addr_idx = addr_table_find_by_key(to.key);
             if (addr_idx < 0) {
@@ -1128,23 +1137,7 @@ static void handle_send(const wire_msg_t *msg)
                     result = SEND_QUEUE_FULL;
                     goto send_refused;
                 }
-            } else {
-                is_new = 0u;
             }
-            if (queue_count_for((uint8_t)addr_idx) >= MAX_PER_DEST) {
-                if (is_new) {
-                    /* Do not leave an address with no accepted datagram. */
-                    g_addr_count--;
-                    g_addrs[g_addr_count].valid = 0u;
-                }
-                result = SEND_QUEUE_FULL;
-                goto send_refused;
-            }
-        }
-        if (to.kind == 3u &&
-            queue_count_for(ADDR_IDX_EVERYONE) >= MAX_PER_DEST) {
-            result = SEND_QUEUE_FULL;
-            goto send_refused;
         }
 
         for (slot = 0u; slot < MAX_QUEUE; slot++) {
@@ -1154,6 +1147,10 @@ static void handle_send(const wire_msg_t *msg)
             }
         }
         if (!found) {
+            if (is_new) {
+                g_addr_count--;
+                g_addrs[g_addr_count].valid = 0u;
+            }
             result = SEND_QUEUE_FULL;
             goto send_refused;
         }
@@ -1171,7 +1168,7 @@ static void handle_send(const wire_msg_t *msg)
         if (is_new) {
             (void)emit_link_state_idx((uint8_t)addr_idx);
         }
-        if (queue_count_for((uint8_t)addr_idx) == MAX_PER_DEST &&
+        if (queue_total_used() >= MAX_QUEUE &&
             !congestion_get((uint8_t)addr_idx)) {
             congestion_set((uint8_t)addr_idx, 1u);
             emit_congestion((uint8_t)addr_idx, 0u);
