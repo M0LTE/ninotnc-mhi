@@ -202,6 +202,11 @@ typedef struct {
             int32_t sum_im[OFDM_CARRIERS];
         } train;
         int8_t llr[M0_OFDM_CW_BITS];
+        /* Quarter-wave half-difference for the complex cyclic-prefix
+         * search; only live in SEARCH, before LLR/check storage is used. */
+        struct {
+            int16_t q[M0_OFDM_RX_RING_SAMPLES];
+        } search;
     } l;
     union {
         struct {
@@ -225,11 +230,14 @@ typedef struct {
     uint16_t collect_base;
     uint16_t collect_wait;
     int16_t timing_shift;
-    int32_t cp_sa;
-    int32_t cp_sb;
+    int32_t cp_sa_re;
+    int32_t cp_sa_im;
+    int32_t cp_sb_re;
+    int32_t cp_sb_im;
     int32_t cp_s2a;
     int32_t cp_s2b;
-    int32_t cp_sab;
+    int32_t cp_cre;
+    int32_t cp_cim;
     int32_t dc_est;
     int32_t best_score;
     int16_t rot_re;

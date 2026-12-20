@@ -280,9 +280,10 @@ baseline.
   state in MHI `RECEIVED` events. Report/prelude/identification callbacks
   exist in `m0_ofdm.c`; the app layer does not yet expose adaptive host
   events, and `Adaptive` remains false.
-- **Receiver:** streaming 12 kHz search by sliding-sum cyclic-prefix
-  correlation with a minimum-energy gate, a 132-point analytic
-  first-training-symbol matched-filter preview, channel estimate from the
+- **Receiver:** streaming 12 kHz search by sliding-sum complex
+  cyclic-prefix correlation (a quarter-wave half-difference removes the
+  real-only null near +/-5.86 Hz) with a minimum-energy gate, a 132-point
+  analytic first-training-symbol matched-filter preview, channel estimate from the
   6 training symbols, QPSK header demapping and header LDPC decode with
   CRC check, payload demapping with the generated permutation, int8
   layered normalised min-sum LDPC decode (up to 30 iterations), CRC-32
@@ -294,8 +295,10 @@ baseline.
   matching rot compensation. This tracks sample-clock offsets in either
   direction, including long 43-symbol bursts.
 - **Validation:** reference-rendered fixtures for formats 193 and 198,
-  a report header, a prelude burst and an identification burst are
-  committed and decode in `tests/test_ofdm.c` (772 checks). The C encoder's
+  a report header, a prelude burst, an identification burst and
+  format 192 offsets +5, +6, -6, +12 and -12 Hz are committed and decode
+  in `tests/test_ofdm.c` (792 checks); a sweep decodes continuously
+  through +/-12 Hz (and +12.5 Hz). The C encoder's
   12 kHz output resampled to 48 kHz was decoded by the M0LTE.OfdmFm
   reference `BurstFinder`/`HeaderReader`/`PayloadReceiver` for every format
   192-198, plus a prelude burst and a report burst with exact fields.
@@ -308,29 +311,33 @@ baseline.
   array, demod workspace and the 1792-entry permutation) or the TX
   codeword, two 528-sample ISR slots and the TX permutation. Runtime
   generation removed the large per-format tables: the rebuilt v0.6.0 map
-  reports 50775 bytes program memory, 23704 bytes static data and 4968
-  bytes stack headroom; `MODE=ofdm` compiles out AFSK, HDLC and QPSK/IL2P
-  engines. Host TX remains fixed format 192 with shortest-fit 4-32 symbol
+  reports 52053 bytes program memory, 23716 bytes static data and 4956
+  bytes stack headroom (complex cyclic-prefix search overlays its
+  quarter-wave scratch on the mode-local LLR scratch during search);
+  `MODE=ofdm` compiles out AFSK, HDLC and QPSK/IL2P engines. Host TX remains fixed format 192 with shortest-fit 4-32 symbol
   bursts and max datagram 23 bytes for an addressed For-item burst (29
   to Everyone without For, 27 for a to-one prelude burst at 32 symbols).
-- **Hardware check:** the rebuilt image (5173 hex lines, SHA-256
-  `3c9aa2fe4b53c78c69344f4854f91a3fc647e38f121635a8db273b9a98cefa0a`)
+- **Hardware check:** the rebuilt image (5279 hex lines, 70048
+  application bytes, SHA-256
+  `3ab0e686b99f4d2fcc823e2bd4f4cb7943591a55b5977c54beccb7b97921b9c3`)
   flashed through the native path, reports the same 19 metadata items, and
   its hardware bursts decode in both the capture-only microphone rig and
-  the new bidirectional USB audio interface. Closed-loop playback into
-  the ADC decodes short (1-byte) and long (43-symbol, 23-byte For) bursts;
+  the bidirectional USB audio interface. Closed-loop playback into the
+  ADC decodes short (1-byte) and long (43-symbol, 23-byte For) bursts;
   at the interface's 0 dB speaker setting, a WAV amplitude sweep decoded
   0.020..0.500 FS and a sample-clock sweep decoded +/-1000 ppm and up to
-  +2000 ppm on the positive side. Captured TX audio played back into the
-  receiver decodes the sent datagram (with the interface clock offset
-  corrected by resampling).
+  +2000 ppm on the positive side. With Speaker 17 (-19.5 dB), 48 kHz WAVs
+  of the short format 192 `X` burst offset +5, +6, -6, +12 and -12 Hz all
+  decoded to matching `RECEIVED` events. Captured TX audio played back
+  into the receiver decodes the sent datagram (with the interface clock
+  offset corrected by resampling).
 - **Still open:** adaptive format/link selection, station-number
   negotiation/clash handling, autonomous lone-report scheduling,
   per-neighbour format/rate state, calibrated level/deviation
-  measurements, wider cyclic-prefix search frequency tracking (notch near
-  +/-5.7 Hz), burst lengths above the per-format Z=16 caps and multiple
-  LDPC blocks, sounding bursts and MHI adaptive capabilities. The host
-  interface is still non-adaptive.
+  measurements, carrier frequency offsets beyond about +/-12 Hz (pre-FFT
+  correction or wider training acquisition), burst lengths above the
+  per-format Z=16 caps and multiple LDPC blocks, sounding bursts and MHI
+  adaptive capabilities. The host interface is still non-adaptive.
 
 ## Superseded v0.5.0 prototype (historical)
 

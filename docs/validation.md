@@ -18,11 +18,11 @@ GFSK and AFSK engines and the single-mode images. Technical details are in
   +/-1000 and +/-500 ppm clock error, noise, long frames, two-burst reset,
   pdn-generated 57.6 kHz fixtures and state size), `tests/test_il2p.c` (5336
   checks against IL2P v0.6/M0LTE vectors and error cases),
-  `tests/test_ofdm.c` (772 checks for the M0LTE bounded formats 192-198
+  `tests/test_ofdm.c` (792 checks for the M0LTE bounded formats 192-198
   codec, variable symbol bursts, format/report/prelude/identification
-  reference fixtures, 5 Hz carrier-offset fixture, reference bit vectors,
-  streaming receiver, reference and bench-capture waveform fixtures and
-  limits), `tests/test_qpsk_tx.c` (168204 checks),
+  reference fixtures, +5/+-6/+-12 Hz carrier-offset fixtures, reference
+  bit vectors, streaming receiver, reference and bench-capture waveform
+  fixtures and limits), `tests/test_qpsk_tx.c` (168204 checks),
   `tests/test_bpsk_tx.c` (288685 checks), `tests/test_qpsk_rx.c` (1662
   checks across QPSK modes 5/9/11 and BPSK modes 8/10, including a
   weak-tone lead regression test), `tests/test_afsk_modes.c` (152 checks
@@ -285,7 +285,7 @@ Prebuilt images (byte-identical to the `make` outputs):
 | `prebuilt/N9600A-mode11-v0.4.0.hex` | 6423 | 88344 | `461e60372bc6fc797d261a25eb0df1a3bb56fc0b8c1739914b4f643a8aef718e` |
 | `prebuilt/N9600A-mode12-v0.4.0.hex` | 4446 | 56740 | `31a26aa5c12c027c7dc531bf6fc336576f7ab5d54c0383323705b3597bb177d4` |
 | `prebuilt/N9600A-mode14-v0.4.0.hex` | 4451 | 56816 | `2249bf501d8ae508baa8a33f46dfa34166f8c8b6e8d408ff2552923dec22bc17` |
-| `prebuilt/N9600A-ofdm-v0.6.0.hex` | 5173 | 68344 | `3c9aa2fe4b53c78c69344f4854f91a3fc647e38f121635a8db273b9a98cefa0a` |
+| `prebuilt/N9600A-ofdm-v0.6.0.hex` | 5279 | 70048 | `3ab0e686b99f4d2fcc823e2bd4f4cb7943591a55b5977c54beccb7b97921b9c3` |
 
 The C4FSK images are 42460 application bytes, XC16 reports 31362 bytes
 program memory, 19694 bytes static data and 8978 bytes stack headroom.
@@ -295,8 +295,9 @@ mode 9, 65775 for mode 11, 56607 for mode 8 and 56613 for mode 10, with
 and 20580 bytes static data and 8092 bytes stack headroom for modes 8/10.
 The PSK and C4FSK images include the full-width matched-filter tables and
 the dsPIC DSP FIR helper added by the receiver optimisation pass. The
-OFDM image was rebuilt for the bounded 192-198 codec: 50775 bytes
-program memory, 23704 bytes static data and 4968 bytes stack headroom.
+OFDM image was rebuilt for the bounded 192-198 codec and complex
+cyclic-prefix search: 52053 bytes program memory, 23716 bytes static
+data and 4956 bytes stack headroom.
 The GFSK/AFSK images report: mode 0 32832 program / 19612 static / 9060
 stack; modes 2 and 4 32886/32898 program, 20196 static, 8476 stack; mode
 7 42090 program / 21816 static / 6856 stack; mode 12 42072 program /
@@ -445,13 +446,16 @@ header symbols, 32 payload symbols):
   Fisher-Yates interleaver follow the reference tables and algorithm.
   Receiver demodulation uses a single timing assumption, channel estimate
   and carrier frequency offset from the six training symbols (CORDIC phase
-  step and de-rotation of header/payload symbols, with folded cyclic-prefix
-  search), int8 layered normalised min-sum LDPC decoding (up to 30
-  iterations), and the same header/payload parsing. Host tests decode the
-  committed +5 Hz carrier-offset fixture, and a sweep decoded offsets up to
-  about +/-11 Hz (apart from a narrow cyclic-prefix correlation notch near
-  +/-5.7 Hz) and +/-500 ppm sample-clock error; wider tracking and the
-  notch remain open.
+  step and de-rotation of header/payload symbols, with sliding-sum
+  cyclic-prefix search), int8 layered normalised min-sum LDPC decoding (up
+  to 30 iterations), and the same header/payload parsing. The cyclic-prefix
+  search correlates complex pairs using a quarter-wave half-difference, so
+  the real-only correlation null near +/-5.86 Hz is gone. Host tests decode
+  committed +5, +6, -6, +12 and -12 Hz carrier-offset fixtures; a sweep
+  decoded continuously through +/-12 Hz (and +12.5 Hz) and +/-500 ppm
+  sample-clock error. Carrier offsets beyond about +/-12 Hz, where
+  half-subcarrier leakage and the training matched filter limit the
+  single-pass receiver, remain open.
 
 ### OFDM-FM bounded formats 192-198 and report/prelude validation
 
@@ -493,8 +497,9 @@ Host validation on 2026-12-20:
   `0xF0`) and a format 194 report burst (recommended 194, failed, query
   and not-held flags all set). The C encoder was run at 12 kHz and
   band-limited resampled 4x for the 48 kHz reference decoder.
-- The rebuilt OFDM v0.6.0 image (5173 hex lines, 68344 application bytes,
-  SHA-256 `3c9aa2fe4b53c78c69344f4854f91a3fc647e38f121635a8db273b9a98cefa0a`)
+- The preceding OFDM v0.6.0 build (5173 hex lines, 68344 application
+  bytes, SHA-256
+  `3c9aa2fe4b53c78c69344f4854f91a3fc647e38f121635a8db273b9a98cefa0a`)
   was flashed on `pi@radio3` through the native path. `status` still
   reports 19 metadata items with the fixed format 192 host TX description,
   capabilities `0x0000070e` and mode number 0. The capture-only microphone
@@ -509,12 +514,12 @@ Host validation on 2026-12-20:
 ### OFDM-FM v0.6.0 image
 
 The single-mode image (format 192 host TX, bounded formats 192-198 codec)
-was built (`MODE=ofdm`, 5173 hex lines, 68344 application bytes in the
-hex, 50775 bytes program memory, 23704 bytes static data and 4968 bytes
-stack headroom per the linker map) and flashed on `pi@radio3` from
-v0.5.0 through the web flasher core and stock bootloader; the earlier
-pre-multiformat build of the same version had 7360 hex lines and 77025
-bytes program memory:
+is built by `MODE=ofdm` (5279 hex lines, 70048 application bytes in the
+hex, 52053 bytes program memory, 23716 bytes static data and 4956 bytes
+stack headroom per the linker map). The earlier 5173-line build of the
+same version was flashed on `pi@radio3` from v0.5.0 through the web
+flasher core and stock bootloader; the earlier pre-multiformat build of
+the same version had 7360 hex lines and 77025 bytes program memory:
 
 - `info` returned firmware 0.6.0, max datagram 23 bytes, capabilities
   `0x0000070e` and protocol features `0x00000007`.
@@ -582,10 +587,13 @@ volts, deviation or FM deviation.
 - Variable payload lengths of 4 to 32 symbols are supported by the codec;
   tests cover shortest-size selection, reference bit vectors for 32
   symbols, a reference-rendered 12-symbol fixture
-  (`tests/fixtures/m0_ref_var12_12k.raw`) and a +5 Hz shifted copy
-  (`tests/fixtures/m0_ref_var12_cfo5_12k.raw`). C-generated 12- and
-  16-symbol bursts were also decoded by the M0LTE.OfdmFm reference
-  decoder.
+  (`tests/fixtures/m0_ref_var12_12k.raw`) and shifted copies at +5, +6,
+  -6, +12 and -12 Hz
+  (`tests/fixtures/m0_ref_var12_cfo5_12k.raw`,
+  `m0_ref_var12_cfo6_12k.raw`, `m0_ref_var12_cfo_m6_12k.raw`,
+  `m0_ref_var12_cfo12_12k.raw`, `m0_ref_var12_cfo_m12_12k.raw`).
+  C-generated 12- and 16-symbol bursts were also decoded by the
+  M0LTE.OfdmFm reference decoder.
 - Per-symbol comparison against the expected gain-limited host format 192
   waveform gave correlation mean 0.989 (min 0.967, max 0.999), with aligned
   residual RMS 172.9 against 1143.2 signal RMS (16.4 dB SNR). The earlier
@@ -710,22 +718,23 @@ The OFDM receiver fixes made for this interface and captured audio:
   header and payload symbols. The ADC ISR does no receive work while
   transmitting so Timer3 PWM sample timing stays clean; its divide by 5
   uses a Q15 multiply-shift.
-- **Search and lock:** cyclic-prefix scoring uses O(1) sliding sums,
-  with a minimum AC-energy gate, followed by a matched-filter preview of
-  every fourth sample of the complex first training symbol (132
-  multiply-adds). This cuts false FFT attempts that previously starved
-  the main loop. A slow DC blocker precedes the ring and a regression
-  test adds +1000 LSB DC offset.
+- **Search and lock:** cyclic-prefix scoring uses O(1) sliding sums over
+  complex pairs whose quarter-wave half-difference removes the real-only
+  +/-5.86 Hz null, with a minimum AC-energy gate, followed by a
+  matched-filter preview of every fourth sample of the complex first
+  training symbol (132 multiply-adds). This cuts false FFT attempts that
+  previously starved the main loop. A slow DC blocker precedes the ring
+  and a regression test adds +1000 LSB DC offset.
 - **Symbol timing and phase:** each payload symbol estimates the residual
   affine carrier-phase error (constant plus linear timing slope) from
   hard decisions, applies the correction, and feeds the slope back as an
   integer FFT-window shift with matching carrier-rotation compensation
   for the next symbol. Bursts with sample-clock offsets in both
   directions and the long 43-symbol burst decode. Host tests now include
-  DC offset and +/-500 ppm linear-resampled drift checks (772 OFDM checks
-  total, all passing).
+  DC offset, +/-500 ppm linear-resampled drift and +5/+-6/+-12 Hz carrier
+  offset checks (792 OFDM checks total, all passing).
 
-Hardware results with the final image (5173 hex lines, 68344
+Hardware results with the preceding build (5173 hex lines, 68344
 application bytes, 50775 bytes program memory, 23704 bytes static data,
 4968 bytes stack headroom, SHA-256
 `3c9aa2fe4b53c78c69344f4854f91a3fc647e38f121635a8db273b9a98cefa0a`):
@@ -755,6 +764,42 @@ application bytes, 50775 bytes program memory, 23704 bytes static data,
 
 The board was left running this final OFDM image with Speaker restored to
 17 (-19.5 dB).
+
+### OFDM cyclic-prefix frequency-offset fix (2026-12-20)
+
+The real-only cyclic-prefix correlation is multiplied by
+`cos(2*pi*f*512/fs)` under a carrier offset `f`, producing a null near
++/-5.86 Hz where the search missed valid bursts. The receiver now stores
+the quarter-wave half-difference `q[m] = (x[m-1] - x[m+1]) / 2` for the
+search window (overlaid on the mode-local LLR scratch during search, so
+static data rose by only 12 bytes) and correlates the complex pairs.
+Sliding updates subtract and add the leaving and entering complex products
+in 32-bit fixed point; the magnitude uses a max-plus-3/8-min approximation
+for the complex correlation ratio.
+
+Host validation and image rebuild:
+
+- Committed reference-derived 12 kHz fixtures for 1-byte format 192 `X`
+  bursts at +5, +6, -6, +12 and -12 Hz all decode in `tests/test_ofdm.c`
+  (792 checks). An ad-hoc sweep of the base fixture decoded continuously
+  from -12 Hz through +12.5 Hz; offsets at -12.5 Hz and from +/-13 Hz
+  outward still fail, consistent with half-subcarrier leakage and the
+  training matched-filter bandwidth.
+- The rebuilt v0.6.0 image (`MODE=ofdm`) has 5279 hex lines, 70048
+  application bytes in the hex, 52053 bytes program memory, 23716 bytes
+  static data and 4956 bytes stack headroom per the XC16 map, SHA-256
+  `3ab0e686b99f4d2fcc823e2bd4f4cb7943591a55b5977c54beccb7b97921b9c3`.
+  It was flashed on `pi@radio3` `/dev/ttyACM0` through the native
+  bootloader path (5279/5279 lines, bootloader version `d`) and reports
+  the same 19 metadata items.
+- Hardware check: 48 kHz WAVs carrying the short format 192 `X` bursts
+  with +5, +6, -6, +12 and -12 Hz offsets were played at 0.8 FS peak
+  through `plughw:1,0` into the TNC ADC at the restored Speaker 17
+  (-19.5 dB), Mic Capture 0 dB, AGC off and Mic Playback off settings.
+  All five produced matching `RECEIVED` events (protocol `0xF0`,
+  `ToEveryone`, one byte `0x58`). The board was left running the rebuilt
+  image with Speaker 17 (-19.5 dB); the unrelated `/dev/ttyUSB0` was not
+  touched.
 
 ### All-mode USB audio interface pass (2026-12-20)
 

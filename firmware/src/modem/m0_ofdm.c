@@ -1012,11 +1012,14 @@ static void m0_rx_reset(m0_rx_t *rx)
     rx->collect_base = 0u;
     rx->collect_wait = 0u;
     rx->timing_shift = 0;
-    rx->cp_sa = 0;
-    rx->cp_sb = 0;
+    rx->cp_sa_re = 0;
+    rx->cp_sa_im = 0;
+    rx->cp_sb_re = 0;
+    rx->cp_sb_im = 0;
     rx->cp_s2a = 0;
     rx->cp_s2b = 0;
-    rx->cp_sab = 0;
+    rx->cp_cre = 0;
+    rx->cp_cim = 0;
     rx->best_score = 0;
     rx->symbol_index = 0u;
 }
@@ -1032,43 +1035,56 @@ static void m0_rx_fft_circular(m0_rx_t *rx, uint16_t base)
     ofdm_fft512(rx->u.demod.fft_re, rx->u.demod.fft_im, 0);
 }
 
-#define M0_RX_CP_MIN_ENERGY 16
+#define M0_RX_CP_MIN_ENERGY 4
 
 /* Cyclic-prefix search uses sliding sums over the two 16-sample windows
  * (x[n-528..n-513] and x[n-16..n-1]) instead of recomputing sixteen
- * products per sample. Samples are shifted down four bits for the search
- * only, which leaves enough headroom for all six sums in 32-bit ints on
- * the dsPIC. The correlation/energy ratio is unchanged (scaling both
- * cancels) and the four discarded low bits are below the receiver noise
- * floor for any useful signal. The centred score and threshold match the
- * previous direct version; a minimum-energy gate keeps idle noise from
- * filling the main loop with matched-filter attempts. */
+ * products per sample. A real-only correlation is multiplied by
+ * cos(2*pi*f*512/fs) under a carrier offset f and vanishes near
+ * +/-5.86 Hz, so each sample also carries a quarter-wave half-difference
+ * q[m] = (x[m-1] - x[m+1]) / 2 and the search correlates the complex
+ * pairs. With both windows sliding together only the leaving and entering
+ * complex products need updating. Samples are shifted down five bits,
+ * leaving room for all complex sums in 32-bit ints on the dsPIC; the
+ * correlation/energy ratio is unchanged and a minimum-energy gate keeps
+ * idle noise from filling the main loop with matched-filter attempts. */
 static void m0_cp_sums_init(m0_rx_t *rx)
 {
     uint16_t base = m0_ring_index((uint16_t)(rx->ring_pos + 1u));
-    int32_t sa = 0;
-    int32_t sb = 0;
+    int32_t sa_re = 0;
+    int32_t sa_im = 0;
+    int32_t sb_re = 0;
+    int32_t sb_im = 0;
     int32_t s2a = 0;
     int32_t s2b = 0;
-    int32_t sab = 0;
+    int32_t cre = 0;
+    int32_t cim = 0;
     uint16_t i;
 
     for (i = 0u; i < OFDM_CP_SAMPLES; i++) {
         uint16_t p1 = m0_ring_index((uint16_t)(base + i));
         uint16_t p2 = m0_ring_index((uint16_t)(base + OFDM_FFT_SIZE + i));
-        int32_t a = (int32_t)rx->ring[p1] >> 4;
-        int32_t b = (int32_t)rx->ring[p2] >> 4;
-        sa += a;
-        sb += b;
-        s2a += a * a;
-        s2b += b * b;
-        sab += a * b;
+        int32_t ar = (int32_t)rx->ring[p1] >> 5;
+        int32_t ai = (int32_t)rx->l.search.q[p1] >> 5;
+        int32_t br = (int32_t)rx->ring[p2] >> 5;
+        int32_t bi = (int32_t)rx->l.search.q[p2] >> 5;
+        sa_re += ar;
+        sa_im += ai;
+        sb_re += br;
+        sb_im += bi;
+        s2a += ar * ar + ai * ai;
+        s2b += br * br + bi * bi;
+        cre += ar * br + ai * bi;
+        cim += ar * bi - ai * br;
     }
-    rx->cp_sa = sa;
-    rx->cp_sb = sb;
+    rx->cp_sa_re = sa_re;
+    rx->cp_sa_im = sa_im;
+    rx->cp_sb_re = sb_re;
+    rx->cp_sb_im = sb_im;
     rx->cp_s2a = s2a;
     rx->cp_s2b = s2b;
-    rx->cp_sab = sab;
+    rx->cp_cre = cre;
+    rx->cp_cim = cim;
 }
 
 static void m0_cp_sums_update(m0_rx_t *rx)
@@ -1077,36 +1093,55 @@ static void m0_cp_sums_update(m0_rx_t *rx)
     uint16_t i_an = m0_ring_index((uint16_t)(rx->ring_pos + 16u));
     uint16_t i_bo = m0_ring_index((uint16_t)(rx->ring_pos + 512u));
     uint16_t i_bn = m0_ring_index((uint16_t)(rx->ring_pos + 528u));
-    int32_t ao = (int32_t)rx->ring[i_ao] >> 4;
-    int32_t an = (int32_t)rx->ring[i_an] >> 4;
-    int32_t bo = (int32_t)rx->ring[i_bo] >> 4;
-    int32_t bn = (int32_t)rx->ring[i_bn] >> 4;
+    int32_t aor = (int32_t)rx->ring[i_ao] >> 5;
+    int32_t aoi = (int32_t)rx->l.search.q[i_ao] >> 5;
+    int32_t anr = (int32_t)rx->ring[i_an] >> 5;
+    int32_t ani = (int32_t)rx->l.search.q[i_an] >> 5;
+    int32_t bor = (int32_t)rx->ring[i_bo] >> 5;
+    int32_t boi = (int32_t)rx->l.search.q[i_bo] >> 5;
+    int32_t bnr = (int32_t)rx->ring[i_bn] >> 5;
+    int32_t bni = (int32_t)rx->l.search.q[i_bn] >> 5;
 
-    rx->cp_sa += an - ao;
-    rx->cp_sb += bn - bo;
-    rx->cp_s2a += an * an - ao * ao;
-    rx->cp_s2b += bn * bn - bo * bo;
-    rx->cp_sab += an * bn - ao * bo;
+    rx->cp_sa_re += anr - aor;
+    rx->cp_sa_im += ani - aoi;
+    rx->cp_sb_re += bnr - bor;
+    rx->cp_sb_im += bni - boi;
+    rx->cp_s2a += (anr * anr + ani * ani) - (aor * aor + aoi * aoi);
+    rx->cp_s2b += (bnr * bnr + bni * bni) - (bor * bor + boi * boi);
+    rx->cp_cre += (anr * bnr + ani * bni) - (aor * bor + aoi * boi);
+    rx->cp_cim += (anr * bni - ani * bnr) - (aor * boi - aoi * bor);
 }
 
 static int32_t m0_cp_score_from_sums(const m0_rx_t *rx)
 {
-    int32_t sum = rx->cp_sa + rx->cp_sb;
-    int32_t mean = sum / 32;
-    int32_t corr = rx->cp_sab - mean * sum + 16 * mean * mean;
-    int32_t e1 = rx->cp_s2a - 2 * mean * rx->cp_sa + 16 * mean * mean;
-    int32_t e2 = rx->cp_s2b - 2 * mean * rx->cp_sb + 16 * mean * mean;
+    int32_t sa_re = rx->cp_sa_re;
+    int32_t sa_im = rx->cp_sa_im;
+    int32_t sb_re = rx->cp_sb_re;
+    int32_t sb_im = rx->cp_sb_im;
+    int32_t ea = 16 * rx->cp_s2a - (sa_re * sa_re + sa_im * sa_im);
+    int32_t eb = 16 * rx->cp_s2b - (sb_re * sb_re + sb_im * sb_im);
+    int32_t mr;
+    int32_t mi;
+    int32_t hi;
+    int32_t lo;
     uint32_t c;
     uint32_t d;
 
-    if (e1 <= 0 || e2 <= 0) {
+    if (ea <= 0 || eb <= 0) {
         return 0;
     }
-    if (corr < 0) {
-        corr = -corr;
+    mr = 16 * rx->cp_cre - (sa_re * sb_re + sa_im * sb_im);
+    mi = 16 * rx->cp_cim - (sa_re * sb_im - sa_im * sb_re);
+    if (mr < 0) {
+        mr = -mr;
     }
-    c = (uint32_t)corr;
-    d = (uint32_t)((e1 + e2) / 2 + 1);
+    if (mi < 0) {
+        mi = -mi;
+    }
+    hi = (mr > mi) ? mr : mi;
+    lo = (mr > mi) ? mi : mr;
+    c = (uint32_t)(hi + ((lo * 3) >> 3));
+    d = (uint32_t)((ea + eb) / 2 + 1);
     if (d < M0_RX_CP_MIN_ENERGY) {
         return 0;
     }
@@ -2101,6 +2136,17 @@ void m0_rx_push_sample(m0_rx_t *rx, int16_t sample)
     else if (s < -32768) s = -32768;
     sample = (int16_t)s;
     rx->ring[rx->ring_pos] = sample;
+    if (rx->state == M0_RX_SEARCH && rx->filled >= 2u) {
+        uint16_t prev = rx->ring_pos;
+        uint16_t prev2;
+        int32_t d;
+        prev = (prev == 0u) ? (uint16_t)(M0_OFDM_RX_RING_SAMPLES - 1u)
+                            : (uint16_t)(prev - 1u);
+        prev2 = (prev == 0u) ? (uint16_t)(M0_OFDM_RX_RING_SAMPLES - 1u)
+                             : (uint16_t)(prev - 1u);
+        d = (int32_t)rx->ring[prev2] - (int32_t)sample;
+        rx->l.search.q[prev] = (int16_t)((d + (d < 0 ? 1 : 0)) >> 1);
+    }
     rx->ring_pos++;
     if (rx->ring_pos >= M0_OFDM_RX_RING_SAMPLES) {
         rx->ring_pos = 0u;

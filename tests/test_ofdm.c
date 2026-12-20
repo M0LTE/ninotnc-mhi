@@ -368,27 +368,45 @@ static void test_reference_short_fixture(void)
 
 static void test_reference_cfo_fixture(void)
 {
-    FILE *f = fopen("tests/fixtures/m0_ref_var12_cfo5_12k.raw", "rb");
-    size_t got;
-    rx_capture_t cap;
-    int16_t fixture[23u * M0_OFDM_SYMBOL_SAMPLES];
+    static const struct {
+        const char *path;
+        int offset_hz;
+    } cases[] = {
+        { "tests/fixtures/m0_ref_var12_cfo5_12k.raw", 5 },
+        { "tests/fixtures/m0_ref_var12_cfo6_12k.raw", 6 },
+        { "tests/fixtures/m0_ref_var12_cfo_m6_12k.raw", -6 },
+        { "tests/fixtures/m0_ref_var12_cfo12_12k.raw", 12 },
+        { "tests/fixtures/m0_ref_var12_cfo_m12_12k.raw", -12 }
+    };
+    int ci;
 
-    CHECK(f != NULL, "could not open CFO fixture");
-    if (f == NULL) {
-        return;
+    for (ci = 0; ci < (int)(sizeof(cases) / sizeof(cases[0])); ci++) {
+        FILE *f = fopen(cases[ci].path, "rb");
+        size_t got;
+        uint32_t n = 23u * M0_OFDM_SYMBOL_SAMPLES;
+        rx_capture_t cap;
+        int16_t fixture[23u * M0_OFDM_SYMBOL_SAMPLES];
+        char tag[80];
+
+        snprintf(tag, sizeof(tag), "CFO %d Hz", cases[ci].offset_hz);
+        CHECK(f != NULL, "%s: could not open fixture", tag);
+        if (f == NULL) {
+            continue;
+        }
+        got = fread(fixture, sizeof(int16_t), n, f);
+        fclose(f);
+        CHECK(got == n, "%s: read %lu samples", tag,
+              (unsigned long)got);
+        if (got != n) {
+            continue;
+        }
+        decode_samples(fixture, n, &cap);
+        CHECK(cap.count == 1, "%s: frame count %d", tag, cap.count);
+        CHECK(cap.from_key == 0x3ccb0a96ul && cap.protocol == 0xF0u &&
+              cap.addressing == 1u, "%s: fields", tag);
+        CHECK(cap.len == 1u && cap.data[0] == 'X',
+              "%s: datagram", tag);
     }
-    got = fread(fixture, sizeof(int16_t), sizeof(fixture) / sizeof(fixture[0]), f);
-    fclose(f);
-    CHECK(got == sizeof(fixture) / sizeof(fixture[0]),
-          "CFO fixture read %lu samples", (unsigned long)got);
-    if (got != sizeof(fixture) / sizeof(fixture[0])) {
-        return;
-    }
-    decode_samples(fixture, (uint32_t)got, &cap);
-    CHECK(cap.count == 1, "CFO fixture frame count %d", cap.count);
-    CHECK(cap.from_key == 0x3ccb0a96ul && cap.protocol == 0xF0u &&
-          cap.addressing == 1u, "CFO fixture fields");
-    CHECK(cap.len == 1u && cap.data[0] == 'X', "CFO fixture datagram");
 }
 
 static void test_variable_sizes(void)
