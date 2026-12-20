@@ -1,7 +1,7 @@
 /*
- * NinoTNC N9600A4r2 custom firmware proof-of-concept: 1200 baud AFSK
- * AX.25 KISS modem ("hello world" modem) compatible with the stock
- * NinoTNC 256GP bootloader.
+ * NinoTNC N9600A4r2 custom firmware: 1200 baud AFSK AX.25 protocol mule
+ * behind the native binary host interface (docs/host-wire-format.md),
+ * compatible with the stock NinoTNC 256GP bootloader.
  */
 #include <xc.h>
 #include <stdint.h>

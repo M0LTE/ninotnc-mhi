@@ -15,7 +15,7 @@ BUILD_DIR := firmware/build
 APP_ELF := $(BUILD_DIR)/app.elf
 APP_HEX := $(BUILD_DIR)/app.hex
 BOOT_BIN := bootloader/bootloader_256gp_v3.44.bin
-FW_HEX := $(BUILD_DIR)/N9600A-hello-v0.1.0.hex
+FW_HEX := $(BUILD_DIR)/N9600A-native-v0.2.0.hex
 
 CFLAGS_XC16 := -mcpu=33EP256GP502 -O2 -mlarge-code -Wall -Wextra \
 	-Ifirmware/src \
@@ -27,9 +27,9 @@ FW_SOURCES := \
 	firmware/src/main.c \
 	firmware/src/board.c \
 	firmware/src/app.c \
+	firmware/src/host/wire.c \
 	firmware/src/modem/ax25.c \
 	firmware/src/modem/hdlc.c \
-	firmware/src/modem/kiss.c \
 	firmware/src/modem/afsk.c
 
 MODEM_SOURCES := \
@@ -45,8 +45,9 @@ all: firmware
 firmware: $(FW_HEX)
 
 $(APP_ELF): $(FW_SOURCES) firmware/src/board.h firmware/src/app.h \
-		firmware/src/modem/ax25.h firmware/src/modem/hdlc.h \
-		firmware/src/modem/kiss.h firmware/src/modem/afsk.h \
+		firmware/src/host/wire.h firmware/src/modem/ax25.h \
+		firmware/src/modem/hdlc.h firmware/src/modem/kiss.h \
+		firmware/src/modem/afsk.h \
 		firmware/linker/p33EP256GP502_app.gld
 	@mkdir -p $(BUILD_DIR)
 	$(XC16_GCC) $(CFLAGS_XC16) $(FW_SOURCES) -o $@
@@ -77,8 +78,16 @@ $(BUILD_DIR)/test_modem: tests/test_modem.c $(MODEM_SOURCES)
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -O2 -Wall -Wextra -o $@ tests/test_modem.c $(MODEM_SOURCES) -lm
 
-host-test: $(BUILD_DIR)/test_modem
+$(BUILD_DIR)/test_wire: tests/test_wire.c firmware/src/host/wire.c \
+		firmware/src/host/wire.h firmware/src/modem/ax25.c \
+		firmware/src/modem/ax25.h
+	@mkdir -p $(BUILD_DIR)
+	$(CC) -O2 -Wall -Wextra -Ifirmware/src -o $@ tests/test_wire.c \
+		firmware/src/host/wire.c firmware/src/modem/ax25.c
+
+host-test: $(BUILD_DIR)/test_modem $(BUILD_DIR)/test_wire
 	./$(BUILD_DIR)/test_modem
+	./$(BUILD_DIR)/test_wire
 
 image-test: $(FW_HEX)
 	python3 tools/verify_image.py $(FW_HEX)

@@ -20,6 +20,7 @@
 /* Audio sample / symbol tick: Fcy / 1152 = 57604 Hz (and 1200.09 baud
  * with 48 samples per bit). PR3 is the period register value. */
 #define BOARD_T3_PERIOD 1151u
+#define BOARD_T3_TICK_HZ 57604ul
 
 /* PTT / LED outputs (PORTB). */
 #define PIN_PTT_LAT   LATBbits.LATB0

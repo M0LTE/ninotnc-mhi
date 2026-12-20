@@ -1,6 +1,6 @@
 /*
- * Application layer: KISS host interface, 1200 baud AFSK AX.25 transmit
- * and receive engines, LEDs, TEST TX button and bootloader entry.
+ * Application layer: native host interface, 1200 baud AFSK AX.25 transmit
+ * and receive engines, queue and event handling, LEDs and bootloader entry.
  */
 #ifndef HELLO_APP_H
 #define HELLO_APP_H

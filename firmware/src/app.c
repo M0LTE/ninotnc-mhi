@@ -1,15 +1,11 @@
 /*
- * Application layer for the NinoTNC N9600A4r2 "hello world" modem.
+ * Application layer for the NinoTNC N9600A4r2 native-host bridge firmware.
  *
- * Host (USB-UART, 57600 8N1) speaks KISS. Over the air it is a single-mode
- * 1200 baud Bell 202 AFSK AX.25 TNC:
- *   - KISS data frames are HDLC framed (FCS appended), NRZI coded and
- *     transmitted on OC1/PWM -> RB10 -> Bessel filter -> DB9 TX.
- *   - ADC samples at 57.6 kHz from RA0 (DB9 RX through U1D). A quadrature
- *     AFSK demodulator, DPLL, NRZI decoder and HDLC deframer feed complete
- *     valid AX.25 frames back to the host as KISS data.
- *   - KISS 0x0D 0x37 jumps to the resident stock bootloader at 0x029400,
- *     so the stock flashtnc.py tool can reflash this image.
+ * v0.2.0 is the protocol mule: the same 1200 baud Bell 202 AFSK AX.25 modem
+ * as v0.1.0, wrapped in the native binary Packet.ModemHost wire protocol
+ * (docs/host-wire-format.md) instead of KISS. The plain-modem profile is
+ * implemented. KISS only remains as an idle-state maintenance escape for
+ * the stock bootloader so stock flashtnc.py can still reflash the board.
  */
 #include <xc.h>
 #include <stdint.h>
@@ -18,36 +14,53 @@
 
 #include "board.h"
 #include "app.h"
+#include "host/wire.h"
 #include "modem/ax25.h"
 #include "modem/hdlc.h"
-#include "modem/kiss.h"
 #include "modem/afsk.h"
 
-#define APP_VERSION "0.1.0"
-#define APP_VERSION_LONG "0.1.0-hello"
+#define APP_VERSION "0.2.0"
+#define APP_MODEM_NAME "N9600A native modem"
+#define APP_MODE_NAME "1200 AFSK AX.25 (native mule)"
+#define APP_MODULATION "AFSK Bell 202"
+#define APP_FRAMING "AX.25 HDLC"
+#define APP_FORMAT_ID 6u
+#define APP_RATE_BPS 1200ul
+#define APP_BIT_RATE 1200ul
+#define APP_SYMBOL_RATE 1200ul
+#define APP_MAX_DATAGRAM 512u
 
-/* Air interface: 16 preamble flags (~107 ms) plus KISS TXDELAY. */
+/* Air interface: 16 preamble flags plus KISS-free TX delay default. */
 #define TX_PREAMBLE_FLAGS 16u
 #define TX_TAIL_FLAGS 2u
 #define DEFAULT_TXDELAY_MS 300u
 #define DEFAULT_TXTAIL_MS 20u
-#define MAX_TXDELAY_MS 2550u
-#define MAX_TXTAIL_MS 2550u
 
 /* PWM audio deviation around mid-scale (BOARD_PWM_MID +/- about 100). */
 #define TX_AMPLITUDE 100
 
-/* Ring and slot sizes. */
+/* Host/UART rings. */
 #define URX_RING_SIZE 1024u
 #define UTX_RING_SIZE 2048u
+
+/* Native host buffers and queue limits. */
+#define EVT_RING_SIZE 4096u
+#define MAX_ADDRESSES 8u
+#define MAX_QUEUE 4u
+#define MAX_PER_DEST 2u
+#define ACK_TIMEOUT_MS 400u
+#define LEASE_TIMEOUT_MS 5000u
+#define OWN_TAIL_MS 100u
+#define MIN_HOST_MAX_FRAME 600u
+#define ADDR_IDX_EVERYONE 0xFFu
+
+/* RX slots and timing. */
 #define RX_SLOTS 4u
-
-#define DCD_ENERGY_THRESHOLD 1200
-
-/* LEDs: pulse lengths in millisecond ticks (1 tick = 58 Timer3 samples). */
+#define DCD_THRESHOLD 1200
 #define PKT_LED_MS 80u
 #define CRC_LED_MS 120u
 #define BOOT_BLINK_MS 250u
+#define MS_TICK_DIV 58u
 
 /* ------------------------------------------------------------------ */
 /* Driver state                                                        */
@@ -57,20 +70,33 @@
 static volatile uint8_t g_urx[URX_RING_SIZE];
 static volatile uint16_t g_urx_head;
 static volatile uint16_t g_urx_tail;
-static volatile uint16_t g_urx_drops;
 
 /* UART transmit ring: main loop producer, U1TX ISR consumer. */
 static volatile uint8_t g_utx[UTX_RING_SIZE];
 static volatile uint16_t g_utx_head;
 static volatile uint16_t g_utx_tail;
 
-/* Millisecond-ish tick: incremented in Timer3 ISR every 58 samples
- * (1.0069 ms) so 16-bit wrap-safe durations are simple. */
+/* Modem clock: 57.6 kHz sample ticks and a millisecond-ish tick. */
+static volatile uint64_t g_clock_ticks;
 static volatile uint16_t g_ms_ticks;
 static volatile uint32_t g_uptime_ms;
 static uint16_t g_ms_div;
 
-/* TX state. g_tx_state is touched by Timer3 ISR and main. */
+static uint64_t read_clock_ticks(void)
+{
+    uint64_t v;
+    INTCON2bits.GIE = 0;
+    v = g_clock_ticks;
+    INTCON2bits.GIE = 1;
+    return v;
+}
+
+static uint8_t time_after16(uint16_t now, uint16_t deadline)
+{
+    return (uint8_t)((int16_t)(now - deadline) >= 0);
+}
+
+/* TX radio state. */
 enum {
     TX_IDLE = 0,
     TX_DELAY = 1,
@@ -86,18 +112,12 @@ static uint8_t g_tx_bit_phase;
 static uint8_t g_tx_tone;
 static volatile uint32_t g_tx_count;
 static uint32_t g_tx_tail_samples;
+static volatile uint64_t g_tx_audio_start_tick;
+static volatile uint64_t g_tx_audio_end_tick;
+static volatile uint8_t g_tx_abort;
 static afsk_mod_t g_tx_mod;
 
-/* One pending frame (stored without FCS until it is encoded at kickoff).
- * Byte array has room for the two FCS bytes appended in place. */
-static uint8_t g_tx_pending[AX25_MAX_PAYLOAD + 2u];
-static uint16_t g_tx_pending_len;
-static volatile uint8_t g_tx_pending_valid;
-
-static uint16_t g_txdelay_ms;
-static uint16_t g_txtail_ms;
-
-/* RX slots: ADC ISR fills one; main drains completed slots. */
+/* RX state. */
 static uint8_t g_rx_buf[RX_SLOTS][AX25_MAX_FRAME];
 static uint8_t g_rx_scratch[AX25_MAX_FRAME];
 static volatile uint8_t g_rx_full[RX_SLOTS];
@@ -107,63 +127,111 @@ static afsk_demod_t g_demod;
 static hdlc_rx_t g_hdlc;
 static volatile int32_t g_demod_energy;
 
-/* KISS parser lives in main context. */
-static kiss_rx_t g_kiss;
-static uint8_t g_status_buf[256];
-
-/* Counters. */
-static volatile uint32_t g_tx_packets;
-static volatile uint32_t g_rx_packets;
-static volatile uint32_t g_rx_crc_errors;
-static volatile uint32_t g_tx_dropped;
-static volatile uint32_t g_kiss_tx_drops;
-
-/* LED pulse deadlines (16-bit wrap-safe tick domain). */
+/* LEDs and time. */
 static uint16_t g_pkt_led_until;
 static uint16_t g_crc_led_until;
+static uint16_t g_own_tail_until;
+static uint8_t g_busy_state;
+static uint16_t g_last_occ_ms;
+static uint16_t g_occ_sec_ms;
+static uint16_t g_occ_sec_own_ms;
+static uint16_t g_occ_sec_rx_ms;
+static uint16_t g_occ_sec_own_bucket[60];
+static uint16_t g_occ_sec_rx_bucket[60];
+static uint8_t g_occ_sec_idx;
+static uint32_t g_occ_min_own_ms[10];
+static uint32_t g_occ_min_rx_ms[10];
+static uint8_t g_occ_min_idx;
+static uint32_t g_occ_cur_min_own_ms;
+static uint32_t g_occ_cur_min_rx_ms;
+static uint8_t g_occ_sec_in_minute;
+static uint16_t g_occ_report_at_ms;
 
-/* TEST TX button debounce. */
-static uint8_t g_btn_last;
-static uint8_t g_btn_stable;
-static uint16_t g_btn_changed_ms;
+/* Host session/transport state. */
+static uint8_t g_session_active;
+static uint8_t g_closing;
+static uint8_t g_close_queued;
+static uint8_t g_modem_waiting_ack;
+static uint8_t g_modem_out_type;
+static uint8_t g_modem_out_buf[WIRE_MAX_ENCODED];
+static uint16_t g_modem_out_len;
+static uint16_t g_modem_wait_seq;
+static uint16_t g_modem_seq_next;
+static uint16_t g_modem_retry_at_ms;
+static uint16_t g_host_seq_expected;
+static uint16_t g_host_seq_last_acked;
+static uint16_t g_last_host_ms;
+
+/* Wire RX framing state. */
+static uint8_t g_cobs_rx[WIRE_MAX_ENCODED];
+static uint16_t g_cobs_len;
+static uint8_t g_cobs_overflow;
+static uint8_t g_rx_in_frame;
+static uint8_t g_legacy_idx;
+static uint8_t g_wire_decoded[WIRE_MAX_DECODED];
+static uint8_t g_event_payload[600];
+
+/* Native event ring: [type u8][len u16][payload]. */
+static uint8_t g_evt_ring[EVT_RING_SIZE];
+static uint16_t g_evt_head;
+static uint16_t g_evt_tail;
+
+/* Identity (persists across sessions until reboot). */
+static uint8_t g_has_identity;
+static uint8_t g_identity[17];
+static uint8_t g_identity_len;
+
+/* Plain-profile address table, kept in first-sent order. */
+typedef struct {
+    uint8_t valid;
+    uint8_t kind;          /* 1 full, 2 key-only */
+    uint8_t len;
+    uint8_t bytes[32];
+    uint32_t key;
+    uint8_t congestion_full;
+} stored_addr_t;
+
+typedef struct {
+    uint8_t kind;          /* 0 empty, 1 full, 2 key-only, 3 everyone */
+    uint8_t len;
+    uint8_t bytes[32];
+    uint32_t key;
+} net_addr_t;
+
+static stored_addr_t g_addrs[MAX_ADDRESSES];
+static uint8_t g_addr_count;
+static uint8_t g_everyone_congestion_full;
+
+/* TX queue and active transmit metadata. */
+typedef struct {
+    uint8_t used;
+    uint8_t priority;
+    uint8_t addr_idx;      /* 0..7 table, ADDR_IDX_EVERYONE */
+    uint32_t tag;
+    uint16_t order;
+    uint16_t len;
+    uint8_t data[AX25_MAX_PAYLOAD + 2u]; /* FCS appended at kickoff */
+} txq_entry_t;
+
+typedef struct {
+    uint8_t active;
+    uint8_t priority;
+    uint8_t addr_idx;
+    uint32_t tag;
+    uint32_t burst;
+} tx_active_t;
+
+static txq_entry_t g_txq[MAX_QUEUE];
+static uint16_t g_queue_order;
+static tx_active_t g_tx_active;
+static uint32_t g_burst_counter;
+
+/* Counters for diagnostics. */
+static volatile uint32_t g_rx_packets;
+static volatile uint32_t g_rx_crc_errors;
 
 /* ------------------------------------------------------------------ */
-/* Small helpers                                                       */
-/* ------------------------------------------------------------------ */
-
-static uint32_t ms_to_samples(uint16_t ms)
-{
-    /* 57600 samples/s = 57.6 samples/ms. 576 / 10 avoids floating point. */
-    return ((uint32_t)ms * 576ul) / 10ul;
-}
-
-static uint8_t time_before(uint16_t now, uint16_t deadline)
-{
-    return (uint8_t)((int16_t)(now - deadline) < 0);
-}
-
-static void pulse_pkt_led(void)
-{
-    g_pkt_led_until = (uint16_t)(g_ms_ticks + PKT_LED_MS);
-}
-
-static void pulse_crc_led(void)
-{
-    g_crc_led_until = (uint16_t)(g_ms_ticks + CRC_LED_MS);
-}
-
-static uint8_t read_mode_switches(void)
-{
-    uint8_t v = 0u;
-    if (PIN_MODE0_PORT) v |= 0x01u;
-    if (PIN_MODE1_PORT) v |= 0x02u;
-    if (PIN_MODE2_PORT) v |= 0x04u;
-    if (PIN_MODE3_PORT) v |= 0x08u;
-    return v;
-}
-
-/* ------------------------------------------------------------------ */
-/* UART transmit ring                                                  */
+/* UART rings                                                          */
 /* ------------------------------------------------------------------ */
 
 static uint16_t utx_free(void)
@@ -177,278 +245,1698 @@ static uint16_t utx_free(void)
     } else {
         used = (uint16_t)(UTX_RING_SIZE - tail + head);
     }
+    if (used >= UTX_RING_SIZE) {
+        return 0u;
+    }
     return (uint16_t)(UTX_RING_SIZE - 1u - used);
 }
 
-static uint8_t utx_put(uint8_t b)
-{
-    uint16_t next = (uint16_t)(g_utx_head + 1u);
-    if (next >= UTX_RING_SIZE) {
-        next = 0u;
-    }
-    if (next == g_utx_tail) {
-        return 0u;
-    }
-    g_utx[g_utx_head] = b;
-    g_utx_head = next;
-    return 1u;
-}
-
-/* Queue one KISS frame without blocking. The caller's frame is dropped
- * whole if the transmit ring cannot hold the worst-case escaped copy. */
-static uint8_t kiss_send(uint8_t type, const uint8_t *payload, uint16_t len)
+static uint8_t utx_write(const uint8_t *data, uint16_t len)
 {
     uint16_t i;
 
-    if ((uint32_t)len * 2ul + 4ul > (uint32_t)utx_free()) {
-        g_kiss_tx_drops++;
+    if (len == 0u || utx_free() < len) {
         return 0u;
     }
-    (void)utx_put(KISS_FEND);
-    (void)utx_put(type);
-    for (i = 0; i < len; i++) {
-        uint8_t b = payload[i];
-        if (b == KISS_FEND) {
-            (void)utx_put(KISS_FESC);
-            (void)utx_put(KISS_TFEND);
-        } else if (b == KISS_FESC) {
-            (void)utx_put(KISS_FESC);
-            (void)utx_put(KISS_TFESC);
-        } else {
-            (void)utx_put(b);
+    for (i = 0u; i < len; i++) {
+        uint16_t next = (uint16_t)(g_utx_head + 1u);
+        if (next >= UTX_RING_SIZE) {
+            next = 0u;
         }
+        g_utx[g_utx_head] = data[i];
+        g_utx_head = next;
     }
-    (void)utx_put(KISS_FEND);
-
     if (!IEC0bits.U1TXIE) {
         IEC0bits.U1TXIE = 1;
     }
     return 1u;
 }
 
+static void utx_flush(void)
+{
+    IEC0bits.U1TXIE = 0;
+    g_utx_head = 0u;
+    g_utx_tail = 0u;
+}
+
+/* Build a 0x00-delimited COBS frame from a decoded wire frame. */
+static uint16_t wire_encode_delimited(const uint8_t *dec, uint16_t dlen,
+                                      uint8_t *enc, uint16_t cap)
+{
+    uint16_t clen;
+
+    if (cap < 4u) {
+        return 0u;
+    }
+    enc[0] = 0x00u;
+    clen = wire_cobs_encode(dec, dlen, enc + 1u, (uint16_t)(cap - 2u));
+    if (clen == 0u) {
+        return 0u;
+    }
+    enc[clen + 1u] = 0x00u;
+    return (uint16_t)(clen + 2u);
+}
+
 /* ------------------------------------------------------------------ */
-/* TX scheduling                                                       */
+/* Event ring                                                          */
 /* ------------------------------------------------------------------ */
 
-/* Queue an AX.25 payload (without FCS) for transmission. One frame may be
- * active and one pending. Returns 0 if busy or too long. */
-static uint8_t app_tx_submit(const uint8_t *payload, uint16_t len)
+static uint16_t evt_used(void)
 {
-    if (payload == 0 || len == 0u || len > AX25_MAX_PAYLOAD) {
-        g_tx_dropped++;
+    uint16_t head = g_evt_head;
+    uint16_t tail = g_evt_tail;
+    if (head >= tail) {
+        return (uint16_t)(head - tail);
+    }
+    return (uint16_t)(EVT_RING_SIZE - tail + head);
+}
+
+static uint16_t evt_free(void)
+{
+    return (uint16_t)(EVT_RING_SIZE - 1u - evt_used());
+}
+
+static uint8_t evt_put(uint8_t type, const uint8_t *payload, uint16_t len)
+{
+    uint16_t need = (uint16_t)(3u + len);
+    uint16_t i;
+
+    if (need > evt_free()) {
         return 0u;
     }
-    if (g_tx_pending_valid) {
-        g_tx_dropped++;
-        return 0u;
+    g_evt_ring[g_evt_head] = type;
+    g_evt_head++;
+    if (g_evt_head >= EVT_RING_SIZE) {
+        g_evt_head = 0u;
     }
-    memcpy(g_tx_pending, payload, len);
-    g_tx_pending_len = len;
-    g_tx_pending_valid = 1u;
+    g_evt_ring[g_evt_head] = (uint8_t)(len & 0xFFu);
+    g_evt_head++;
+    if (g_evt_head >= EVT_RING_SIZE) {
+        g_evt_head = 0u;
+    }
+    g_evt_ring[g_evt_head] = (uint8_t)(len >> 8);
+    g_evt_head++;
+    if (g_evt_head >= EVT_RING_SIZE) {
+        g_evt_head = 0u;
+    }
+    for (i = 0u; i < len; i++) {
+        g_evt_ring[g_evt_head] = payload[i];
+        g_evt_head++;
+        if (g_evt_head >= EVT_RING_SIZE) {
+            g_evt_head = 0u;
+        }
+    }
     return 1u;
 }
 
-/* Called from the main loop when the transmitter is idle and a pending
- * frame exists. Builds the FCS and the complete stuffed bitstream, then
- * hands ownership of g_tx_bits to the Timer3 ISR. */
-static void app_tx_kickoff(void)
+static uint8_t evt_peek_size(uint8_t *type, uint16_t *len)
 {
+    uint16_t p = g_evt_tail;
+    uint16_t need;
+
+    if (g_evt_head == g_evt_tail) {
+        return 0u;
+    }
+    *type = g_evt_ring[p];
+    p++;
+    if (p >= EVT_RING_SIZE) {
+        p = 0u;
+    }
+    *len = (uint16_t)g_evt_ring[p];
+    p++;
+    if (p >= EVT_RING_SIZE) {
+        p = 0u;
+    }
+    *len |= (uint16_t)((uint16_t)g_evt_ring[p] << 8);
+    need = (uint16_t)(3u + *len);
+    (void)need;
+    return 1u;
+}
+
+static uint8_t evt_pop(uint8_t *type, uint8_t *payload, uint16_t *len)
+{
+    uint16_t p;
+    uint16_t i;
+
+    if (!evt_peek_size(type, len)) {
+        return 0u;
+    }
+    p = g_evt_tail;
+    p++;
+    if (p >= EVT_RING_SIZE) p = 0u;
+    p++;
+    if (p >= EVT_RING_SIZE) p = 0u;
+    p++;
+    if (p >= EVT_RING_SIZE) p = 0u;
+    for (i = 0u; i < *len; i++) {
+        payload[i] = g_evt_ring[p];
+        p++;
+        if (p >= EVT_RING_SIZE) p = 0u;
+    }
+    g_evt_tail = p;
+    return 1u;
+}
+
+static void evt_clear(void)
+{
+    g_evt_head = 0u;
+    g_evt_tail = 0u;
+}
+
+/* ------------------------------------------------------------------ */
+/* Helpers and address handling                                        */
+/* ------------------------------------------------------------------ */
+
+static uint32_t contract_key(const uint8_t *bytes, uint8_t len)
+{
+    uint32_t crc = 0xFFFFFFFFul;
+    uint8_t i;
+    uint8_t bit;
+
+    for (i = 0u; i < len; i++) {
+        uint8_t b = bytes[i];
+        for (bit = 0u; bit < 8u; bit++) {
+            uint32_t top = (crc >> 31) & 1ul;
+            uint32_t in = (uint32_t)((b >> (7u - bit)) & 1u);
+            crc <<= 1;
+            if ((top ^ in) != 0ul) {
+                crc ^= 0x04C11DB7ul;
+            }
+        }
+    }
+    return crc;
+}
+
+static uint8_t read_mode_switches(void)
+{
+    uint8_t v = 0u;
+    if (PIN_MODE0_PORT) v |= 0x01u;
+    if (PIN_MODE1_PORT) v |= 0x02u;
+    if (PIN_MODE2_PORT) v |= 0x04u;
+    if (PIN_MODE3_PORT) v |= 0x08u;
+    return v;
+}
+
+static uint8_t addr_parse(const uint8_t *p, uint16_t len, uint16_t *pos,
+                          net_addr_t *a)
+{
+    uint8_t tag;
+    uint16_t o = *pos;
+    uint8_t i;
+
+    if (o >= len) {
+        return 0u;
+    }
+    tag = p[o++];
+    memset(a, 0, sizeof(*a));
+    if (tag == ADDR_KIND_EVERYONE) {
+        a->kind = 3u;
+        *pos = o;
+        return 1u;
+    }
+    if (tag == ADDR_KIND_KEYONLY) {
+        if ((uint32_t)o + 4u > len) {
+            return 0u;
+        }
+        a->kind = 2u;
+        a->key = rd_u32(p + o);
+        o = (uint16_t)(o + 4u);
+        *pos = o;
+        return 1u;
+    }
+    if (tag == 0u || tag > 32u || (uint32_t)o + tag > len) {
+        return 0u;
+    }
+    a->kind = 1u;
+    a->len = tag;
+    for (i = 0u; i < tag; i++) {
+        a->bytes[i] = p[o + i];
+    }
+    a->key = contract_key(a->bytes, tag);
+    o = (uint16_t)(o + tag);
+    *pos = o;
+    return 1u;
+}
+
+static uint16_t addr_encode(uint8_t *out, const net_addr_t *a)
+{
+    uint8_t i;
+    if (a->kind == 3u) {
+        out[0] = ADDR_KIND_EVERYONE;
+        return 1u;
+    }
+    if (a->kind == 2u) {
+        out[0] = ADDR_KIND_KEYONLY;
+        wr_u32(out + 1, a->key);
+        return 5u;
+    }
+    out[0] = a->len;
+    for (i = 0u; i < a->len; i++) {
+        out[1u + i] = a->bytes[i];
+    }
+    return (uint16_t)(1u + a->len);
+}
+
+static uint16_t addr_encode_idx(uint8_t *out, uint8_t addr_idx)
+{
+    net_addr_t a;
+    if (addr_idx == ADDR_IDX_EVERYONE) {
+        a.kind = 3u;
+        return addr_encode(out, &a);
+    }
+    memset(&a, 0, sizeof(a));
+    a.kind = g_addrs[addr_idx].kind;
+    a.len = g_addrs[addr_idx].len;
+    memcpy(a.bytes, g_addrs[addr_idx].bytes, g_addrs[addr_idx].len);
+    a.key = g_addrs[addr_idx].key;
+    return addr_encode(out, &a);
+}
+
+static int8_t addr_table_find_by_key(uint32_t key)
+{
+    uint8_t i;
+    for (i = 0u; i < g_addr_count; i++) {
+        if (g_addrs[i].valid && g_addrs[i].key == key) {
+            return (int8_t)i;
+        }
+    }
+    return -1;
+}
+
+/* Find or add an address. Returns index, or -1 when the table is full. */
+static int8_t addr_table_claim(const net_addr_t *a, uint8_t *is_new)
+{
+    int8_t idx = addr_table_find_by_key(a->key);
+    stored_addr_t *s;
+
+    if (idx >= 0) {
+        *is_new = 0u;
+        return idx;
+    }
+    if (g_addr_count >= MAX_ADDRESSES) {
+        return -1;
+    }
+    s = &g_addrs[g_addr_count];
+    memset(s, 0, sizeof(*s));
+    s->valid = 1u;
+    s->kind = a->kind;
+    s->len = a->len;
+    if (a->kind == 1u) {
+        memcpy(s->bytes, a->bytes, a->len);
+    }
+    s->key = a->key;
+    s->congestion_full = 0u;
+    *is_new = 1u;
+    g_addr_count++;
+    return (int8_t)(g_addr_count - 1u);
+}
+
+/* ------------------------------------------------------------------ */
+/* Event emitters                                                      */
+/* ------------------------------------------------------------------ */
+
+static void put8(uint8_t *b, uint16_t *p, uint8_t v)
+{
+    b[*p] = v;
+    (*p)++;
+}
+
+static void put16(uint8_t *b, uint16_t *p, uint16_t v)
+{
+    wr_u16(b + *p, v);
+    *p = (uint16_t)(*p + 2u);
+}
+
+static void put32(uint8_t *b, uint16_t *p, uint32_t v)
+{
+    wr_u32(b + *p, v);
+    *p = (uint16_t)(*p + 4u);
+}
+
+static void put64(uint8_t *b, uint16_t *p, uint64_t v)
+{
+    wr_u64(b + *p, v);
+    *p = (uint16_t)(*p + 8u);
+}
+
+static void put_bytes(uint8_t *b, uint16_t *p, const uint8_t *src, uint16_t n)
+{
+    uint16_t i;
+    for (i = 0u; i < n; i++) {
+        b[*p] = src[i];
+        (*p)++;
+    }
+}
+
+static uint8_t emit_dropped(uint32_t tag, uint8_t reason)
+{
+    uint16_t p = 0u;
+    put32(g_event_payload, &p, tag);
+    put8(g_event_payload, &p, reason);
+    return evt_put(MSG_DROPPED, g_event_payload, p);
+}
+
+static uint8_t emit_transmitted(void)
+{
+    uint16_t p = 0u;
+    uint64_t start = g_tx_audio_start_tick;
+    uint64_t end = g_tx_audio_end_tick;
+    uint64_t air = (end >= start) ? (uint64_t)(end - start) : 0ul;
+
+    put32(g_event_payload, &p, g_tx_active.tag);
+    p = (uint16_t)(p + addr_encode_idx(g_event_payload + p,
+                                       g_tx_active.addr_idx));
+    put32(g_event_payload, &p, g_tx_active.burst);
+    put16(g_event_payload, &p, APP_FORMAT_ID);
+    put32(g_event_payload, &p, APP_RATE_BPS);
+    put64(g_event_payload, &p, end);
+    put64(g_event_payload, &p, air);
+    return evt_put(MSG_TRANSMITTED, g_event_payload, p);
+}
+
+static uint8_t emit_link_state_idx(uint8_t addr_idx)
+{
+    uint16_t p = 0u;
+    uint8_t flags = 0x01u | 0x02u | 0x04u; /* located, format, rate */
+
+    p = (uint16_t)(p + addr_encode_idx(g_event_payload + p, addr_idx));
+    put8(g_event_payload, &p, flags);
+    put16(g_event_payload, &p, APP_FORMAT_ID);
+    put32(g_event_payload, &p, APP_RATE_BPS);
+    put8(g_event_payload, &p, KNOWLEDGE_CONFIGURED);
+    put32(g_event_payload, &p, 0ul);
+    put16(g_event_payload, &p, APP_MAX_DATAGRAM);
+    put16(g_event_payload, &p, APP_MAX_DATAGRAM);
+    return evt_put(MSG_LINK_STATE, g_event_payload, p);
+}
+
+static void emit_channel_busy(uint8_t busy)
+{
+    (void)evt_put(MSG_CHANNEL_BUSY, &busy, 1u);
+}
+
+static void emit_congestion(uint8_t addr_idx, uint8_t writable)
+{
+    uint16_t p = 0u;
+    p = (uint16_t)(p + addr_encode_idx(g_event_payload + p, addr_idx));
+    put8(g_event_payload, &p, writable);
+    (void)evt_put(MSG_CONGESTION, g_event_payload, p);
+}
+
+static uint32_t occ_ppm_min(uint16_t ms)
+{
+    return ((uint32_t)ms * 50ul) / 3ul;
+}
+
+static uint32_t occ_ppm_ten(uint32_t ms)
+{
+    return (ms * 5ul) / 3ul;
+}
+
+static void emit_occupancy(void)
+{
+    uint16_t p = 0u;
+    uint16_t own_min = 0u;
+    uint16_t rx_min = 0u;
+    uint32_t own_ten = 0ul;
+    uint32_t rx_ten = 0ul;
+    uint8_t i;
+    uint32_t o;
+    uint32_t r;
+
+    for (i = 0u; i < 60u; i++) {
+        own_min = (uint16_t)(own_min + g_occ_sec_own_bucket[i]);
+        rx_min = (uint16_t)(rx_min + g_occ_sec_rx_bucket[i]);
+    }
+    for (i = 0u; i < 10u; i++) {
+        own_ten += g_occ_min_own_ms[i];
+        rx_ten += g_occ_min_rx_ms[i];
+    }
+    o = occ_ppm_min(own_min);
+    r = occ_ppm_min(rx_min);
+    put64(g_event_payload, &p, read_clock_ticks());
+    put32(g_event_payload, &p, o + r);
+    put32(g_event_payload, &p, o);
+    put32(g_event_payload, &p, 0ul);
+    put32(g_event_payload, &p, r);
+    o = occ_ppm_ten(own_ten);
+    r = occ_ppm_ten(rx_ten);
+    put32(g_event_payload, &p, o + r);
+    put32(g_event_payload, &p, o);
+    put32(g_event_payload, &p, 0ul);
+    put32(g_event_payload, &p, r);
+    (void)evt_put(MSG_OCCUPANCY, g_event_payload, p);
+}
+
+/* ------------------------------------------------------------------ */
+/* Address queues and congestion                                       */
+/* ------------------------------------------------------------------ */
+
+static uint8_t congestion_get(uint8_t addr_idx)
+{
+    if (addr_idx == ADDR_IDX_EVERYONE) {
+        return g_everyone_congestion_full;
+    }
+    return g_addrs[addr_idx].congestion_full;
+}
+
+static void congestion_set(uint8_t addr_idx, uint8_t v)
+{
+    if (addr_idx == ADDR_IDX_EVERYONE) {
+        g_everyone_congestion_full = v;
+    } else {
+        g_addrs[addr_idx].congestion_full = v;
+    }
+}
+
+static uint8_t queue_total_used(void)
+{
+    uint8_t i;
+    uint8_t n = 0u;
+    for (i = 0u; i < MAX_QUEUE; i++) {
+        if (g_txq[i].used) {
+            n++;
+        }
+    }
+    return n;
+}
+
+static uint8_t queue_count_for(uint8_t addr_idx)
+{
+    uint8_t i;
+    uint8_t n = 0u;
+    for (i = 0u; i < MAX_QUEUE; i++) {
+        if (g_txq[i].used && g_txq[i].addr_idx == addr_idx) {
+            n++;
+        }
+    }
+    return n;
+}
+
+static void queue_clear_all(void)
+{
+    uint8_t i;
+    for (i = 0u; i < MAX_QUEUE; i++) {
+        g_txq[i].used = 0u;
+    }
+    g_everyone_congestion_full = 0u;
+    for (i = 0u; i < MAX_ADDRESSES; i++) {
+        g_addrs[i].congestion_full = 0u;
+    }
+}
+
+static void queue_remove(uint8_t slot, uint8_t emit_reason, uint8_t reason)
+{
+    uint8_t addr_idx = g_txq[slot].addr_idx;
+    uint32_t tag = g_txq[slot].tag;
+
+    if (!g_txq[slot].used) {
+        return;
+    }
+    g_txq[slot].used = 0u;
+    if (emit_reason) {
+        (void)emit_dropped(tag, reason);
+    }
+    if (!g_closing && g_session_active && congestion_get(addr_idx) &&
+        queue_count_for(addr_idx) <= (MAX_PER_DEST / 2u)) {
+        congestion_set(addr_idx, 0u);
+        emit_congestion(addr_idx, 1u);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Host session lifecycle                                              */
+/* ------------------------------------------------------------------ */
+
+static void tx_abort_now(void)
+{
+    g_tx_abort = 1u;
+    PIN_PTT_LAT = 0;
+    g_tx_active.active = 0u;
+}
+
+static void occupancy_reset(void)
+{
+    uint8_t i;
+    for (i = 0u; i < 60u; i++) {
+        g_occ_sec_own_bucket[i] = 0u;
+        g_occ_sec_rx_bucket[i] = 0u;
+    }
+    for (i = 0u; i < 10u; i++) {
+        g_occ_min_own_ms[i] = 0ul;
+        g_occ_min_rx_ms[i] = 0ul;
+    }
+    g_occ_sec_idx = 0u;
+    g_occ_min_idx = 0u;
+    g_occ_cur_min_own_ms = 0ul;
+    g_occ_cur_min_rx_ms = 0ul;
+    g_occ_sec_in_minute = 0u;
+    g_occ_sec_ms = 0u;
+    g_occ_sec_own_ms = 0u;
+    g_occ_sec_rx_ms = 0u;
+    g_last_occ_ms = g_ms_ticks;
+    g_occ_report_at_ms = (uint16_t)(g_ms_ticks + 10000u);
+}
+
+static void session_deactivate(void)
+{
+    g_session_active = 0u;
+    g_closing = 0u;
+    g_close_queued = 0u;
+    g_modem_waiting_ack = 0u;
+    g_modem_out_len = 0u;
+    evt_clear();
+    queue_clear_all();
+    tx_abort_now();
+    utx_flush();
+}
+
+static void send_wire_unsequenced(uint8_t type, const uint8_t *payload,
+                                  uint16_t len)
+{
+    uint8_t dec[192];
+    uint8_t enc[208];
+    uint16_t dlen;
+    uint16_t elen;
+
+    dlen = wire_build(type, 0u, 0u, payload, len, dec, sizeof(dec));
+    if (dlen == 0u) {
+        return;
+    }
+    elen = wire_encode_delimited(dec, dlen, enc, sizeof(enc));
+    if (elen > 0u) {
+        (void)utx_write(enc, elen);
+    }
+}
+
+static void send_wire_ack(uint16_t seq)
+{
+    uint8_t dec[16];
+    uint8_t enc[24];
+    uint16_t dlen;
+    uint16_t elen;
+
+    dlen = wire_build(MSG_ACK, 0u, seq, 0, 0u, dec, sizeof(dec));
+    if (dlen == 0u) {
+        return;
+    }
+    elen = wire_encode_delimited(dec, dlen, enc, sizeof(enc));
+    if (elen > 0u) {
+        (void)utx_write(enc, elen);
+    }
+}
+
+static void send_hello_ack(void)
+{
+    uint8_t pl[96];
+    uint16_t p = 0u;
+    uint8_t name_len = (uint8_t)(sizeof(APP_MODEM_NAME) - 1u);
+    uint8_t ver_len = (uint8_t)(sizeof(APP_VERSION) - 1u);
+    uint32_t caps = CAP_EXACT_TRANSMITTED | CAP_CANCEL | CAP_CHANNEL_BUSY |
+                    CAP_CONGESTION | CAP_OCCUPANCY | CAP_EXPEDITED_SLOT |
+                    CAP_CLOSED | CAP_METADATA;
+
+    put8(pl, &p, WIRE_VERSION);
+    put16(pl, &p, WIRE_MAX_DECODED);
+    put16(pl, &p, APP_MAX_DATAGRAM);
+    put32(pl, &p, BOARD_T3_TICK_HZ);
+    put32(pl, &p, caps);
+    put16(pl, &p, LEASE_TIMEOUT_MS);
+    put32(pl, &p, ACK_TIMEOUT_MS);
+    put8(pl, &p, name_len);
+    put_bytes(pl, &p, (const uint8_t *)APP_MODEM_NAME, name_len);
+    put8(pl, &p, ver_len);
+    put_bytes(pl, &p, (const uint8_t *)APP_VERSION, ver_len);
+    send_wire_unsequenced(MSG_HELLO_ACK, pl, p);
+}
+
+static uint8_t host_start_session(const uint8_t *payload, uint16_t len)
+{
+    uint8_t min_v;
+    uint8_t max_v;
+    uint16_t host_max;
+    uint8_t name_len;
+
+    if (len < 5u) {
+        return 0u;
+    }
+    min_v = payload[0];
+    max_v = payload[1];
+    host_max = rd_u16(payload + 2);
+    name_len = payload[4];
+    if ((uint16_t)(5u + name_len) != len || name_len > 31u) {
+        return 0u;
+    }
+    if (min_v > WIRE_VERSION || max_v < WIRE_VERSION ||
+        host_max < MIN_HOST_MAX_FRAME) {
+        return 0u;
+    }
+
+    tx_abort_now();
+    utx_flush();
+    evt_clear();
+    queue_clear_all();
+    g_addr_count = 0u;
+    memset(g_addrs, 0, sizeof(g_addrs));
+    g_modem_waiting_ack = 0u;
+    g_modem_out_len = 0u;
+    g_modem_seq_next = 1u;
+    g_modem_wait_seq = 0u;
+    g_host_seq_expected = 1u;
+    g_host_seq_last_acked = 0u;
+    g_closing = 0u;
+    g_close_queued = 0u;
+    g_session_active = 1u;
+    g_last_host_ms = g_ms_ticks;
+    g_own_tail_until = 0u;
+    g_busy_state = 0u;
+    occupancy_reset();
+
+    send_hello_ack();
+    return 1u;
+}
+
+/* ------------------------------------------------------------------ */
+/* Metadata                                                            */
+/* ------------------------------------------------------------------ */
+
+static uint8_t meta_append_str(uint8_t *b, uint16_t *p, uint16_t cap,
+                               uint16_t key, const char *s)
+{
+    uint16_t n = (uint16_t)strlen(s);
+    if ((uint32_t)*p + 5u + n > cap) {
+        return 0u;
+    }
+    put16(b, p, key);
+    put8(b, p, META_TYPE_STRING);
+    put16(b, p, n);
+    put_bytes(b, p, (const uint8_t *)s, n);
+    return 1u;
+}
+
+static uint8_t meta_append_num(uint8_t *b, uint16_t *p, uint16_t cap,
+                               uint16_t key, uint8_t type, uint64_t v,
+                               uint8_t n)
+{
+    uint8_t i;
+    if ((uint32_t)*p + 5u + n > cap) {
+        return 0u;
+    }
+    put16(b, p, key);
+    put8(b, p, type);
+    put16(b, p, n);
+    for (i = 0u; i < n; i++) {
+        put8(b, p, (uint8_t)((v >> (8u * i)) & 0xFFu));
+    }
+    return 1u;
+}
+
+static uint8_t meta_append_key(uint8_t *b, uint16_t *p, uint16_t cap,
+                               uint16_t key)
+{
+    switch (key) {
+    case META_FW_NAME:
+        return meta_append_str(b, p, cap, key, APP_MODEM_NAME);
+    case META_FW_VERSION:
+        return meta_append_str(b, p, cap, key, APP_VERSION);
+    case META_HW_BOARD:
+        return meta_append_str(b, p, cap, key, "N9600A4r2");
+    case META_HW_MCU:
+        return meta_append_str(b, p, cap, key, "dsPIC33EP256GP502");
+    case META_HW_FCY_HZ:
+        return meta_append_num(b, p, cap, key, META_TYPE_U32, BOARD_FCY_HZ, 4u);
+    case META_MODE_NAME:
+        return meta_append_str(b, p, cap, key, APP_MODE_NAME);
+    case META_MODULATION:
+        return meta_append_str(b, p, cap, key, APP_MODULATION);
+    case META_FRAMING:
+        return meta_append_str(b, p, cap, key, APP_FRAMING);
+    case META_BIT_RATE:
+        return meta_append_num(b, p, cap, key, META_TYPE_U32, APP_BIT_RATE, 4u);
+    case META_SYMBOL_RATE:
+        return meta_append_num(b, p, cap, key, META_TYPE_U32, APP_SYMBOL_RATE, 4u);
+    case META_CARRIER_HZ:
+        return meta_append_num(b, p, cap, key, META_TYPE_U32, 0ul, 4u);
+    case META_OCC_BW_HZ:
+        return meta_append_num(b, p, cap, key, META_TYPE_U32, 0ul, 4u);
+    case META_MAX_DATAGRAM:
+        return meta_append_num(b, p, cap, key, META_TYPE_U16, APP_MAX_DATAGRAM, 2u);
+    case META_NINO_MODE:
+        return meta_append_num(b, p, cap, key, META_TYPE_U16, APP_FORMAT_ID, 2u);
+    case META_SWITCHES:
+        return meta_append_num(b, p, cap, key, META_TYPE_U8, read_mode_switches(), 1u);
+    case META_TX_PTT:
+        return meta_append_num(b, p, cap, key, META_TYPE_U8,
+                               (PIN_PTT_LAT ? 1u : 0u), 1u);
+    case META_UPTIME_TICKS:
+        return meta_append_num(b, p, cap, key, META_TYPE_U64,
+                               read_clock_ticks(), 8u);
+    default:
+        return 0u;
+    }
+}
+
+static const uint16_t k_all_meta_keys[] = {
+    META_FW_NAME, META_FW_VERSION, META_HW_BOARD, META_HW_MCU, META_HW_FCY_HZ,
+    META_MODE_NAME, META_MODULATION, META_FRAMING, META_BIT_RATE,
+    META_SYMBOL_RATE, META_CARRIER_HZ, META_OCC_BW_HZ, META_MAX_DATAGRAM,
+    META_NINO_MODE, META_SWITCHES, META_TX_PTT, META_UPTIME_TICKS
+};
+
+/* ------------------------------------------------------------------ */
+/* Request handlers                                                    */
+/* ------------------------------------------------------------------ */
+
+static void enqueue_response(uint8_t type, uint16_t corr_seq,
+                             const uint8_t *extra, uint16_t extra_len)
+{
+    uint16_t p = 0u;
+    put16(g_event_payload, &p, corr_seq);
+    if (extra_len > 0u) {
+        put_bytes(g_event_payload, &p, extra, extra_len);
+    }
+    (void)evt_put(type, g_event_payload, p);
+}
+
+static void handle_set_identity(const wire_msg_t *msg)
+{
+    uint8_t len;
+    uint8_t i;
+    uint8_t valid = 1u;
+    uint8_t result;
+    uint8_t extra;
+
+    if (msg->len < 1u) {
+        result = IDENTITY_INVALID;
+    } else {
+        len = msg->payload[0];
+        if (len < 1u || len > 16u || (uint16_t)(1u + len) != msg->len) {
+            result = IDENTITY_INVALID;
+        } else {
+            for (i = 0u; i < len; i++) {
+                uint8_t c = msg->payload[1u + i];
+                if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                      c == '/' || c == '-')) {
+                    valid = 0u;
+                }
+            }
+            if (!valid) {
+                result = IDENTITY_INVALID;
+            } else if (g_has_identity) {
+                if (g_identity_len == len &&
+                    memcmp(g_identity, msg->payload + 1, len) == 0) {
+                    result = IDENTITY_ACCEPTED;
+                } else {
+                    result = IDENTITY_DIFFERENT;
+                }
+            } else {
+                memcpy(g_identity, msg->payload + 1, len);
+                g_identity[len] = 0u;
+                g_identity_len = len;
+                g_has_identity = 1u;
+                result = IDENTITY_ACCEPTED;
+            }
+        }
+    }
+    extra = result;
+    enqueue_response(MSG_IDENTITY_RESPONSE, msg->seq, &extra, 1u);
+}
+
+static void handle_send(const wire_msg_t *msg)
+{
+    uint32_t tag;
+    uint8_t flags;
+    uint8_t protocol;
+    uint16_t pos = 0u;
+    net_addr_t to;
+    net_addr_t from;
+    uint16_t dlen;
+    uint8_t result;
+    int8_t addr_idx;
+    uint8_t is_new = 0u;
+    uint8_t slot;
+    uint8_t i;
+    uint8_t found = 0u;
+    uint8_t resp;
+
+    (void)protocol;
+    if (msg->len < 6u) {
+        return;
+    }
+    tag = rd_u32(msg->payload);
+    flags = msg->payload[4];
+    protocol = msg->payload[5];
+    (void)protocol;
+    pos = 6u;
+    if (!addr_parse(msg->payload, msg->len, &pos, &to)) {
+        return;
+    }
+    if (!addr_parse(msg->payload, msg->len, &pos, &from)) {
+        return;
+    }
+    if (to.kind == 0u || from.kind == 0u || from.kind == 3u) {
+        return;
+    }
+    if ((uint32_t)pos + 2u > msg->len) {
+        return;
+    }
+    dlen = rd_u16(msg->payload + pos);
+    pos = (uint16_t)(pos + 2u);
+    if ((uint32_t)pos + dlen != msg->len) {
+        return;
+    }
+
+    if (!g_has_identity) {
+        result = SEND_NO_IDENTITY;
+    } else if (dlen == 0u || dlen > APP_MAX_DATAGRAM) {
+        result = SEND_TOO_LARGE;
+    } else if (evt_free() < 220u || queue_total_used() >= MAX_QUEUE) {
+        result = SEND_QUEUE_FULL;
+    } else {
+        if (to.kind == 3u) {
+            addr_idx = (int8_t)ADDR_IDX_EVERYONE;
+            is_new = 0u;
+        } else {
+            addr_idx = addr_table_find_by_key(to.key);
+            if (addr_idx < 0) {
+                if (g_addr_count >= MAX_ADDRESSES) {
+                    result = SEND_QUEUE_FULL;
+                    goto send_refused;
+                }
+                addr_idx = addr_table_claim(&to, &is_new);
+                if (addr_idx < 0) {
+                    result = SEND_QUEUE_FULL;
+                    goto send_refused;
+                }
+            } else {
+                is_new = 0u;
+            }
+            if (queue_count_for((uint8_t)addr_idx) >= MAX_PER_DEST) {
+                if (is_new) {
+                    /* Do not leave an address with no accepted datagram. */
+                    g_addr_count--;
+                    g_addrs[g_addr_count].valid = 0u;
+                }
+                result = SEND_QUEUE_FULL;
+                goto send_refused;
+            }
+        }
+        if (to.kind == 3u &&
+            queue_count_for(ADDR_IDX_EVERYONE) >= MAX_PER_DEST) {
+            result = SEND_QUEUE_FULL;
+            goto send_refused;
+        }
+
+        for (slot = 0u; slot < MAX_QUEUE; slot++) {
+            if (!g_txq[slot].used) {
+                found = 1u;
+                break;
+            }
+        }
+        if (!found) {
+            result = SEND_QUEUE_FULL;
+            goto send_refused;
+        }
+
+        g_txq[slot].used = 1u;
+        g_txq[slot].priority = (uint8_t)((flags & 0x01u) ? 1u : 0u);
+        g_txq[slot].addr_idx = (uint8_t)addr_idx;
+        g_txq[slot].tag = tag;
+        g_txq[slot].order = ++g_queue_order;
+        g_txq[slot].len = dlen;
+        for (i = 0u; i < dlen; i++) {
+            g_txq[slot].data[i] = msg->payload[pos + i];
+        }
+
+        if (is_new) {
+            (void)emit_link_state_idx((uint8_t)addr_idx);
+        }
+        if (queue_count_for((uint8_t)addr_idx) == MAX_PER_DEST &&
+            !congestion_get((uint8_t)addr_idx)) {
+            congestion_set((uint8_t)addr_idx, 1u);
+            emit_congestion((uint8_t)addr_idx, 0u);
+        }
+        result = SEND_ACCEPTED;
+    }
+
+send_refused:
+    resp = result;
+    enqueue_response(MSG_SEND_RESPONSE, msg->seq, &resp, 1u);
+}
+
+static uint16_t cancel_matching(uint32_t tag, uint8_t by_tag,
+                                uint32_t key, uint8_t target_addr_idx)
+{
+    uint16_t count = 0u;
+    uint8_t i;
+
+    /* Remove in FIFO order. */
+    for (;;) {
+        uint8_t best = 0xFFu;
+        uint16_t best_order = 0xFFFFu;
+        for (i = 0u; i < MAX_QUEUE; i++) {
+            if (!g_txq[i].used) {
+                continue;
+            }
+            if (by_tag) {
+                if (g_txq[i].tag != tag) {
+                    continue;
+                }
+            } else {
+                if (g_txq[i].addr_idx != target_addr_idx) {
+                    continue;
+                }
+            }
+            if (g_txq[i].order < best_order) {
+                best_order = g_txq[i].order;
+                best = i;
+            }
+        }
+        if (best == 0xFFu) {
+            break;
+        }
+        queue_remove(best, 1u, DROP_CANCELLED);
+        count++;
+    }
+    (void)key;
+    return count;
+}
+
+static void handle_cancel_tag(const wire_msg_t *msg)
+{
+    uint32_t tag;
+    uint16_t count = 0u;
+    uint8_t extra[2];
+
+    if (msg->len != 4u) {
+        return;
+    }
+    tag = rd_u32(msg->payload);
+    if (!g_closing) {
+        count = cancel_matching(tag, 1u, 0ul, 0u);
+    }
+    wr_u16(extra, count);
+    enqueue_response(MSG_CANCEL_RESPONSE, msg->seq, extra, 2u);
+}
+
+static void handle_cancel_address(const wire_msg_t *msg)
+{
+    uint16_t pos = 0u;
+    net_addr_t addr;
+    uint16_t count = 0u;
+    uint8_t addr_idx = 0xFFu;
+    int8_t idx;
+    uint8_t extra[2];
+
+    if (!addr_parse(msg->payload, msg->len, &pos, &addr) || pos != msg->len) {
+        return;
+    }
+    if (!g_closing) {
+        if (addr.kind == 3u) {
+            addr_idx = ADDR_IDX_EVERYONE;
+        } else {
+            idx = addr_table_find_by_key(addr.key);
+            if (idx >= 0) {
+                addr_idx = (uint8_t)idx;
+            }
+        }
+        if (addr_idx != 0xFFu) {
+            count = cancel_matching(0ul, 0u, 0ul, addr_idx);
+        }
+    }
+    wr_u16(extra, count);
+    enqueue_response(MSG_CANCEL_RESPONSE, msg->seq, extra, 2u);
+}
+
+static void handle_snapshot(const wire_msg_t *msg)
+{
+    uint16_t p = 0u;
+    uint8_t i;
+    uint8_t flags = 0x01u | 0x02u | 0x04u;
+
+    put16(g_event_payload, &p, msg->seq);
+    put8(g_event_payload, &p, g_addr_count);
+    for (i = 0u; i < g_addr_count; i++) {
+        p = (uint16_t)(p + addr_encode_idx(g_event_payload + p, i));
+        put8(g_event_payload, &p, flags);
+        put16(g_event_payload, &p, APP_FORMAT_ID);
+        put32(g_event_payload, &p, APP_RATE_BPS);
+        put8(g_event_payload, &p, KNOWLEDGE_CONFIGURED);
+        put32(g_event_payload, &p, 0ul);
+        put16(g_event_payload, &p, APP_MAX_DATAGRAM);
+        put16(g_event_payload, &p, APP_MAX_DATAGRAM);
+    }
+    (void)evt_put(MSG_SNAPSHOT_RESPONSE, g_event_payload, p);
+}
+
+static void handle_meta_get(const wire_msg_t *msg)
+{
+    uint16_t p = 0u;
+    uint16_t count;
+    uint16_t items = 0u;
+    uint16_t keys_pos;
+    uint16_t i;
+    uint16_t cap = 560u;
+
+    if (msg->len < 2u) {
+        return;
+    }
+    count = rd_u16(msg->payload);
+    if ((uint32_t)2u + (uint32_t)count * 2u != msg->len) {
+        return;
+    }
+    put16(g_event_payload, &p, msg->seq);
+    keys_pos = p;
+    put16(g_event_payload, &p, 0u); /* item count filled later */
+
+    if (count == 0u) {
+        for (i = 0u; i < (uint16_t)(sizeof(k_all_meta_keys) / sizeof(k_all_meta_keys[0])); i++) {
+            if (meta_append_key(g_event_payload, &p, cap, k_all_meta_keys[i])) {
+                items++;
+            }
+        }
+    } else {
+        for (i = 0u; i < count; i++) {
+            uint16_t key = rd_u16(msg->payload + 2u + i * 2u);
+            if (meta_append_key(g_event_payload, &p, cap, key)) {
+                items++;
+            }
+        }
+    }
+    wr_u16(g_event_payload + keys_pos, items);
+    (void)evt_put(MSG_META_LIST, g_event_payload, p);
+}
+
+static void handle_close(const wire_msg_t *msg)
+{
+    (void)msg;
+    if (g_closing) {
+        return;
+    }
+    g_closing = 1u;
+    g_close_queued = 0u;
+    /* Drop every queued datagram in FIFO order while still connected. */
+    for (;;) {
+        uint8_t best = 0xFFu;
+        uint16_t best_order = 0xFFFFu;
+        uint8_t i;
+        for (i = 0u; i < MAX_QUEUE; i++) {
+            if (g_txq[i].used && g_txq[i].order < best_order) {
+                best_order = g_txq[i].order;
+                best = i;
+            }
+        }
+        if (best == 0xFFu) {
+            break;
+        }
+        queue_remove(best, 1u, DROP_LINK_CLOSED);
+    }
+}
+
+static void handle_enter_bootloader(void)
+{
+    uint32_t guard = 0ul;
+
+    while ((g_utx_head != g_utx_tail || !U1STAbits.TRMT) && guard < 200000u) {
+        ClrWdt();
+        guard++;
+    }
+    board_enter_stock_bootloader();
+}
+
+static void host_handle_reliable(const wire_msg_t *msg)
+{
+    if (g_closing && msg->type != MSG_CLOSE) {
+        return;
+    }
+    switch (msg->type) {
+    case MSG_SET_IDENTITY:
+        handle_set_identity(msg);
+        break;
+    case MSG_SEND:
+        handle_send(msg);
+        break;
+    case MSG_CANCEL_TAG:
+        handle_cancel_tag(msg);
+        break;
+    case MSG_CANCEL_ADDRESS:
+        handle_cancel_address(msg);
+        break;
+    case MSG_SNAPSHOT:
+        if (msg->len == 0u) {
+            handle_snapshot(msg);
+        }
+        break;
+    case MSG_META_GET:
+        handle_meta_get(msg);
+        break;
+    case MSG_CLOSE:
+        handle_close(msg);
+        break;
+    case MSG_ENTER_BOOTLOADER:
+        handle_enter_bootloader();
+        break;
+    default:
+        break;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Wire receive path                                                   */
+/* ------------------------------------------------------------------ */
+
+static void host_handle_message(const wire_msg_t *msg)
+{
+    uint16_t p;
+    uint8_t busy;
+
+    if (msg->type == MSG_HELLO) {
+        g_last_host_ms = g_ms_ticks;
+        (void)host_start_session(msg->payload, msg->len);
+        return;
+    }
+    if (msg->type == MSG_PING) {
+        uint8_t pl[12];
+        if (g_session_active && msg->len == 4u) {
+            g_last_host_ms = g_ms_ticks;
+            wr_u32(pl, rd_u32(msg->payload));
+            wr_u64(pl + 4, read_clock_ticks());
+            send_wire_unsequenced(MSG_PONG, pl, 12u);
+        }
+        return;
+    }
+    if (msg->type == MSG_ACK) {
+        if (!g_session_active) {
+            return;
+        }
+        g_last_host_ms = g_ms_ticks;
+        if (g_modem_waiting_ack && msg->ack == g_modem_wait_seq) {
+            g_modem_waiting_ack = 0u;
+            if (g_modem_out_type == MSG_CLOSED && g_closing) {
+                /* Closed was acknowledged: raise nothing more in this session. */
+                g_session_active = 0u;
+                g_closing = 0u;
+                g_close_queued = 0u;
+                g_modem_out_len = 0u;
+                evt_clear();
+            }
+        }
+        return;
+    }
+    if (msg->type == MSG_PONG || msg->type == MSG_HELLO_ACK ||
+        msg->type == MSG_ERROR) {
+        return;
+    }
+
+    if (!g_session_active) {
+        return;
+    }
+    g_last_host_ms = g_ms_ticks;
+    if (msg->seq == 0u) {
+        return;
+    }
+    if (msg->seq == g_host_seq_expected) {
+        send_wire_ack(msg->seq);
+        g_host_seq_last_acked = msg->seq;
+        g_host_seq_expected++;
+        if (g_host_seq_expected == 0u) {
+            g_host_seq_expected = 1u;
+        }
+        host_handle_reliable(msg);
+    } else if (msg->seq == g_host_seq_last_acked) {
+        send_wire_ack(msg->seq);
+    }
+    (void)p;
+    (void)busy;
+}
+
+static void host_process_decoded(void)
+{
+    wire_msg_t msg;
+    int16_t dlen;
+
+    dlen = wire_cobs_decode(g_cobs_rx, g_cobs_len, g_wire_decoded,
+                            sizeof(g_wire_decoded));
+    if (dlen < 0) {
+        return;
+    }
+    if (!wire_parse(g_wire_decoded, (uint16_t)dlen, &msg)) {
+        return;
+    }
+    host_handle_message(&msg);
+}
+
+static void host_rx_byte(uint8_t b)
+{
+    static const uint8_t legacy[4] = { 0xC0u, 0x0Du, 0x37u, 0xC0u };
+
+    if (g_rx_in_frame) {
+        if (b == 0x00u) {
+            if (!g_cobs_overflow && g_cobs_len > 0u) {
+                host_process_decoded();
+            }
+            g_rx_in_frame = 0u;
+            g_cobs_len = 0u;
+            g_cobs_overflow = 0u;
+            g_legacy_idx = 0u;
+        } else if (g_cobs_len < sizeof(g_cobs_rx)) {
+            g_cobs_rx[g_cobs_len++] = b;
+        } else {
+            g_cobs_overflow = 1u;
+        }
+    } else {
+        if (b == 0x00u) {
+            g_rx_in_frame = 1u;
+            g_cobs_len = 0u;
+            g_cobs_overflow = 0u;
+            g_legacy_idx = 0u;
+        } else if (b == legacy[g_legacy_idx]) {
+            g_legacy_idx++;
+            if (g_legacy_idx == 4u) {
+                g_legacy_idx = 0u;
+                board_enter_stock_bootloader();
+            }
+        } else {
+            g_legacy_idx = (uint8_t)((b == legacy[0]) ? 1u : 0u);
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Host pump, TX queue and radio integration                           */
+/* ------------------------------------------------------------------ */
+
+static void host_pump_tx(void)
+{
+    uint16_t now;
+    uint8_t type;
+    uint16_t plen;
+    uint16_t seq;
+    uint16_t flen;
+    uint16_t elen;
+
+    if (!g_session_active) {
+        return;
+    }
+    now = g_ms_ticks;
+
+    if (g_modem_waiting_ack) {
+        if (time_after16(now, g_modem_retry_at_ms)) {
+            if (utx_free() >= g_modem_out_len) {
+                (void)utx_write(g_modem_out_buf, g_modem_out_len);
+                g_modem_retry_at_ms = (uint16_t)(now + ACK_TIMEOUT_MS);
+            }
+        }
+        return;
+    }
+
+    if (g_evt_head == g_evt_tail) {
+        return;
+    }
+    if (utx_free() < WIRE_MAX_ENCODED) {
+        return;
+    }
+    if (!evt_pop(&type, g_event_payload, &plen)) {
+        return;
+    }
+    seq = g_modem_seq_next;
+    g_modem_seq_next++;
+    if (g_modem_seq_next == 0u) {
+        g_modem_seq_next = 1u;
+    }
+    flen = wire_build(type, seq, 0u, g_event_payload, plen,
+                      g_wire_decoded, sizeof(g_wire_decoded));
+    if (flen == 0u) {
+        return;
+    }
+    elen = wire_encode_delimited(g_wire_decoded, flen,
+                                 g_modem_out_buf, sizeof(g_modem_out_buf));
+    if (elen == 0u) {
+        return;
+    }
+    if (!utx_write(g_modem_out_buf, elen)) {
+        return;
+    }
+    g_modem_out_len = elen;
+    g_modem_wait_seq = seq;
+    g_modem_out_type = type;
+    g_modem_waiting_ack = 1u;
+    g_modem_retry_at_ms = (uint16_t)(now + ACK_TIMEOUT_MS);
+    if (type == MSG_CLOSED) {
+        g_close_queued = 1u;
+    }
+}
+
+static uint32_t ms_to_samples(uint16_t ms)
+{
+    return ((uint32_t)ms * 576ul) / 10ul;
+}
+
+static void tx_kickoff(void)
+{
+    uint8_t slot = 0xFFu;
+    uint16_t best_order = 0xFFFFu;
+    uint8_t i;
+    uint8_t want_priority;
     uint16_t flen;
     int16_t nbits;
+    uint8_t addr_idx;
+    uint32_t tag;
+    uint8_t priority;
 
-    if (!g_tx_pending_valid || g_tx_state != TX_IDLE) {
+    if (!g_session_active || g_closing || g_tx_active.active ||
+        g_tx_state != TX_IDLE || g_tx_abort) {
         return;
     }
-
-    flen = ax25_append_fcs(g_tx_pending, g_tx_pending_len, sizeof(g_tx_pending));
+    if (queue_total_used() == 0u) {
+        return;
+    }
+    for (want_priority = 1u;; want_priority--) {
+        for (i = 0u; i < MAX_QUEUE; i++) {
+            if (g_txq[i].used && g_txq[i].priority == want_priority &&
+                g_txq[i].order < best_order) {
+                best_order = g_txq[i].order;
+                slot = i;
+            }
+        }
+        if (slot != 0xFFu || want_priority == 0u) {
+            break;
+        }
+    }
+    if (slot == 0xFFu) {
+        return;
+    }
+    addr_idx = g_txq[slot].addr_idx;
+    tag = g_txq[slot].tag;
+    priority = g_txq[slot].priority;
+    flen = ax25_append_fcs(g_txq[slot].data, g_txq[slot].len,
+                           sizeof(g_txq[slot].data));
     nbits = (flen == 0u) ? -1 :
-            hdlc_encode(g_tx_pending, flen, g_tx_bits, sizeof(g_tx_bits),
+            hdlc_encode(g_txq[slot].data, flen, g_tx_bits, sizeof(g_tx_bits),
                         TX_PREAMBLE_FLAGS, TX_TAIL_FLAGS);
     if (flen == 0u || nbits <= 0) {
-        g_tx_pending_valid = 0u;
-        g_tx_dropped++;
+        queue_remove(slot, 1u, DROP_NO_LONGER_FITS);
         return;
     }
-
+    /* Release the queue slot (and possibly congestion) before keying. */
+    queue_remove(slot, 0u, 0u);
     g_tx_nbits = (uint16_t)nbits;
     g_tx_bit_idx = 0u;
     g_tx_bit_phase = 0u;
-    g_tx_tone = 1u; /* idle mark */
+    g_tx_tone = 1u;
     afsk_mod_init(&g_tx_mod);
-    g_tx_count = ms_to_samples(g_txdelay_ms);
-    g_tx_tail_samples = ms_to_samples(g_txtail_ms);
-    g_tx_packets++;
-
-    /* Release the pending buffer before keying so the host can queue the
-     * next frame immediately. */
-    g_tx_pending_valid = 0u;
+    g_tx_count = ms_to_samples(DEFAULT_TXDELAY_MS);
+    g_tx_tail_samples = ms_to_samples(DEFAULT_TXTAIL_MS);
+    g_tx_audio_start_tick = 0ul;
+    g_tx_audio_end_tick = 0ul;
+    g_tx_active.active = 1u;
+    g_tx_active.priority = priority;
+    g_tx_active.addr_idx = addr_idx;
+    g_tx_active.tag = tag;
+    g_tx_active.burst = ++g_burst_counter;
     PIN_PTT_LAT = 1;
     g_tx_state = TX_DELAY;
 }
 
-static void transmit_hello_frame(void)
+static void service_tx_completion(void)
 {
-    uint8_t frame[40];
-    uint16_t len;
+    if (g_tx_active.active && g_tx_state == TX_IDLE) {
+        if (emit_transmitted()) {
+            g_tx_active.active = 0u;
+            g_own_tail_until = (uint16_t)(g_ms_ticks + OWN_TAIL_MS);
+        }
+    }
+}
 
-    len = ax25_build_hello(frame, sizeof(frame));
-    if (len < 2u) {
+static void service_close(void)
+{
+    if (g_closing && !g_close_queued && !g_tx_active.active) {
+        if (evt_put(MSG_CLOSED, 0, 0u)) {
+            g_close_queued = 1u;
+        }
+    }
+}
+
+static void service_host_timeout(void)
+{
+    if (!g_session_active) {
         return;
     }
-    /* ax25_build_hello includes the FCS; app_tx_submit expects the frame
-     * without FCS and appends it again at kickoff. */
-    (void)app_tx_submit(frame, (uint16_t)(len - 2u));
-}
-
-/* ------------------------------------------------------------------ */
-/* KISS status replies                                                 */
-/* ------------------------------------------------------------------ */
-
-static uint16_t status_str(uint16_t pos, const char *s)
-{
-    while (*s != '\0' && pos < (uint16_t)(sizeof(g_status_buf) - 1u)) {
-        g_status_buf[pos++] = (uint8_t)*s++;
+    if ((uint16_t)(g_ms_ticks - g_last_host_ms) >= LEASE_TIMEOUT_MS) {
+        session_deactivate();
     }
-    return pos;
 }
 
-static uint16_t status_u32(uint16_t pos, uint32_t v)
+static uint8_t pulse_time_before(uint16_t now, uint16_t deadline)
 {
-    static char tmp[11];
-    uint8_t n = 0u;
+    return (uint8_t)((int16_t)(now - deadline) < 0);
+}
 
-    if (v == 0ul) {
-        tmp[n++] = '0';
-    } else {
-        while (v > 0ul && n < sizeof(tmp)) {
-            tmp[n++] = (char)('0' + (uint8_t)(v % 10ul));
-            v /= 10ul;
+static void service_channel_and_occupancy(void)
+{
+    uint16_t now = g_ms_ticks;
+    uint8_t own_now = (uint8_t)((g_tx_state != TX_IDLE) ||
+                                g_tx_active.active ||
+                                pulse_time_before(now, g_own_tail_until));
+    uint8_t rx_dcd = (uint8_t)(g_demod_energy > DCD_THRESHOLD);
+    uint8_t busy = (uint8_t)(own_now || rx_dcd);
+    uint16_t dt;
+
+    if (busy != g_busy_state) {
+        g_busy_state = busy;
+        if (g_session_active) {
+            emit_channel_busy(busy);
         }
     }
-    while (n > 0u && pos < (uint16_t)(sizeof(g_status_buf) - 1u)) {
-        g_status_buf[pos++] = (uint8_t)tmp[--n];
+
+    dt = (uint16_t)(now - g_last_occ_ms);
+    if (dt > 500u) {
+        dt = 500u;
     }
-    return pos;
-}
-
-static uint16_t status_hex(uint16_t pos, uint32_t v, uint8_t digits)
-{
-    static const char hex[] = "0123456789ABCDEF";
-    int8_t i;
-
-    for (i = (int8_t)(digits - 1u); i >= 0; i--) {
-        if (pos < (uint16_t)(sizeof(g_status_buf) - 1u)) {
-            g_status_buf[pos++] = (uint8_t)hex[(v >> (i * 4)) & 0x0Fu];
+    g_last_occ_ms = now;
+    if (own_now) {
+        if ((uint32_t)g_occ_sec_own_ms + dt > 65000ul) {
+            g_occ_sec_own_ms = 65000u;
+        } else {
+            g_occ_sec_own_ms = (uint16_t)(g_occ_sec_own_ms + dt);
+        }
+    } else if (rx_dcd) {
+        if ((uint32_t)g_occ_sec_rx_ms + dt > 65000ul) {
+            g_occ_sec_rx_ms = 65000u;
+        } else {
+            g_occ_sec_rx_ms = (uint16_t)(g_occ_sec_rx_ms + dt);
         }
     }
-    return pos;
-}
-
-static void send_getver(void)
-{
-    static const char ver[] = APP_VERSION_LONG;
-    (void)kiss_send(KISS_REPLY_TYPE, (const uint8_t *)ver,
-                    (uint16_t)(sizeof(ver) - 1u));
-}
-
-static void send_getall(void)
-{
-    uint16_t pos = 0u;
-    uint32_t uptime;
-
-    INTCON2bits.GIE = 0;
-    uptime = g_uptime_ms;
-    INTCON2bits.GIE = 1;
-
-    pos = status_str(pos, "=FirmwareVr:");
-    pos = status_str(pos, APP_VERSION);
-    pos = status_str(pos, "=Name:N9600A-hello-modem=Mode:1200AFSK-AX25=Switches:");
-    pos = status_hex(pos, (uint32_t)read_mode_switches(), 1u);
-    pos = status_str(pos, "=TxPkts:");
-    pos = status_u32(pos, g_tx_packets);
-    pos = status_str(pos, "=RxPkts:");
-    pos = status_u32(pos, g_rx_packets);
-    pos = status_str(pos, "=CrcErr:");
-    pos = status_u32(pos, g_rx_crc_errors);
-    pos = status_str(pos, "=TxDrop:");
-    pos = status_u32(pos, g_tx_dropped);
-    pos = status_str(pos, "=KissDrop:");
-    pos = status_u32(pos, g_kiss_tx_drops);
-    pos = status_str(pos, "=UartDrop:");
-    pos = status_u32(pos, (uint32_t)g_urx_drops);
-    pos = status_str(pos, "=UptimeMs:");
-    pos = status_u32(pos, uptime);
-    g_status_buf[pos] = 0u;
-
-    (void)kiss_send(KISS_REPLY_TYPE, g_status_buf, pos);
-}
-
-/* ------------------------------------------------------------------ */
-/* KISS command callback (main loop context)                           */
-/* ------------------------------------------------------------------ */
-
-static void app_kiss_frame(void *ctx, uint8_t type,
-                           const uint8_t *payload, uint16_t len)
-{
-    (void)ctx;
-
-    /* Only port 0 is implemented. */
-    if ((type & 0xF0u) != 0u) {
-        return;
-    }
-
-    switch (type) {
-    case KISS_CMD_DATA:
-        if (len > 0u) {
-            (void)app_tx_submit(payload, len);
+    g_occ_sec_ms = (uint16_t)(g_occ_sec_ms + dt);
+    if (g_occ_sec_ms >= 1000u) {
+        uint16_t bo = g_occ_sec_own_ms;
+        uint16_t br = g_occ_sec_rx_ms;
+        if (bo > 1000u) bo = 1000u;
+        if (br > 1000u) br = 1000u;
+        g_occ_sec_ms = 0u;
+        g_occ_sec_own_bucket[g_occ_sec_idx] = bo;
+        g_occ_sec_rx_bucket[g_occ_sec_idx] = br;
+        g_occ_sec_idx++;
+        if (g_occ_sec_idx >= 60u) {
+            g_occ_sec_idx = 0u;
         }
-        break;
-
-    case KISS_CMD_TXDELAY:
-        if (len >= 1u) {
-            uint16_t ms = (uint16_t)payload[0] * 10u;
-            if (ms > MAX_TXDELAY_MS) {
-                ms = MAX_TXDELAY_MS;
+        g_occ_cur_min_own_ms += bo;
+        g_occ_cur_min_rx_ms += br;
+        g_occ_sec_own_ms = 0u;
+        g_occ_sec_rx_ms = 0u;
+        g_occ_sec_in_minute++;
+        if (g_occ_sec_in_minute >= 60u) {
+            g_occ_sec_in_minute = 0u;
+            g_occ_min_own_ms[g_occ_min_idx] = g_occ_cur_min_own_ms;
+            g_occ_min_rx_ms[g_occ_min_idx] = g_occ_cur_min_rx_ms;
+            g_occ_cur_min_own_ms = 0ul;
+            g_occ_cur_min_rx_ms = 0ul;
+            g_occ_min_idx++;
+            if (g_occ_min_idx >= 10u) {
+                g_occ_min_idx = 0u;
             }
-            g_txdelay_ms = ms;
         }
-        break;
-
-    case KISS_CMD_TXTAIL:
-        if (len >= 1u) {
-            uint16_t ms = (uint16_t)payload[0] * 10u;
-            if (ms > MAX_TXTAIL_MS) {
-                ms = MAX_TXTAIL_MS;
-            }
-            g_txtail_ms = ms;
-        }
-        break;
-
-    case KISS_CMD_PERSIST:
-    case KISS_CMD_SLOTTIME:
-    case KISS_CMD_FULLDUPLEX:
-    case KISS_CMD_SETHW:
-        /* Accepted and ignored: CSMA and multi-mode selection are outside
-         * this proof-of-concept (always 1200 AFSK AX.25, no CSMA). */
-        break;
-
-    case KISS_CMD_GETVER:
-        send_getver();
-        break;
-
-    case KISS_CMD_GETALL:
-        send_getall();
-        break;
-
-    case KISS_CMD_BOOTLOADER:
-        if (len == 1u && payload[0] == KISS_BOOTLOADER_MAGIC) {
-            board_enter_stock_bootloader();
-        }
-        break;
-
-    default:
-        break;
     }
+
+    if (g_session_active && time_after16(now, g_occ_report_at_ms)) {
+        emit_occupancy();
+        g_occ_report_at_ms = (uint16_t)(now + 10000u);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* RX slots and service                                                */
+/* ------------------------------------------------------------------ */
+
+static void pulse_pkt_led(void)
+{
+    g_pkt_led_until = (uint16_t)(g_ms_ticks + PKT_LED_MS);
+}
+
+static void pulse_crc_led(void)
+{
+    g_crc_led_until = (uint16_t)(g_ms_ticks + CRC_LED_MS);
+}
+
+static uint8_t emit_received(const uint8_t *datagram, uint16_t len)
+{
+    uint16_t p = 0u;
+    put8(g_event_payload, &p, 0u); /* no from, no for, no quality */
+    put8(g_event_payload, &p, 0x00u); /* protocol AX.25 frame */
+    put8(g_event_payload, &p, 3u); /* Addressing.Unknown */
+    put16(g_event_payload, &p, len);
+    put_bytes(g_event_payload, &p, datagram, len);
+    return evt_put(MSG_RECEIVED, g_event_payload, p);
+}
+
+static void service_rx_frames(void)
+{
+    uint8_t i;
+
+    for (i = 0u; i < RX_SLOTS; i++) {
+        if (g_rx_full[i]) {
+            uint16_t len = g_rx_len[i];
+            uint8_t valid = (uint8_t)(len >= 18u && len <= AX25_MAX_FRAME &&
+                                      ax25_check_frame(g_rx_buf[i], len));
+            if (!g_session_active || g_closing) {
+                g_rx_full[i] = 0u;
+            } else if (valid) {
+                if (evt_free() >= (uint16_t)(3u + 10u + len)) {
+                    if (emit_received(g_rx_buf[i], (uint16_t)(len - 2u))) {
+                        g_rx_packets++;
+                        pulse_pkt_led();
+                    }
+                    g_rx_full[i] = 0u;
+                }
+                /* else keep the slot until the host drains events */
+            } else {
+                g_rx_crc_errors++;
+                pulse_crc_led();
+                g_rx_full[i] = 0u;
+            }
+        }
+    }
+}
+
+static void service_host_rx(void)
+{
+    uint8_t budget = 128u;
+    uint8_t b;
+
+    while (budget-- > 0u && g_urx_tail != g_urx_head) {
+        b = g_urx[g_urx_tail];
+        g_urx_tail++;
+        if (g_urx_tail >= URX_RING_SIZE) {
+            g_urx_tail = 0u;
+        }
+        host_rx_byte(b);
+    }
+}
+
+static void service_leds(void)
+{
+    uint16_t now = g_ms_ticks;
+    uint8_t rx_dcd = (uint8_t)(g_demod_energy > DCD_THRESHOLD);
+
+    PIN_PKT_LAT = pulse_time_before(now, g_pkt_led_until) ? 1 : 0;
+    PIN_CRC_LAT = pulse_time_before(now, g_crc_led_until) ? 1 : 0;
+    PIN_DCD_LAT = rx_dcd ? 1 : 0;
+    PIN_TXQ_LAT = (g_tx_active.active || queue_total_used() > 0u) ? 1 : 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Initialisation                                                      */
+/* ------------------------------------------------------------------ */
+
+void app_init(void)
+{
+    uint8_t i;
+
+    g_urx_head = 0u;
+    g_urx_tail = 0u;
+    g_utx_head = 0u;
+    g_utx_tail = 0u;
+    g_clock_ticks = 0ul;
+    g_ms_ticks = 0u;
+    g_uptime_ms = 0ul;
+    g_ms_div = 0u;
+
+    g_tx_state = TX_IDLE;
+    g_tx_nbits = 0u;
+    g_tx_bit_idx = 0u;
+    g_tx_bit_phase = 0u;
+    g_tx_tone = 1u;
+    g_tx_count = 0ul;
+    g_tx_tail_samples = 0ul;
+    g_tx_abort = 0u;
+    g_tx_active.active = 0u;
+    g_burst_counter = 0ul;
+
+    for (i = 0u; i < RX_SLOTS; i++) {
+        g_rx_full[i] = 0u;
+        g_rx_len[i] = 0u;
+    }
+    g_rx_active = 0u;
+    afsk_demod_init(&g_demod);
+    hdlc_rx_init(&g_hdlc, g_rx_buf[0], AX25_MAX_FRAME);
+    g_demod_energy = 0;
+
+    g_rx_packets = 0ul;
+    g_rx_crc_errors = 0ul;
+
+    g_session_active = 0u;
+    g_closing = 0u;
+    g_close_queued = 0u;
+    g_modem_waiting_ack = 0u;
+    g_modem_out_len = 0u;
+    g_modem_seq_next = 1u;
+    g_modem_wait_seq = 0u;
+    g_host_seq_expected = 1u;
+    g_host_seq_last_acked = 0u;
+    g_last_host_ms = 0u;
+    g_has_identity = 0u;
+    g_identity_len = 0u;
+
+    g_cobs_len = 0u;
+    g_cobs_overflow = 0u;
+    g_rx_in_frame = 0u;
+    g_legacy_idx = 0u;
+
+    evt_clear();
+    queue_clear_all();
+    g_addr_count = 0u;
+    memset(g_addrs, 0, sizeof(g_addrs));
+    g_queue_order = 0u;
+    g_own_tail_until = 0u;
+    g_busy_state = 0u;
+    occupancy_reset();
+
+    g_pkt_led_until = (uint16_t)(g_ms_ticks + BOOT_BLINK_MS);
+    g_crc_led_until = 0u;
+
+    IFS0bits.U1RXIF = 0;
+    IFS0bits.U1TXIF = 0;
+    IFS0bits.T3IF = 0;
+    IFS0bits.AD1IF = 0;
+    IEC0bits.U1TXIE = 0;
+    IEC0bits.U1RXIE = 1;
+    IEC0bits.T3IE = 1;
+    IEC0bits.AD1IE = 1;
+}
+
+void app_service(void)
+{
+    ClrWdt();
+
+    service_host_rx();
+    service_tx_completion();
+    tx_kickoff();
+    service_rx_frames();
+    service_close();
+    service_host_timeout();
+    host_pump_tx();
+    service_channel_and_occupancy();
+    service_leds();
 }
 
 /* ------------------------------------------------------------------ */
@@ -472,8 +1960,6 @@ void __attribute__((interrupt, no_auto_psv)) _U1RXInterrupt(void)
         if (next != g_urx_tail) {
             g_urx[g_urx_head] = b;
             g_urx_head = next;
-        } else {
-            g_urx_drops++;
         }
     }
     IFS0bits.U1RXIF = 0;
@@ -496,19 +1982,27 @@ void __attribute__((interrupt, no_auto_psv)) _U1TXInterrupt(void)
     }
 }
 
-/* 57.6 kHz sample tick: MS clock, TX PTT/DDS/PWM and ADC trigger (the
- * ADC trigger itself is hardware Timer3 compare). */
 void __attribute__((interrupt, no_auto_psv)) _T3Interrupt(void)
 {
     uint16_t duty = BOARD_PWM_MID;
     int16_t s;
 
     IFS0bits.T3IF = 0;
+    g_clock_ticks++;
 
-    if (++g_ms_div >= 58u) {
+    if (++g_ms_div >= MS_TICK_DIV) {
         g_ms_div = 0u;
         g_ms_ticks++;
         g_uptime_ms++;
+    }
+
+    if (g_tx_abort) {
+        g_tx_state = TX_IDLE;
+        g_tx_count = 0ul;
+        PIN_PTT_LAT = 0;
+        g_tx_abort = 0u;
+        OC1R = duty;
+        return;
     }
 
     switch (g_tx_state) {
@@ -519,6 +2013,7 @@ void __attribute__((interrupt, no_auto_psv)) _T3Interrupt(void)
             g_tx_bit_phase = 0u;
             g_tx_tone = 1u;
             afsk_mod_init(&g_tx_mod);
+            g_tx_audio_start_tick = g_clock_ticks;
         } else {
             g_tx_count--;
         }
@@ -530,12 +2025,13 @@ void __attribute__((interrupt, no_auto_psv)) _T3Interrupt(void)
             if (g_tx_bit_idx >= g_tx_nbits) {
                 g_tx_state = TX_TAIL;
                 g_tx_count = g_tx_tail_samples;
+                g_tx_audio_end_tick = g_clock_ticks;
                 break;
             }
             bit = (uint8_t)((g_tx_bits[g_tx_bit_idx >> 3] >>
                              (g_tx_bit_idx & 7u)) & 1u);
             if (bit == 0u) {
-                g_tx_tone ^= 1u; /* NRZI: 0 changes tone, 1 holds it */
+                g_tx_tone ^= 1u;
             }
             g_tx_bit_idx++;
         }
@@ -564,7 +2060,6 @@ void __attribute__((interrupt, no_auto_psv)) _T3Interrupt(void)
     OC1R = duty;
 }
 
-/* ADC conversion complete: one sample at 57.6 kHz -> demodulator -> HDLC. */
 void __attribute__((interrupt, no_auto_psv)) _AD1Interrupt(void)
 {
     int8_t bit;
@@ -585,8 +2080,6 @@ void __attribute__((interrupt, no_auto_psv)) _AD1Interrupt(void)
                 g_rx_full[slot] = 1u;
             }
 
-            /* Claim the next free slot, or a scratch buffer if all are
-             * still waiting for the main loop (frame is then dropped). */
             for (k = 0u; k < RX_SLOTS; k++) {
                 if (!g_rx_full[k]) {
                     next = k;
@@ -603,151 +2096,4 @@ void __attribute__((interrupt, no_auto_psv)) _AD1Interrupt(void)
     }
 
     g_demod_energy = g_demod.energy_avg;
-}
-
-/* ------------------------------------------------------------------ */
-/* Main loop service                                                   */
-/* ------------------------------------------------------------------ */
-
-static void service_rx_frames(void)
-{
-    uint8_t i;
-
-    for (i = 0u; i < RX_SLOTS; i++) {
-        if (g_rx_full[i]) {
-            uint16_t len = g_rx_len[i];
-            if (len >= 18u && len <= AX25_MAX_FRAME &&
-                ax25_check_frame(g_rx_buf[i], len)) {
-                g_rx_packets++;
-                pulse_pkt_led();
-                (void)kiss_send(KISS_CMD_DATA, g_rx_buf[i],
-                                (uint16_t)(len - 2u));
-            } else {
-                g_rx_crc_errors++;
-                pulse_crc_led();
-            }
-            g_rx_full[i] = 0u;
-        }
-    }
-}
-
-static void service_kiss_rx(void)
-{
-    uint8_t budget = 64u;
-    uint8_t b;
-
-    while (budget-- > 0u && g_urx_tail != g_urx_head) {
-        b = g_urx[g_urx_tail];
-        g_urx_tail++;
-        if (g_urx_tail >= URX_RING_SIZE) {
-            g_urx_tail = 0u;
-        }
-        kiss_rx_byte(&g_kiss, b);
-    }
-}
-
-static void service_button(void)
-{
-    uint16_t now = g_ms_ticks;
-    uint8_t raw = (uint8_t)(PIN_TESTTX_PORT ? 1u : 0u);
-
-    if (raw != g_btn_last) {
-        g_btn_last = raw;
-        g_btn_changed_ms = now;
-    }
-    if (g_btn_last != g_btn_stable &&
-        (uint16_t)(now - g_btn_changed_ms) >= 20u) {
-        g_btn_stable = g_btn_last;
-        if (g_btn_stable) {
-            transmit_hello_frame();
-        }
-    }
-}
-
-static void service_leds(void)
-{
-    uint16_t now = g_ms_ticks;
-    int32_t energy = g_demod_energy;
-
-    PIN_PKT_LAT = time_before(now, g_pkt_led_until) ? 1 : 0;
-    PIN_CRC_LAT = time_before(now, g_crc_led_until) ? 1 : 0;
-    PIN_DCD_LAT = (energy > DCD_ENERGY_THRESHOLD) ? 1 : 0;
-    PIN_TXQ_LAT = (g_tx_pending_valid || g_tx_state != TX_IDLE) ? 1 : 0;
-}
-
-void app_init(void)
-{
-    uint16_t i;
-
-    g_urx_head = 0u;
-    g_urx_tail = 0u;
-    g_urx_drops = 0u;
-    g_utx_head = 0u;
-    g_utx_tail = 0u;
-    g_ms_ticks = 0u;
-    g_uptime_ms = 0ul;
-    g_ms_div = 0u;
-
-    g_tx_state = TX_IDLE;
-    g_tx_nbits = 0u;
-    g_tx_bit_idx = 0u;
-    g_tx_bit_phase = 0u;
-    g_tx_tone = 1u;
-    g_tx_count = 0ul;
-    g_tx_tail_samples = 0ul;
-    g_tx_pending_len = 0u;
-    g_tx_pending_valid = 0u;
-    g_txdelay_ms = DEFAULT_TXDELAY_MS;
-    g_txtail_ms = DEFAULT_TXTAIL_MS;
-
-    for (i = 0u; i < RX_SLOTS; i++) {
-        g_rx_full[i] = 0u;
-        g_rx_len[i] = 0u;
-    }
-    g_rx_active = 0u;
-    afsk_demod_init(&g_demod);
-    hdlc_rx_init(&g_hdlc, g_rx_buf[0], AX25_MAX_FRAME);
-    g_demod_energy = 0;
-
-    g_tx_packets = 0ul;
-    g_rx_packets = 0ul;
-    g_rx_crc_errors = 0ul;
-    g_tx_dropped = 0ul;
-    g_kiss_tx_drops = 0ul;
-
-    /* Alive blink on the PKT LED for the first quarter second. */
-    g_pkt_led_until = (uint16_t)(g_ms_ticks + BOOT_BLINK_MS);
-    g_crc_led_until = 0u;
-
-    g_btn_last = 0u;
-    g_btn_stable = 0u;
-    g_btn_changed_ms = 0u;
-
-    kiss_rx_init(&g_kiss, app_kiss_frame, 0);
-
-    /* Unmask the interrupt sources after all state is initialised. */
-    IFS0bits.U1RXIF = 0;
-    IFS0bits.U1TXIF = 0;
-    IFS0bits.T3IF = 0;
-    IFS0bits.AD1IF = 0;
-    IEC0bits.U1TXIE = 0;
-    IEC0bits.U1RXIE = 1;
-    IEC0bits.T3IE = 1;
-    IEC0bits.AD1IE = 1;
-}
-
-void app_service(void)
-{
-    ClrWdt();
-
-    /* Start a pending transmission as soon as the previous one ends. */
-    app_tx_kickoff();
-
-    /* Drain received frames and host bytes. */
-    service_rx_frames();
-    service_kiss_rx();
-
-    /* Housekeeping. */
-    service_button();
-    service_leds();
 }
