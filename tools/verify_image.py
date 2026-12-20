@@ -87,19 +87,15 @@ def verify(hex_path: pathlib.Path, boot_bin: pathlib.Path) -> list[str]:
     if word24(mem, 4) != 0:
         errors.append("reset padding word is not zero")
 
-    # 6. XC16 interrupt vectors we rely on.
-    vectors = {
-        "T3": (0x24, 0x364),
-        "AD1": (0x2E, 0x496),
-        "U1RX": (0x2A, 0x2FE),
-        "U1TX": (0x2C, 0x33A),
-    }
-    for name, (vec_pc, expected_target) in vectors.items():
+    # 6. XC16 interrupt vectors we rely on must point into the application
+    # (not __DefaultInterrupt and not into the bootloader).
+    default_interrupt = word24(mem, 0x12 * 2)  # unused vector holds default
+    for name, vec_pc in (("T3", 0x24), ("AD1", 0x2E), ("U1RX", 0x2A), ("U1TX", 0x2C)):
         target = word24(mem, vec_pc * 2)
-        if target == 0x00052A:
+        if target == default_interrupt:
             errors.append(f"{name} vector still points at __DefaultInterrupt")
-        if target == 0:
-            errors.append(f"{name} vector is zero")
+        if target == 0 or target >= 0x029400:
+            errors.append(f"{name} vector target 0x{target:06x} is invalid")
 
     # 7. Application must end before the bootloader (excluding the boot
     # region itself). Check no data in the gap 0x10000..0x52800 or similar

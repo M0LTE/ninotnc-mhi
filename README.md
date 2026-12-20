@@ -63,7 +63,12 @@ firmware build (on this machine it was installed under
 ```sh
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin firmware
 make test
+make wav direwolf-test   # optional independent decode with Dire Wolf atest
 ```
+
+`direwolf-test` decodes the generated `hello-world.wav` as
+`HELLO>CQ: hello world`; this independently checks the AFSK modulation,
+NRZI, HDLC framing and AX.25 FCS against a third-party decoder.
 
 Flashing with the stock updater (clone
 <https://github.com/ninocarrillo/flashtnc> and install `pyserial` if needed):
