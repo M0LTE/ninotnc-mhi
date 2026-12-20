@@ -1,13 +1,14 @@
 /*
- * Host tests for the fixed-format non-adaptive OFDM-FM prototype.
+ * Host tests for the M0LTE.OfdmFm format 192 OFDM-FM codec and receiver.
  *
- * Build: make host-test (or gcc -O2 -Wall -Wextra -Ifirmware/src tests/test_ofdm.c
- *        firmware/src/modem/ofdm.c firmware/src/modem/il2p.c firmware/src/modem/ax25.c)
+ * Build: make host-test (or gcc -O2 -Wall -Wextra -Ifirmware/src
+ *        tests/test_ofdm.c firmware/src/modem/m0_ofdm.c firmware/src/modem/ofdm.c)
  */
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
 
+#include "modem/m0_ofdm.h"
 #include "modem/ofdm.h"
 
 static int failures = 0;
@@ -23,239 +24,262 @@ static int checks = 0;
     } \
 } while (0)
 
-static uint8_t get_bit(const uint8_t *bytes, uint16_t bit)
-{
-    return (uint8_t)((bytes[bit >> 3] >> (7u - (bit & 7u))) & 1u);
-}
-
-static void set_bit(uint8_t *bytes, uint16_t bit, uint8_t v)
-{
-    if (v) {
-        bytes[bit >> 3] |= (uint8_t)(1u << (7u - (bit & 7u)));
-    } else {
-        bytes[bit >> 3] &= (uint8_t)~(1u << (7u - (bit & 7u)));
-    }
-}
-
-static int16_t burst[120000];
-static int16_t capture[130000];
-
-static void test_symbol_primitives(void)
-{
-    uint8_t bits[OFDM_HEADER_BYTES];
-    int16_t re[OFDM_FFT_SIZE];
-    int16_t im[OFDM_FFT_SIZE];
-    uint16_t k;
-    int32_t peak = 0;
-
-    memset(bits, 0, sizeof(bits));
-    for (k = 0u; k < OFDM_CARRIERS; k++) {
-        set_bit(bits, k, (uint8_t)((k * 7u + 3u) & 1u));
-    }
-    ofdm_tx_symbol(bits, burst);
-    ofdm_rx_fft(burst, re, im);
-    for (k = 0u; k < OFDM_CARRIERS; k++) {
-        uint16_t bin = (uint16_t)(OFDM_FIRST_BIN + k);
-        int negative = re[bin] < 0;
-        int expect_negative = get_bit(bits, k) != 0u;
-        int32_t mag = re[bin] < 0 ? -(int32_t)re[bin] : (int32_t)re[bin];
-        CHECK(negative == expect_negative,
-              "carrier %u sign %d expected %d re=%d im=%d",
-              (unsigned)k, negative, expect_negative, (int)re[bin], (int)im[bin]);
-        CHECK(mag > 100, "carrier %u magnitude too small: %ld", (unsigned)k, (long)mag);
-        if (mag > peak) {
-            peak = mag;
-        }
-    }
-    CHECK(peak > 300, "symbol bins too small: %ld", (long)peak);
-
-    /* Cyclic prefix is the last 16 samples of the symbol, with the same gain. */
-    for (k = 0u; k < OFDM_CP_SAMPLES; k++) {
-        CHECK(burst[k] == burst[OFDM_FFT_SIZE + k],
-              "CP sample %u %d != %d", (unsigned)k, burst[k], burst[OFDM_FFT_SIZE + k]);
-    }
-}
-
-static void test_burst_roundtrip(void)
-{
-    static const uint8_t protocol = 0xCCu;
-    static const uint8_t to[] = { 'Q', 'S', 'O' };
-    static const uint8_t from[] = { 'M', '0', 'L', 'T', 'E', '-', '7' };
-    static const uint8_t message[] = "hello from fixed OFDM";
-    uint32_t n = 0ul;
-    uint32_t i;
-    uint32_t offset = 37ul;
-    uint8_t out_protocol = 0u;
-    uint8_t out_to[16];
-    uint8_t out_from[16];
-    uint8_t out_datagram[64];
-    uint8_t out_to_len = 0u;
-    uint8_t out_from_len = 0u;
-    uint16_t out_len = sizeof(out_datagram);
-    uint32_t wire_guess = 0ul;
-
-    CHECK(ofdm_encode_burst(&protocol, to, (uint8_t)sizeof(to), from,
-                            (uint8_t)sizeof(from), message,
-                            (uint16_t)(sizeof(message) - 1u),
-                            burst, (uint32_t)(sizeof(burst) / sizeof(burst[0])),
-                            &n) == 0,
-          "encode failed");
-    CHECK(n > 4u * OFDM_SYMBOL_SAMPLES, "burst too short: %lu", (unsigned long)n);
-    wire_guess = (n / OFDM_SYMBOL_SAMPLES - 4u) * OFDM_BITS_PER_SYMBOL / 8u;
-    CHECK(ofdm_burst_samples((uint16_t)wire_guess) == n
-              || ofdm_burst_samples((uint16_t)(wire_guess + 1u)) == n,
-          "burst size formula mismatch");
-
-    memset(capture, 0, sizeof(capture));
-    for (i = 0ul; i < n; i++) {
-        capture[offset + i] = burst[i];
-    }
-    memset(out_to, 0, sizeof(out_to));
-    memset(out_from, 0, sizeof(out_from));
-    memset(out_datagram, 0, sizeof(out_datagram));
-    CHECK(ofdm_decode_burst(capture, offset + n, &out_protocol,
-                            out_to, (uint8_t)sizeof(out_to), &out_to_len,
-                            out_from, (uint8_t)sizeof(out_from), &out_from_len,
-                            out_datagram, &out_len) == 0,
-          "decode failed");
-    CHECK(out_protocol == protocol, "protocol %u", (unsigned)out_protocol);
-    CHECK(out_to_len == sizeof(to) && memcmp(out_to, to, sizeof(to)) == 0,
-          "to address mismatch");
-    CHECK(out_from_len == sizeof(from) && memcmp(out_from, from, sizeof(from)) == 0,
-          "from address mismatch");
-    CHECK(out_len == sizeof(message) - 1u
-              && memcmp(out_datagram, message, sizeof(message) - 1u) == 0,
-          "datagram mismatch");
-
-    /* Protocol 0 is a valid opaque protocol byte, not a reserved null. */
-    {
-        static const uint8_t zero = 0u;
-        CHECK(ofdm_encode_burst(&zero, to, (uint8_t)sizeof(to), from,
-                                (uint8_t)sizeof(from), message,
-                                (uint16_t)(sizeof(message) - 1u),
-                                burst, (uint32_t)(sizeof(burst) / sizeof(burst[0])),
-                                &n) == 0,
-              "protocol 0 encode failed");
-    }
-
-    /* A reduced amplitude version still decodes (gain invariant channel). */
-    memset(capture, 0, sizeof(capture));
-    for (i = 0ul; i < n; i++) {
-        int32_t v = (int32_t)burst[i] / 4;
-        capture[15ul + i] = (int16_t)v;
-    }
-    out_len = sizeof(out_datagram);
-    CHECK(ofdm_decode_burst(capture, 15ul + n, &out_protocol,
-                            out_to, (uint8_t)sizeof(out_to), &out_to_len,
-                            out_from, (uint8_t)sizeof(out_from), &out_from_len,
-                            out_datagram, &out_len) == 0,
-          "decode at quarter amplitude failed");
-    CHECK(out_len == sizeof(message) - 1u
-              && memcmp(out_datagram, message, sizeof(message) - 1u) == 0,
-          "low-amplitude datagram mismatch");
-}
-
-static void test_bad_inputs(void)
-{
-    static const uint8_t msg[] = "x";
-    uint32_t n = 0ul;
-    uint8_t protocol = 1u;
-    uint8_t out_protocol;
-    uint8_t out_to[4];
-    uint8_t out_from[4];
-    uint8_t out_datagram[8];
-    uint8_t to_len = 0u;
-    uint8_t from_len = 0u;
-    uint16_t len = sizeof(out_datagram);
-
-    CHECK(ofdm_encode_burst(&protocol, NULL, 0u, NULL, 0u, msg, 1u,
-                            burst, (uint32_t)(sizeof(burst) / sizeof(burst[0])), &n) == 0,
-          "empty addresses encode failed");
-    CHECK(ofdm_encode_burst(&protocol, NULL, 0u, NULL, 0u, msg, 0u,
-                            burst, (uint32_t)(sizeof(burst) / sizeof(burst[0])), &n) != 0,
-          "empty datagram accepted");
-    CHECK(ofdm_decode_burst(burst, 10u, &out_protocol, out_to, 4u, &to_len,
-                            out_from, 4u, &from_len, out_datagram, &len) != 0,
-          "short capture decoded");
-    CHECK(ofdm_burst_samples(0u) == 0ul, "wire bytes zero");
-    CHECK(ofdm_burst_samples(OFDM_MAX_RAW_WIRE + 1u) == 0ul, "wire bytes too large");
-}
+#define CAPTURE_MAX 40000u
+static int16_t burst[M0_OFDM_BURST_SAMPLES];
+static int16_t capture[CAPTURE_MAX];
 
 typedef struct {
-    int called;
+    int count;
+    uint32_t from_key;
+    uint32_t for_key;
+    uint8_t has_for;
     uint8_t protocol;
-    uint8_t to[32];
-    uint8_t from[32];
-    uint8_t to_len;
-    uint8_t from_len;
-    uint8_t datagram[64];
-    uint16_t datagram_len;
+    uint8_t addressing;
+    uint8_t destination;
+    uint16_t len;
+    uint8_t data[64];
 } rx_capture_t;
 
-static void rx_callback(void *user, uint8_t protocol,
-                        const uint8_t *to, uint8_t to_len,
-                        const uint8_t *from, uint8_t from_len,
-                        const uint8_t *datagram, uint16_t datagram_len)
+static void rx_cb(void *user, uint32_t from_key, uint32_t for_key,
+                  uint8_t has_for, uint8_t protocol, uint8_t addressing,
+                  uint8_t destination, const uint8_t *datagram,
+                  uint16_t len)
 {
-    rx_capture_t *c = (rx_capture_t *)user;
-    if (c->called) {
-        return;
+    rx_capture_t *cap = (rx_capture_t *)user;
+    cap->count++;
+    cap->from_key = from_key;
+    cap->for_key = for_key;
+    cap->has_for = has_for;
+    cap->protocol = protocol;
+    cap->addressing = addressing;
+    cap->destination = destination;
+    cap->len = len;
+    if (len <= sizeof(cap->data)) {
+        memcpy(cap->data, datagram, len);
     }
-    c->called = 1;
-    c->protocol = protocol;
-    c->to_len = to_len < sizeof(c->to) ? to_len : (uint8_t)sizeof(c->to);
-    c->from_len = from_len < sizeof(c->from) ? from_len : (uint8_t)sizeof(c->from);
-    c->datagram_len = datagram_len < sizeof(c->datagram)
-                          ? datagram_len : (uint16_t)sizeof(c->datagram);
-    memcpy(c->to, to, c->to_len);
-    memcpy(c->from, from, c->from_len);
-    memcpy(c->datagram, datagram, c->datagram_len);
 }
 
-static void test_streaming_receiver(void)
+static void decode_samples(const int16_t *samples, uint32_t n,
+                           rx_capture_t *cap)
 {
-    static const uint8_t protocol = 0x42u;
-    static const uint8_t to[] = { 'Q', 'S', 'O' };
-    static const uint8_t from[] = { 'M', '0', 'L', 'T', 'E' };
-    static const uint8_t message[] = "streaming ofdm receiver";
-    static ofdm_rx_t rx;
+    m0_rx_t rx;
+    uint32_t i;
+
+    memset(cap, 0, sizeof(*cap));
+    m0_rx_init(&rx, rx_cb, cap);
+    for (i = 0u; i < n; i++) {
+        m0_rx_push_sample(&rx, samples[i]);
+    }
+    for (i = 0u; i < 1200u; i++) {
+        m0_rx_push_sample(&rx, 0);
+    }
+}
+
+static void test_reference_vectors(void)
+{
+    static const uint8_t expected_header[42] = {
+        0x80, 0x40, 0xE4, 0x64, 0xDA, 0x65, 0x12, 0x3E,
+        0x81, 0xD5, 0xFA, 0x80, 0x41, 0xE6, 0x08, 0x82,
+        0x8D, 0x0C, 0xC8, 0x83, 0xBD, 0x67, 0xF2, 0x8B,
+        0xC0, 0x01, 0xA0, 0x67, 0xA0, 0xA1, 0x70, 0x0A,
+        0x89, 0x07, 0x30, 0x02, 0x8B, 0x91, 0x00, 0x27,
+        0x6D, 0x54
+    };
+    static const uint8_t expected_info[44] = {
+        0x9C, 0x07, 0x77, 0x32, 0xCF, 0x61, 0x64, 0x0C,
+        0x4F, 0x6A, 0xCE, 0x85, 0x06, 0x22, 0x86, 0xBF,
+        0x5A, 0x01, 0x71, 0xE7, 0xD8, 0x2C, 0x41, 0xDB,
+        0x43, 0xC2, 0xB5, 0xFE, 0x92, 0x6C, 0x2A, 0x9C,
+        0x02, 0x1A, 0xFC, 0xF8, 0x25, 0x9A, 0x36, 0x72,
+        0xE9, 0x97, 0x6F, 0xD8
+    };
+    static const char text[] = "hello world";
+    m0_tx_t tx;
+    uint32_t from_key;
+    uint32_t to_key;
+    uint8_t info_bytes[44];
+    uint16_t i;
+    uint8_t b;
+
+    from_key = m0_crc32_key((const uint8_t *)"M0LTE", 5u);
+    to_key = m0_crc32_key((const uint8_t *)"G9XYZ", 5u);
+    CHECK(from_key == 0x3ccb0a96ul, "from key %08lx",
+          (unsigned long)from_key);
+    CHECK(to_key == 0xb97c7fb1ul, "to key %08lx",
+          (unsigned long)to_key);
+    CHECK(m0_tx_prepare(&tx, 1u, 0u, 1u, from_key, to_key, 0xF0u,
+                        (const uint8_t *)text, (uint16_t)(sizeof(text) - 1u)) == 0,
+          "prepare failed");
+    CHECK(memcmp(tx.header_coded, expected_header, sizeof(expected_header)) == 0,
+          "header coded bits differ from M0LTE reference");
+    memset(info_bytes, 0, sizeof(info_bytes));
+    for (i = 0u; i < 352u; i++) {
+        if (m0_tx_info_bit(&tx, i) != 0u) {
+            info_bytes[i >> 3] |= (uint8_t)(1u << (7u - (i & 7u)));
+        }
+    }
+    CHECK(memcmp(info_bytes, expected_info, sizeof(expected_info)) == 0,
+          "payload information bits differ from M0LTE reference");
+
+    /* Lead-in symbols are silence, and each symbol has the exact prefix. */
+    m0_tx_render_symbol(&tx, 0u, burst);
+    for (i = 0u; i < M0_OFDM_SYMBOL_SAMPLES; i++) {
+        CHECK(burst[i] == 0, "lead sample %u nonzero", (unsigned)i);
+        if (burst[i] != 0) {
+            break;
+        }
+    }
+    m0_tx_render_symbol(&tx, 2u, burst);
+    for (i = 0u; i < OFDM_CP_SAMPLES; i++) {
+        CHECK(burst[i] == burst[OFDM_FFT_SIZE + i],
+              "CP sample %u mismatch", (unsigned)i);
+        if (burst[i] != burst[OFDM_FFT_SIZE + i]) {
+            break;
+        }
+    }
+    (void)b;
+}
+
+static void test_roundtrip_to_everyone(void)
+{
+    static const char text[] = "hello world";
     rx_capture_t cap;
     uint32_t n = 0ul;
+    uint32_t from_key = m0_crc32_key((const uint8_t *)"M0LTE", 5u);
+    uint32_t to_key = m0_crc32_key((const uint8_t *)"G9XYZ", 5u);
     uint32_t i;
-    const uint32_t offset = 123ul;
 
-    memset(&cap, 0, sizeof(cap));
-    CHECK(ofdm_encode_burst(&protocol, to, (uint8_t)sizeof(to), from,
-                            (uint8_t)sizeof(from), message,
-                            (uint16_t)(sizeof(message) - 1u),
-                            burst, (uint32_t)(sizeof(burst) / sizeof(burst[0])),
-                            &n) == 0,
-          "stream encode failed");
-    ofdm_rx_init(&rx, rx_callback, &cap);
-    for (i = 0ul; i < offset; i++) {
-        ofdm_rx_push_sample(&rx, 0);
-    }
+    CHECK(m0_ofdm_encode_burst(1u, 0u, 1u, from_key, to_key, 0xF0u,
+                               (const uint8_t *)text,
+                               (uint16_t)(sizeof(text) - 1u),
+                               burst, M0_OFDM_BURST_SAMPLES, &n) == 0,
+          "encode failed");
+    CHECK(n == M0_OFDM_BURST_SAMPLES, "burst samples %lu",
+          (unsigned long)n);
+    decode_samples(burst, n, &cap);
+    CHECK(cap.count == 1, "expected one frame, got %d", cap.count);
+    CHECK(cap.from_key == from_key, "from key %08lx",
+          (unsigned long)cap.from_key);
+    CHECK(cap.for_key == to_key && cap.has_for == 1u,
+          "for key %08lx has_for %u", (unsigned long)cap.for_key,
+          (unsigned)cap.has_for);
+    CHECK(cap.protocol == 0xF0u, "protocol %02x", (unsigned)cap.protocol);
+    CHECK(cap.addressing == 2u, "addressing %u", (unsigned)cap.addressing);
+    CHECK(cap.destination == 0u, "destination %u", (unsigned)cap.destination);
+    CHECK(cap.len == sizeof(text) - 1u &&
+          memcmp(cap.data, text, sizeof(text) - 1u) == 0,
+          "datagram mismatch");
+
+    /* Same burst at a sample offset, half amplitude and fixed noise. */
+    CHECK(M0_OFDM_BURST_SAMPLES + 97u < CAPTURE_MAX, "capture too small");
+    memset(capture, 0, sizeof(capture));
     for (i = 0ul; i < n; i++) {
-        ofdm_rx_push_sample(&rx, burst[i]);
+        int32_t v = (int32_t)burst[i] / 2;
+        capture[97u + i] = (int16_t)v;
     }
-    CHECK(cap.called == 1, "stream callback not called once: %d", cap.called);
-    CHECK(cap.protocol == protocol, "stream protocol %u", (unsigned)cap.protocol);
-    CHECK(cap.to_len == sizeof(to) && memcmp(cap.to, to, sizeof(to)) == 0,
-          "stream to mismatch");
-    CHECK(cap.from_len == sizeof(from) && memcmp(cap.from, from, sizeof(from)) == 0,
-          "stream from mismatch");
-    CHECK(cap.datagram_len == sizeof(message) - 1u
-              && memcmp(cap.datagram, message, sizeof(message) - 1u) == 0,
-          "stream datagram mismatch");
-    CHECK(rx.frames == 1u, "stream frame counter %u", (unsigned)rx.frames);
+    decode_samples(capture, 97u + n, &cap);
+    CHECK(cap.count == 1 && cap.len == sizeof(text) - 1u &&
+          memcmp(cap.data, text, sizeof(text) - 1u) == 0,
+          "offset/attenuated decode failed");
+}
+
+static void test_roundtrip_to_one(void)
+{
+    static const char text[] = "to one";
+    rx_capture_t cap;
+    uint32_t n = 0ul;
+    uint32_t from_key = m0_crc32_key((const uint8_t *)"M0LTE", 5u);
+
+    CHECK(m0_ofdm_encode_burst(3u, 7u, 5u, from_key, 0ul, 0x42u,
+                               (const uint8_t *)text,
+                               (uint16_t)(sizeof(text) - 1u),
+                               burst, M0_OFDM_BURST_SAMPLES, &n) == 0,
+          "encode to-one failed");
+    decode_samples(burst, n, &cap);
+    CHECK(cap.count == 1, "expected one frame");
+    CHECK(cap.from_key == from_key, "from key");
+    CHECK(cap.has_for == 0u && cap.for_key == 0ul, "unexpected For item");
+    CHECK(cap.protocol == 0x42u, "protocol %02x", (unsigned)cap.protocol);
+    CHECK(cap.addressing == 0u, "addressing %u", (unsigned)cap.addressing);
+    CHECK(cap.destination == 7u, "destination %u", (unsigned)cap.destination);
+    CHECK(cap.len == sizeof(text) - 1u &&
+          memcmp(cap.data, text, sizeof(text) - 1u) == 0,
+          "datagram mismatch");
+}
+
+static void test_reference_waveform_fixture(void)
+{
+    FILE *f = fopen("tests/fixtures/m0_ref_hello_12k.raw", "rb");
+    size_t got;
+    rx_capture_t cap;
+    int16_t fixture[M0_OFDM_BURST_SAMPLES];
+
+    CHECK(f != NULL, "could not open reference fixture");
+    if (f == NULL) {
+        return;
+    }
+    got = fread(fixture, sizeof(int16_t), M0_OFDM_BURST_SAMPLES, f);
+    fclose(f);
+    CHECK(got == M0_OFDM_BURST_SAMPLES, "fixture read %lu samples",
+          (unsigned long)got);
+    if (got != M0_OFDM_BURST_SAMPLES) {
+        return;
+    }
+    decode_samples(fixture, M0_OFDM_BURST_SAMPLES, &cap);
+    CHECK(cap.count == 1, "reference fixture frame count %d", cap.count);
+    CHECK(cap.from_key == 0x3ccb0a96ul, "fixture from key %08lx",
+          (unsigned long)cap.from_key);
+    CHECK(cap.for_key == 0xb97c7fb1ul && cap.has_for == 1u,
+          "fixture for key %08lx", (unsigned long)cap.for_key);
+    CHECK(cap.protocol == 0xF0u, "fixture protocol %02x",
+          (unsigned)cap.protocol);
+    CHECK(cap.addressing == 2u, "fixture addressing %u",
+          (unsigned)cap.addressing);
+    CHECK(cap.len == 11u && memcmp(cap.data, "hello world", 11u) == 0,
+          "fixture datagram mismatch");
+}
+
+static void test_limits(void)
+{
+    m0_tx_t tx;
+    uint8_t big[30];
+    uint32_t n = 0ul;
+    uint32_t key = 0x12345678ul;
+    uint16_t i;
+
+    memset(big, 0x55, sizeof(big));
+    for (i = 0u; i < sizeof(big); i++) {
+        big[i] = (uint8_t)i;
+    }
+    /* To everyone with a For item: 40 - 15 - 2 = 23 bytes. */
+    CHECK(m0_tx_prepare(&tx, 1u, 0u, 0u, key, key, 0x10u, big, 23u) == 0,
+          "23-byte For burst should fit");
+    CHECK(m0_tx_prepare(&tx, 1u, 0u, 0u, key, key, 0x10u, big, 24u) != 0,
+          "24-byte For burst should not fit");
+    /* To everyone without For: 40 - 9 - 2 = 29 bytes. */
+    CHECK(m0_tx_prepare(&tx, 1u, 0u, 0u, key, 0ul, 0x10u, big, 29u) == 0,
+          "29-byte everyone burst should fit");
+    CHECK(m0_tx_prepare(&tx, 1u, 0u, 0u, key, 0ul, 0x10u, big, 30u) != 0,
+          "30-byte everyone burst should not fit");
+    /* To one station: 40 - 3 - 8 - 2 = 27 bytes. */
+    CHECK(m0_tx_prepare(&tx, 1u, 7u, 0u, key, 0ul, 0x10u, big, 27u) == 0,
+          "27-byte to-one burst should fit");
+    CHECK(m0_tx_prepare(&tx, 1u, 7u, 0u, key, 0ul, 0x10u, big, 28u) != 0,
+          "28-byte to-one burst should not fit");
+    CHECK(m0_tx_prepare(&tx, 1u, 0u, 0u, key, key, 0x10u, big, 0u) != 0,
+          "zero-length datagram should fail");
+    CHECK(m0_ofdm_encode_burst(1u, 0u, 0u, key, key, 0u, big, 4u,
+                               burst, 100u, &n) != 0,
+          "too-small output buffer should fail");
 }
 
 int main(void)
 {
-    test_symbol_primitives();
-    test_burst_roundtrip();
-    test_bad_inputs();
-    test_streaming_receiver();
+    test_reference_vectors();
+    test_roundtrip_to_everyone();
+    test_roundtrip_to_one();
+    test_reference_waveform_fixture();
+    test_limits();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

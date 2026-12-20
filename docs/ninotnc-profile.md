@@ -1,8 +1,8 @@
 # NinoTNC wire profile (version 2 standard-track draft implementation)
 
 This document records the NinoTNC-specific profile and the exact wire
-behaviour implemented by firmware v0.4.0 (mule, mode 5 and mode 9) and
-the Python host tools. It is a **device profile implementing the version
+behaviour implemented by firmware v0.4.0 (mule, mode 5 and mode 9), the
+experimental v0.6.0 OFDM-FM format 192 image, and the Python host tools. It is a **device profile implementing the version
 2 standard-track draft**, not a published standard. The generic MHI encoding
 and session rules are in the modem-host repository
 (`docs/wire-format.md`, <https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md>); the standard-track
@@ -18,6 +18,10 @@ direction is ADR 0007.
   format 5, rate 3600 bit/s.
 - Firmware v0.4.0 mode 9: 600 bit/s QPSK, 300 baud, 1500 Hz carrier,
   format 9, rate 600 bit/s.
+- Firmware v0.6.0 experimental OFDM-FM: M0LTE.OfdmFm standard format 192
+  (56 BPSK carriers, 1500 Hz top, 12 kHz baseband, fixed 32-symbol
+  bursts), format 192 in events/link state, metadata mode number 0
+  (not a NinoTNC stock mode), max datagram 23 bytes.
 - Mode is fixed at build time; it is not reported in the HELLO handshake.
   It appears in metadata (mode name, rates, format/mode number) and in
   Configured link-state/transmitted values.
@@ -45,6 +49,14 @@ but this is a property of these profiles, not of the host interface:
   stock compatible. Stock peers will not decode non-zero protocol
   wrappers (they have no host protocol byte); a future mode such as
   OFDM-FM must carry protocol natively rather than using this wrapper.
+- **OFDM-FM format 192 payload profile:** the M0LTE payload codec carries
+  the opaque datagram and protocol byte natively (no NinoTNC wrapper):
+  the From item carries the sender's contract CRC-32 key, protocol byte
+  and run count; a specific host destination is carried as a For item in
+  a to-everyone header because 6-bit station-number negotiation is not
+  implemented. Received addresses are reported key-only. Fixed 32-symbol
+  bursts carry at most 23 datagram bytes addressed (29 to Everyone
+  without For, 27 to-one prelude), and 0 ms key-up / 20 ms tail apply.
 - **Mule timing:** 300 ms silent key-up lead, 20 ms tail; preamble
   setting Unsupported (fixed 16 HDLC opening flags and 2 tail flags).
   Metadata: 19 items.
@@ -73,8 +85,8 @@ metadata request/response (section 9 of the MHI wire protocol, <https://github.c
 | 0x0104 | u32 | all | symbol rate, baud |
 | 0x0105 | u32 | all | carrier centre, Hz (0 for mule) |
 | 0x0106 | u32 | all | occupied bandwidth limit, Hz (0 for mule, 3000 mode 5, 500 mode 9) |
-| 0x0107 | u16 | all | maximum datagram bytes (512) |
-| 0x0108 | u16 | all | NinoTNC mode number (6 mule, 5 or 9 PSK) |
+| 0x0107 | u16 | all | maximum datagram bytes (512; 23 for OFDM v0.6.0) |
+| 0x0108 | u16 | all | NinoTNC mode number (6 mule, 5 or 9 PSK, 0 for OFDM format 192) |
 | 0x0200 | i32 | PSK only | last tracked RX carrier offset, 0.01 Hz units |
 | 0x0201 | i32 | none yet | RX quality, 0.01 dB units (defined, not emitted) |
 | 0x0202 | u8 | all | DIP switch nibble as wired |
@@ -85,8 +97,8 @@ metadata request/response (section 9 of the MHI wire protocol, <https://github.c
 | 0x0302 | u16 | all | `tx_tail_ms` |
 | 0x0303 | u16 | PSK only | effective `tx_preamble_bits` (read-only) |
 
-The mule emits 19 items (0x0301 and 0x0303 are omitted along with
-0x0200/0x0201); mode 5/9 images emit 22. Dynamic values are sampled when
+The mule and OFDM image emit 19 items (0x0301 and 0x0303 are omitted
+along with 0x0200/0x0201); mode 5/9 images emit 22. Dynamic values are sampled when
 `META_GET` is answered. `0x0200` reflects the last tracker/seed value
 and can be nonzero on idle noise before any burst. Metadata is negotiated
 by protocol feature bit 0; the Python host refuses `meta_get` if it was

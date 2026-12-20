@@ -10,10 +10,12 @@ the host interface and modem application.
   (3600 bit/s QPSK for FM) and **mode 9** (600 bit/s QPSK for 40 m NVIS
   SSB inside a 500 Hz chunk), both IL2P+CRC with fixed-point QPSK
   transmit and receive.
-- **v0.5.0 experimental OFDM-FM**: a fixed-format non-adaptive low-band
-  OFDM-FM single-mode image (56 BPSK carriers, 12 kHz baseband), with
-  opaque host frames and IL2P+CRC; audio loopback and M0LTE.OfdmFm
-  compatibility are not yet verified.
+- **v0.6.0 experimental OFDM-FM**: a fixed-format non-adaptive low-band
+  OFDM-FM single-mode image (M0LTE.OfdmFm format 192, 56 BPSK carriers,
+  12 kHz baseband, fixed 32-symbol bursts) with native M0LTE header and
+  payload LDPC codec and opaque host frames. Host-side cross-decoding
+  with the M0LTE.OfdmFm reference implementation passes; hardware audio
+  loopback is still pending because no audio interface is attached.
 
 KISS is not part of the host API. The native wire format is a
 **version 2 standard-track draft implementation, not yet a published
@@ -47,13 +49,13 @@ Pin map, signal paths and bootloader details are in
 | Item | Result |
 |---|---|
 | Schematic pin/peripheral analysis | done, cross-checked against stock v3.44 PPS and GPIO setup |
-| Firmware builds with XC16 v2.10 | yes, -O2; mule 23768 bytes application, mode 5/9 about 77.8 KB including QPSK tables, OFDM 52660 bytes |
-| Host tests (`make host-test`) | 1047 AFSK/modem checks, wire codec tests, 5336 IL2P checks, 152 fixed-point OFDM checks, 138623 QPSK TX checks, 614 QPSK RX checks pass |
+| Firmware builds with XC16 v2.10 | yes, -O2; mule 23768 bytes application, mode 5/9 about 77.8 KB including QPSK tables, OFDM v0.6.0 45450 bytes program memory (23634 bytes static data, 5038 bytes stack headroom) |
+| Host tests (`make host-test`) | 1047 AFSK/modem checks, wire codec tests, 5336 IL2P checks, 584 M0LTE format 192 OFDM checks, 138623 QPSK TX checks, 614 QPSK RX checks pass |
 | pdn-soundmodem QPSK oracle | mode 9/5 TX WAVs decode with IL2P+CRC; mode 9 99% OBW 351.6 Hz, mode 5 1.87 to 1.97 kHz; RX decodes pdn 10/10, QtSoundModem 10/10, stock NinoTNC 6/6 and 3/3, demo 1/1; off-air beacon XFAIL |
-| Flashable images | mule v0.4.0 (2386 hex lines), mode 5/9 v0.4.0 (5763/5762 lines) and OFDM v0.5.0 (4191 lines); prebuilt copies in `prebuilt/` |
+| Flashable images | mule v0.4.0 (2386 hex lines), mode 5/9 v0.4.0 (5763/5762 lines) and OFDM v0.6.0 (4728 lines); prebuilt copies in `prebuilt/` |
 | Bootloader checks | exact `flashtnc.py` 256GP signature line, stock bootloader bytes, config words, reset/vector checks pass |
 | Host library and flasher | `tools/ninotnc_host.py`, `tools/ninotnc_flash.py`; 38 host/flasher tests pass |
-| Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; v0.4.0 mode 9 and experimental v0.5.0 OFDM images verified for protocol 2 handshake/features/capabilities, metadata, transmit timing, TX config, protocol-byte send and native/legacy reflash; web flasher core restored stock v3.44 and flashed the OFDM image back through the stock bootloader; hardware audio RX/loopback and stock interoperability still pending; see [docs/validation.md](docs/validation.md) |
+| Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; v0.4.0 mode 9 and experimental OFDM v0.5.0/v0.6.0 images verified for protocol 2 handshake/features/capabilities, metadata, transmit timing, TX config, protocol-byte send and native/legacy reflash; web flasher core restored stock v3.44 and flashed custom OFDM images back through the stock bootloader; hardware audio RX/loopback and stock interoperability still pending; see [docs/validation.md](docs/validation.md) |
 
 ## What it does
 
@@ -99,7 +101,7 @@ Pin map, signal paths and bootloader details are in
   settings.
 - **Prebuilt**: `prebuilt/N9600A-native-v0.4.0.hex`,
   `prebuilt/N9600A-mode5-v0.4.0.hex` and
-  `prebuilt/N9600A-mode9-v0.4.0.hex` and `prebuilt/N9600A-ofdm-v0.5.0.hex` are byte-identical to their `make`
+  `prebuilt/N9600A-mode9-v0.4.0.hex` and `prebuilt/N9600A-ofdm-v0.6.0.hex` are byte-identical to their `make`
   outputs; `prebuilt/hello-world.wav` is a decodable 1200 baud AFSK
   recording generated from the same modem code.
 
@@ -119,7 +121,7 @@ Python standard library (termios fallback when pyserial is absent).
 
 ```sh
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin firmware   # mule v0.4.0
-make MODE=ofdm XC16_BIN=/opt/microchip/xc16/v2.10/bin firmware   # experimental OFDM v0.5.0
+make MODE=ofdm XC16_BIN=/opt/microchip/xc16/v2.10/bin firmware   # experimental OFDM format 192 v0.6.0
 make test
 make wav direwolf-test   # optional Dire Wolf atest decode of AFSK hello WAV
 make qpsk-wav            # mode 9/5 WAV samples at 50 ms default preamble

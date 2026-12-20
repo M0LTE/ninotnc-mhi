@@ -1,10 +1,12 @@
 # ADR 0006: Reduced OFDM-FM subset and host mode boundary
 
 - Date: 2026-12-20
-- Status: Proposed (research spike in progress; a fixed-format fixed-point
-  prototype and experimental single-mode v0.5.0 OFDM image exist, with
-  host TX verified and audio loopback and reference compatibility pending;
-  separate from the delivered mule and mode 5/9 images)
+- Status: Proposed (research spike in progress; the experimental
+  single-mode v0.6.0 OFDM image implements the M0LTE.OfdmFm format 192
+  fixed 32-symbol subset, with host-side TX/RX cross-decode against the
+  reference implementation verified and audio loopback and spectral
+  measurements pending; separate from the delivered mule and mode 5/9
+  images)
 
 ## Context
 

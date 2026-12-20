@@ -30,7 +30,7 @@ APP_MODE_DEF := 9
 FW_HEX := $(BUILD_DIR)/N9600A-mode9-v0.4.0.hex
 else ifeq ($(MODE),ofdm)
 APP_MODE_DEF := 3
-FW_HEX := $(BUILD_DIR)/N9600A-ofdm-v0.5.0.hex
+FW_HEX := $(BUILD_DIR)/N9600A-ofdm-v0.6.0.hex
 else
 $(error MODE must be mule, mode5, mode9 or ofdm)
 endif
@@ -48,17 +48,16 @@ FW_SOURCES := \
 	firmware/src/board.c \
 	firmware/src/app.c \
 	firmware/src/host/wire.c \
-	firmware/src/modem/ax25.c \
-	firmware/src/modem/hdlc.c \
-	firmware/src/modem/afsk.c
+	firmware/src/modem/ax25.c
 
-ifneq ($(APP_MODE_DEF),0)
-FW_SOURCES += firmware/src/modem/il2p.c
-endif
-ifeq ($(APP_MODE_DEF),3)
-FW_SOURCES += firmware/src/modem/ofdm.c
-else ifneq ($(APP_MODE_DEF),0)
-FW_SOURCES += firmware/src/modem/qpsk_tx.c firmware/src/modem/qpsk_rx.c
+ifeq ($(APP_MODE_DEF),0)
+FW_SOURCES += firmware/src/modem/hdlc.c firmware/src/modem/afsk.c
+else ifeq ($(APP_MODE_DEF),3)
+FW_SOURCES += firmware/src/modem/ofdm.c firmware/src/modem/m0_ofdm.c
+else
+FW_SOURCES += firmware/src/modem/hdlc.c firmware/src/modem/afsk.c \
+	firmware/src/modem/il2p.c firmware/src/modem/qpsk_tx.c \
+	firmware/src/modem/qpsk_rx.c
 endif
 
 MODEM_SOURCES := \
@@ -87,6 +86,11 @@ $(APP_ELF): $(MODE_STAMP) $(FW_SOURCES) firmware/src/board.h firmware/src/app.h 
 		firmware/src/modem/il2p.c firmware/src/modem/qpsk_tx.c \
 		firmware/src/modem/qpsk_rx.c \
 		firmware/src/modem/ofdm.c firmware/src/modem/ofdm.h firmware/src/modem/ofdm_tables.inc \
+		firmware/src/modem/m0_ofdm.c firmware/src/modem/m0_ofdm.h \
+		firmware/src/modem/m0_header_gen.inc firmware/src/modem/m0_header_decode.inc \
+		firmware/src/modem/m0_payload_tables.inc firmware/src/modem/m0_payload_tx_index.inc \
+		firmware/src/modem/il2p.c firmware/src/modem/il2p.h \
+		firmware/src/modem/qpsk_tx.h firmware/src/modem/qpsk_rx.h \
 		firmware/linker/p33EP256GP502_app.gld
 	@mkdir -p $(BUILD_DIR)
 	$(XC16_GCC) $(CFLAGS_XC16) $(FW_SOURCES) -o $@
@@ -126,10 +130,13 @@ $(BUILD_DIR)/test_wire: tests/test_wire.c firmware/src/host/wire.c \
 
 $(BUILD_DIR)/test_ofdm: tests/test_ofdm.c firmware/src/modem/ofdm.c \
 		firmware/src/modem/ofdm.h firmware/src/modem/ofdm_tables.inc \
-		firmware/src/modem/il2p.c firmware/src/modem/il2p.h
+		firmware/src/modem/m0_ofdm.c firmware/src/modem/m0_ofdm.h \
+		firmware/src/modem/m0_header_gen.inc firmware/src/modem/m0_header_decode.inc \
+		firmware/src/modem/m0_payload_tables.inc firmware/src/modem/m0_payload_tx_index.inc \
+		tests/fixtures/m0_ref_hello_12k.raw
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -O2 -Wall -Wextra -Ifirmware/src -o $@ tests/test_ofdm.c \
-		firmware/src/modem/ofdm.c firmware/src/modem/il2p.c firmware/src/modem/ax25.c
+		firmware/src/modem/ofdm.c firmware/src/modem/m0_ofdm.c
 
 $(BUILD_DIR)/test_qpsk_tx: tests/test_qpsk_tx.c firmware/src/modem/qpsk_tx.c \
 		firmware/src/modem/qpsk_tx.h firmware/src/modem/qpsk_tx_tables.inc \

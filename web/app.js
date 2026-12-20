@@ -27,9 +27,9 @@ const IMAGES = {
     note: "1200 baud Bell 202 AFSK AX.25 protocol test image.",
   },
   ofdm: {
-    url: "firmware/N9600A-ofdm-v0.5.0.hex",
-    name: "NinoTNC OFDM experimental, MHI v0.5.0",
-    note: "Fixed-format low-band OFDM-FM prototype; experimental.",
+    url: "firmware/N9600A-ofdm-v0.6.0.hex",
+    name: "NinoTNC OFDM-FM format 192, MHI v0.6.0",
+    note: "M0LTE.OfdmFm-compatible fixed format 192, 32-symbol bursts; experimental.",
   },
 };
 

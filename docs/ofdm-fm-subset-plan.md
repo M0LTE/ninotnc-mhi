@@ -1,11 +1,13 @@
 # Reduced OFDM-FM subset: implementation plan
 
 Status: research plan, companion to ADR 0006. Fixed-format host-side
-prototype and experimental single-mode firmware image `N9600A-ofdm-v0.5.0.hex`
-built and flashed with host TX verified; audio loopback and M0LTE.OfdmFm
-compatibility are still pending. No OFDM code is part of the delivered
-v0.4.0 mule or mode 5/9 images. This is a single-mode spike, separate from
-the mule and NinoTNC modes 5/9.
+codec and experimental single-mode firmware image `N9600A-ofdm-v0.6.0.hex`
+implement the M0LTE.OfdmFm standard format 192 (32-symbol fixed bursts).
+Host-side TX and RX cross-decode with the reference implementation; the
+image is flashed and MHI TX timing is verified. Hardware audio loopback,
+ADC receive, spectral measurements and adaptive formats are still pending.
+No OFDM code is part of the delivered v0.4.0 mule or mode 5/9 images. This
+is a single-mode spike, separate from the mule and NinoTNC modes 5/9.
 
 ## Goal
 
@@ -227,16 +229,87 @@ Only after fixed-format TX/RX is proven:
   radio and spectrum measurement.
 
 
-## First implementation slice (2026-12-20)
+## M0LTE format 192 compatibility slice (2026-12-20)
+
+The current `MODE=ofdm` image (`N9600A-ofdm-v0.6.0.hex`) replaces the
+earlier custom IL2P framing with the M0LTE.OfdmFm **standard format 192**
+fixed-format subset and is the interoperability target.
+
+- **Waveform and format:** 12 kHz real baseband, 512-point Q15 FFT, 56
+  carriers on bins 9..64 (210.94 to 1500 Hz), 16-sample cyclic prefix,
+  528-sample / 44 ms symbols. This is the exact 12 kHz representation of
+  the low 1.5 kHz band of the 48 kHz / 2048-point reference system. Fixed
+  standard format 192 (band 6 rung 0): 1500 Hz top, BPSK payload, code
+  rate 0.2, 6 dB drive, `UpTo1500Hz` opening of 6 QPSK training symbols
+  plus 3 QPSK header symbols over the 56 carriers.
+- **Header:** 51 bits (version 0, kind Data, 6-bit sender/destination,
+  format 192, payload symbols in fours, 4-bit burst number, CRC-16
+  0x1021), encoded by the M0LTE header LDPC code (Z=9, 336 coded bits,
+  34 check rows) and mapped QPSK.
+- **Payload:** M0LTE `PayloadCodec` framing (From item with 4-byte
+  LinkAddress key, protocol byte and count; optional For item key for
+  addressed bursts), 40 payload bytes per fixed 32-symbol burst, padded
+  then scrambled (x^31 + x^28 + 1, seed from sender/destination/burst),
+  followed by CRC-32 (0x04C11DB7). The 352 information bits are encoded
+  with the M0LTE link QC-LDPC block (Z=16, 92 rows, 32 shortened
+  positions, 1856 full codeword), the Fisher-Yates interleaver and BPSK
+  payload mapping.
+- **Host mapping:** opaque host datagrams and the protocol byte are
+  carried in the From item; opaque host link addresses are carried as
+  their contract CRC-32 keys (`m0_crc32_key`, same polynomial and
+  bit order as `LinkAddress.Key`). A host destination other than
+  Everyone is sent in a to-everyone header with a For item on the first
+  interop slice (the 6-bit on-air station number is fixed to 1 for the
+  sender and 0 for everyone, because no station-number negotiation is
+  implemented); receive reports key-only From/For addresses and
+  addressing state in MHI `RECEIVED` events.
+- **Receiver:** streaming 12 kHz search by cyclic-prefix correlation and
+  first-training-symbol coherence, channel estimate from the 6 training
+  symbols, QPSK header demapping and header LDPC decode with CRC check,
+  BPSK payload demapping into deinterleaved codeword LLRs, int8 layered
+  normalised min-sum LDPC decode (up to 30 iterations), CRC-32 check,
+  descrambling and From/For/datagram parsing. It uses one timing
+  hypothesis and no frequency-offset/delay tracking yet, and decodes only
+  fixed 32-symbol format 192 data bursts (not reports, sounding or
+  identification).
+- **Validation:** the host C encoder's zero-padded 48 kHz equivalent was
+  decoded by the M0LTE.OfdmFm reference `BurstFinder`/`HeaderReader`/
+  `PayloadReceiver` (header converged; LDPC blocks satisfied; CRC passed;
+  From/For/protocol/datagram correct, for to-everyone and to-one bursts).
+  Header-coded and payload-information bits match reference vectors byte
+  for byte. The firmware receiver decoded a reference-rendered format 192
+  waveform fixture (decimated exactly to 12 kHz) as well as its own TX at
+  sample offsets, 6 dB attenuation and additive noise; `tests/test_ofdm.c`
+  covers these in 584 checks. Full details and image hashes are in
+  `docs/validation.md`.
+- **Firmware memory and streaming:** the TX and RX contexts share one
+  union on the half-duplex path. The union holds the streaming receiver
+  (530-sample ring/symbol buffer, 1856-byte codeword LLRs, 7728-byte check
+  message array and demod workspace) or the TX codeword plus two 528-sample
+  ISR slots. `m0_ofdm.c` encodes directly into the codeword, computes LDPC
+  rows without a separate lambda array and reads a flash interleaver map.
+  The v0.6.0 map reports 45450 bytes program memory, 23634 bytes static
+  data and 5038 bytes stack headroom; `MODE=ofdm` compiles out AFSK, HDLC
+  and QPSK/IL2P engines. Max host datagram is 23 bytes for an addressed
+  For-item burst (29 bytes to Everyone without For, 27 bytes for a to-one
+  prelude burst) at the fixed 32-symbol size.
+- **Still open:** audio interface loopback and on-hardware RX decode,
+  ADC/analog path, occupied bandwidth/crest/level measurements, timing
+  and frequency offset tracking, longer/variable burst sizes and multiple
+  LDPC blocks, reports/identification/sounding bursts and all adaptive
+  behaviour. The fixed 32-symbol burst and single-timing receiver are
+  deliberate first interop limits, not a claim of full M0LTE.OfdmFm
+  compatibility.
+
+## Superseded v0.5.0 prototype (historical)
 
 The first bounded attempt chose a fixed-format, non-adaptive low-band
 OFDM-FM waveform and implemented its portable fixed-point DSP core on the
-host, with the firmware link next. It is deliberately honest about the
-compatibility gap: the carrier grid and symbol timing match the low-band
-OFDM-FM format family, but the outer code and header are the existing
-IL2P+CRC and a simple repeated header, not M0LTE.OfdmFm's LDPC/header
-codec. Interoperability with M0LTE.OfdmFm therefore remains a later gate,
-not a claim of this slice.
+host, with the firmware link next. The carrier grid and symbol timing
+matched the low-band OFDM-FM format family, but its outer code and header
+were IL2P+CRC and a simple repeated header, not the M0LTE.OfdmFm
+LDPC/header codec. That custom format is superseded; the section below
+records its original design for history.
 
 ### Selected fixed format 0
 
@@ -321,28 +394,35 @@ level measurements, reference compatibility, and the adaptive formats.
 
 ### Adaptive implementation plan
 
-The fixed format already reserves the header version and 6-bit format
-field so adaptation can be added without changing the host frame:
+The current format 192 codec already uses the M0LTE standard format field
+and header/payload codec, so adaptation can build on it without changing
+the host frame. The fixed format 192 compatibility gate (codec port,
+reference bit vectors and bidirectional host decode) is met; the next
+gates are audio bench validation and variable burst sizes:
 
-1. **Format table:** add a small fixed set of low-band formats (same 56
-   or 42 carriers, BPSK and QPSK, two or three code/rate choices) with
-   their own opening lengths and symbol payload sizes. Header format
-   field selects the payload decode; the receiver always tries the
-   training/header first.
-2. **Measure and report:** per-carrier quality from training/header and
-   decoded payload; a compact report burst (header with no payload) can
-   carry recommended format, failure bit and capability word, following
-   the M0LTE.OfdmFm adaptation design at a much smaller scale.
-3. **Sender state:** a small per-neighbour table (format, report age,
+1. **Burst sizes and blocks:** port variable payload symbol counts
+   (multiples of four, including multiple LDPC blocks with the reference
+   lifting-size selection and shortening) and the 29/23-byte framing
+   limits that follow; keep the same receiver pipeline and bounded LDPC
+   message buffer. Add timing/frequency-offset tracking and a small
+   search bank before extending noise/clock sweeps.
+2. **Format table:** add a small fixed set of low-band formats (same 56
+   carriers, BPSK and QPSK, two or three code/rate choices) with their
+   own openings. The header format field selects the payload decode; the
+   receiver always tries the training/header first.
+3. **Reports and sounding:** implement M0LTE report bursts (header with
+   no payload, recommended format, failed/query flags), capability words
+   and identification as needed for two-way station negotiation; keep
+   the host interface payload-agnostic.
+4. **Sender state:** a small per-neighbour table (format, report age,
    margin, query state); start with last report obeyed and one-rung
    step-down on failure, then add two-burst step-up and query backoff.
-   Keep the host interface payload-agnostic and expose `LinkState` only
-   with real configured/measured values.
-4. **Capabilities and metadata:** advertise `Adaptive=true`,
+   Expose `LinkState` only with real configured/measured values.
+5. **Capabilities and metadata:** advertise `Adaptive=true`,
    `ReplyWait`, `PathReport` and `BurstNotDecoded` only for the parts
    that are genuinely implemented and tested; keep the format list,
    opening duration and occupied bandwidth in mode metadata.
-5. **Compatibility gate:** before claiming the M0LTE.OfdmFm subset, port
-   the reference LDPC/header/payload codec for at least the fixed format
-   and prove bi-directional decode with the reference implementation,
-   then add the adaptive subset behind the same header/format machinery.
+6. **On-air and analog gate:** measure loopback audio, occupied
+   bandwidth, crest, level and ADC receive on the bench with an audio
+   interface, then prove two-way over-air operation with M0LTE.OfdmFm
+   before claiming adaptive support.
