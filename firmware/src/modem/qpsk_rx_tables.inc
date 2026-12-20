@@ -3,9 +3,10 @@
  *
  * qpsk_rx_sine_q15: quarter sine, 257 entries, Q15 (32767 = 1.0),
  *   value i = round(32767 * sin(2*pi*i/1024)), i = 0..256.
- * qpsk_rx_rrc_mode9 / mode5: half of the symmetric 97-tap (+/-6 symbol,
- *   8 samples/symbol) RRC matched filter, Q15. Mode 9 includes the 128/81
- *   compensation for its second CIC stage's >>7 normalisation.
+ * qpsk_rx_rrc_mode9 / mode5 / mode1200: half of the symmetric 97-tap
+ *   (+/-6 symbol, 8 samples/symbol) RRC matched filter, Q15. Mode 9 and the
+ *   1200-baud modes 10/11 include the 128/81 compensation for the CIC
+ *   normalisation.
  * qpsk_rx_atan_brads: CORDIC atan(2^-i) constants, angle units where
  *   2^24 = 2*pi radians.
  */
@@ -49,6 +50,14 @@ static const int16_t qpsk_rx_rrc_mode5[49] = {
     -75, -133, -174, -183, -153, -81, 25, 148, 266, 353,
     384, 340, 216, 20, -224, -478, -694, -821, -810, -629,
     -262, 282, 970, 1745, 2535, 3261, 3846, 4225, 4354
+};
+
+static const int16_t qpsk_rx_rrc_mode1200[49] = {
+    -38, -39, -29, -8, 18, 43, 59, 62, 49, 21,
+    -15, -51, -75, -82, -66, -32, 13, 57, 86, 89,
+    62, 7, -62, -126, -165, -158, -96, 18, 166, 314,
+    423, 452, 370, 166, -143, -513, -875, -1141, -1221, -1039,
+    -548, 258, 1339, 2606, 3934, 5179, 6195, 6860, 7092
 };
 
 static const int32_t qpsk_rx_atan_brads[16] = {

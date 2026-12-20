@@ -4,6 +4,8 @@ This is the technical reference for the single-mode v0.4.0 images:
 NinoTNC mode 5 (3600 bit/s QPSK for FM) and mode 9 (600 bit/s QPSK for
 40 m NVIS SSB). Both use IL2P+CRC framing and a fixed-point QPSK
 transmit/receive engine at the board's nominal 57600 Hz sample clock.
+Modes 8, 10 and 11 (300/1200 bit/s BPSK and 2400 bit/s QPSK) are in
+`docs/mode-8-10-11.md`; the shared receiver also serves those modes.
 The shared firmware architecture is in `docs/design.md`; host protocol
 details are in the MHI wire protocol (<https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md>); measured validation results are
 in `docs/validation.md`.

@@ -16,8 +16,9 @@ APP_ELF := $(BUILD_DIR)/app.elf
 APP_HEX := $(BUILD_DIR)/app.hex
 BOOT_BIN := bootloader/bootloader_256gp_v3.44.bin
 
-# MODE=mule (default v0.4.0 1200 AFSK), mode5 or mode9 (v0.4.0 single-mode
-# QPSK + IL2P+CRC images). Switch modes with a clean or let the stamp rebuild.
+# MODE=mule (default v0.4.0 1200 AFSK), mode5/8/9/10/11 (v0.4.0 single-mode
+# PSK + IL2P+CRC images) or ofdm (v0.6.0 format 192). Switch modes with a
+# clean or let the stamp rebuild.
 MODE ?= mule
 ifeq ($(MODE),mule)
 APP_MODE_DEF := 0
@@ -25,14 +26,23 @@ FW_HEX := $(BUILD_DIR)/N9600A-native-v0.4.0.hex
 else ifeq ($(MODE),mode5)
 APP_MODE_DEF := 5
 FW_HEX := $(BUILD_DIR)/N9600A-mode5-v0.4.0.hex
+else ifeq ($(MODE),mode8)
+APP_MODE_DEF := 8
+FW_HEX := $(BUILD_DIR)/N9600A-mode8-v0.4.0.hex
 else ifeq ($(MODE),mode9)
 APP_MODE_DEF := 9
 FW_HEX := $(BUILD_DIR)/N9600A-mode9-v0.4.0.hex
+else ifeq ($(MODE),mode10)
+APP_MODE_DEF := 10
+FW_HEX := $(BUILD_DIR)/N9600A-mode10-v0.4.0.hex
+else ifeq ($(MODE),mode11)
+APP_MODE_DEF := 11
+FW_HEX := $(BUILD_DIR)/N9600A-mode11-v0.4.0.hex
 else ifeq ($(MODE),ofdm)
 APP_MODE_DEF := 3
 FW_HEX := $(BUILD_DIR)/N9600A-ofdm-v0.6.0.hex
 else
-$(error MODE must be mule, mode5, mode9 or ofdm)
+$(error MODE must be mule, mode5, mode8, mode9, mode10, mode11 or ofdm)
 endif
 MODE_STAMP := $(BUILD_DIR)/.mode-$(MODE)
 
@@ -56,8 +66,12 @@ else ifeq ($(APP_MODE_DEF),3)
 FW_SOURCES += firmware/src/modem/ofdm.c firmware/src/modem/m0_ofdm.c
 else
 FW_SOURCES += firmware/src/modem/hdlc.c firmware/src/modem/afsk.c \
-	firmware/src/modem/il2p.c firmware/src/modem/qpsk_tx.c \
-	firmware/src/modem/qpsk_rx.c
+	firmware/src/modem/il2p.c firmware/src/modem/qpsk_rx.c
+ifeq ($(filter $(APP_MODE_DEF),8 10),)
+FW_SOURCES += firmware/src/modem/qpsk_tx.c
+else
+FW_SOURCES += firmware/src/modem/bpsk_tx.c
+endif
 endif
 
 MODEM_SOURCES := \
@@ -82,9 +96,10 @@ $(APP_ELF): $(MODE_STAMP) $(FW_SOURCES) firmware/src/board.h firmware/src/app.h 
 		firmware/src/modem/hdlc.h firmware/src/modem/kiss.h \
 		firmware/src/modem/afsk.h firmware/src/modem/il2p.h \
 		firmware/src/modem/qpsk_tx.h firmware/src/modem/qpsk_tx_tables.inc \
+		firmware/src/modem/bpsk_tx.h firmware/src/modem/bpsk_tx_tables.inc \
 		firmware/src/modem/qpsk_rx.h firmware/src/modem/qpsk_rx_tables.inc \
 		firmware/src/modem/il2p.c firmware/src/modem/qpsk_tx.c \
-		firmware/src/modem/qpsk_rx.c \
+		firmware/src/modem/bpsk_tx.c firmware/src/modem/qpsk_rx.c \
 		firmware/src/modem/ofdm.c firmware/src/modem/ofdm.h firmware/src/modem/ofdm_tables.inc \
 		firmware/src/modem/m0_ofdm.c firmware/src/modem/m0_ofdm.h \
 		firmware/src/modem/m0_header_gen.inc firmware/src/modem/m0_header_decode.inc \
@@ -149,6 +164,14 @@ $(BUILD_DIR)/test_qpsk_tx: tests/test_qpsk_tx.c firmware/src/modem/qpsk_tx.c \
 		tests/test_qpsk_tx.c firmware/src/modem/qpsk_tx.c \
 		firmware/src/modem/il2p.c firmware/src/modem/ax25.c
 
+$(BUILD_DIR)/test_bpsk_tx: tests/test_bpsk_tx.c firmware/src/modem/bpsk_tx.c \
+		firmware/src/modem/bpsk_tx.h firmware/src/modem/bpsk_tx_tables.inc \
+		firmware/src/modem/il2p.c firmware/src/modem/ax25.c
+	@mkdir -p $(BUILD_DIR)
+	$(CC) -O2 -Wall -Wextra -std=c99 -Ifirmware/src -o $@ \
+		tests/test_bpsk_tx.c firmware/src/modem/bpsk_tx.c \
+		firmware/src/modem/il2p.c firmware/src/modem/ax25.c
+
 $(BUILD_DIR)/test_il2p: tests/test_il2p.c firmware/src/modem/il2p.c \
 		firmware/src/modem/il2p.h firmware/src/modem/ax25.c \
 		firmware/src/modem/ax25.h
@@ -158,33 +181,43 @@ $(BUILD_DIR)/test_il2p: tests/test_il2p.c firmware/src/modem/il2p.c \
 
 $(BUILD_DIR)/test_qpsk_rx: tests/test_qpsk_rx.c firmware/src/modem/qpsk_rx.c \
 		firmware/src/modem/qpsk_rx.h firmware/src/modem/qpsk_rx_tables.inc \
-		firmware/src/modem/qpsk_tx.c firmware/src/modem/il2p.c \
+		firmware/src/modem/qpsk_tx.c firmware/src/modem/qpsk_tx.h \
+		firmware/src/modem/qpsk_tx_tables.inc \
+		firmware/src/modem/bpsk_tx.c firmware/src/modem/bpsk_tx.h \
+		firmware/src/modem/bpsk_tx_tables.inc firmware/src/modem/il2p.c \
 		firmware/src/modem/ax25.c
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -O2 -Wall -Wextra -std=c99 -Ifirmware/src -o $@ \
 		tests/test_qpsk_rx.c firmware/src/modem/qpsk_rx.c \
-		firmware/src/modem/qpsk_tx.c firmware/src/modem/il2p.c \
-		firmware/src/modem/ax25.c
+		firmware/src/modem/qpsk_tx.c firmware/src/modem/bpsk_tx.c \
+		firmware/src/modem/il2p.c firmware/src/modem/ax25.c
 
-host-test: $(BUILD_DIR)/test_modem $(BUILD_DIR)/test_wire $(BUILD_DIR)/test_il2p $(BUILD_DIR)/test_ofdm $(BUILD_DIR)/test_qpsk_tx $(BUILD_DIR)/test_qpsk_rx
+host-test: $(BUILD_DIR)/test_modem $(BUILD_DIR)/test_wire $(BUILD_DIR)/test_il2p $(BUILD_DIR)/test_ofdm $(BUILD_DIR)/test_qpsk_tx $(BUILD_DIR)/test_bpsk_tx $(BUILD_DIR)/test_qpsk_rx
 	./$(BUILD_DIR)/test_modem
 	./$(BUILD_DIR)/test_wire
 	./$(BUILD_DIR)/test_il2p
 	./$(BUILD_DIR)/test_ofdm
 	./$(BUILD_DIR)/test_qpsk_tx
+	./$(BUILD_DIR)/test_bpsk_tx
 	./$(BUILD_DIR)/test_qpsk_rx
 
 $(BUILD_DIR)/gen_qpsk_wav: tools/gen_qpsk_wav.c firmware/src/modem/qpsk_tx.c \
 		firmware/src/modem/qpsk_tx.h firmware/src/modem/qpsk_tx_tables.inc \
+		firmware/src/modem/bpsk_tx.c firmware/src/modem/bpsk_tx.h \
+		firmware/src/modem/bpsk_tx_tables.inc \
 		firmware/src/modem/il2p.c firmware/src/modem/ax25.c
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -O2 -Wall -Wextra -std=c99 -Ifirmware/src -o $@ \
 		tools/gen_qpsk_wav.c firmware/src/modem/qpsk_tx.c \
+		firmware/src/modem/bpsk_tx.c \
 		firmware/src/modem/il2p.c firmware/src/modem/ax25.c
 
 qpsk-wav: $(BUILD_DIR)/gen_qpsk_wav
 	./$(BUILD_DIR)/gen_qpsk_wav 9 hello $(BUILD_DIR)/mode9-hello.wav
 	./$(BUILD_DIR)/gen_qpsk_wav 5 q0aaa $(BUILD_DIR)/mode5-q0aaa.wav
+	./$(BUILD_DIR)/gen_qpsk_wav 8 hello $(BUILD_DIR)/mode8-hello.wav
+	./$(BUILD_DIR)/gen_qpsk_wav 10 hello $(BUILD_DIR)/mode10-hello.wav
+	./$(BUILD_DIR)/gen_qpsk_wav 11 hello $(BUILD_DIR)/mode11-hello.wav
 
 $(BUILD_DIR)/qpsk_rx_decode: tools/qpsk_rx_decode.c firmware/src/modem/qpsk_rx.c \
 		firmware/src/modem/qpsk_rx.h firmware/src/modem/qpsk_rx_tables.inc \

@@ -79,6 +79,7 @@ static void test_mode_parameters(void)
 {
     CHECK(qpsk_tx_samples_per_symbol(QPSK_TX_MODE9) == 192ul, "mode 9 sps");
     CHECK(qpsk_tx_samples_per_symbol(QPSK_TX_MODE5) == 32ul, "mode 5 sps");
+    CHECK(qpsk_tx_samples_per_symbol(QPSK_TX_MODE11) == 48ul, "mode 11 sps");
     CHECK(qpsk_tx_samples_per_symbol(0u) == 0ul, "mode 0 invalid");
     CHECK(qpsk_tx_samples_per_symbol(10u) == 0ul, "mode 10 invalid");
 
@@ -102,6 +103,12 @@ static void test_mode_parameters(void)
           "mode 9 odd preamble rounded up to even");
     CHECK(qpsk_tx_preamble_bits(QPSK_TX_MODE5, 21ul) == 76ul,
           "mode 5 odd preamble rounded up to even");
+    CHECK(qpsk_tx_preamble_bits(QPSK_TX_MODE11, 50ul) == 120ul,
+          "mode 11 50 ms preamble");
+    CHECK(qpsk_tx_preamble_bits(QPSK_TX_MODE11, 0ul) == 32ul,
+          "mode 11 minimum preamble");
+    CHECK(qpsk_tx_preamble_bits(QPSK_TX_MODE11, 13ul) == 32ul,
+          "mode 11 odd preamble rounded up to even");
     CHECK(qpsk_tx_preamble_bits(7u, 100ul) == 0ul,
           "invalid mode preamble");
 
@@ -117,6 +124,10 @@ static void test_mode_parameters(void)
           "mode 9 one symbol samples");
     CHECK(qpsk_tx_total_samples(QPSK_TX_MODE5, 2ul) == 513ul,
           "mode 5 one symbol samples");
+    CHECK(qpsk_tx_total_samples(QPSK_TX_MODE11, 32ul) == 1489ul,
+          "mode 11 32 bit samples");
+    CHECK(qpsk_tx_total_samples(QPSK_TX_MODE11, 640ul) == 16081ul,
+          "mode 11 hello samples");
     CHECK(qpsk_tx_total_samples(QPSK_TX_MODE9, 0ul) == 0ul,
           "zero bits invalid");
     CHECK(qpsk_tx_total_samples(QPSK_TX_MODE9, 3ul) == 0ul,
@@ -132,11 +143,16 @@ static void test_mode_parameters(void)
     CHECK(qpsk_tx_total_samples(QPSK_TX_MODE5, 1000ul) -
           qpsk_tx_total_samples(QPSK_TX_MODE5, 998ul) == 32ul,
           "mode 5 symbol stride");
+    CHECK(qpsk_tx_total_samples(QPSK_TX_MODE11, 1000ul) -
+          qpsk_tx_total_samples(QPSK_TX_MODE11, 998ul) == 48ul,
+          "mode 11 symbol stride");
 
     CHECK(qpsk_tx_airtime_us(QPSK_TX_MODE9, 700ul) == 1216684ul,
           "mode 9 airtime");
     CHECK(qpsk_tx_airtime_us(QPSK_TX_MODE5, 1800ul) == 508350ul,
           "mode 5 airtime");
+    CHECK(qpsk_tx_airtime_us(QPSK_TX_MODE11, 640ul) == 279184ul,
+          "mode 11 airtime");
     CHECK(qpsk_tx_airtime_us(QPSK_TX_MODE9, 0ul) == 0ul,
           "airtime invalid bits");
 }
@@ -193,6 +209,11 @@ static void test_reference_waveform(void)
         13816, 13407, 12258, 10444, 8079, 5311
     };
     static const int16_t m5_last[8] = { -11, -13, -14, -14, -13, -11, -9, -6 };
+    static const int16_t m11_first[12] = {
+        1864, 5173, 8289, 11091, 13473, 15344,
+        16632, 17289, 17294, 16651, 15394, 13579
+    };
+    static const int16_t m11_last[8] = { -2, -2, -1, 0, 1, 3, 4, 5 };
     uint32_t n;
     uint32_t total;
     uint32_t i;
@@ -242,14 +263,35 @@ static void test_reference_waveform(void)
               (int)samples[n - 8ul + i], (int)m5_last[i]);
     }
 
+    memset(samples, 0, sizeof(samples));
+    n = run_stream(QPSK_TX_MODE11, pattern, 32ul, samples, TEST_MAX_SAMPLES);
+    CHECK(n == 1489ul, "mode 11 reference length %lu", (unsigned long)n);
+    for (i = 0ul; i < 12ul; i++) {
+        diff = (int16_t)(samples[i] - m11_first[i]);
+        if (diff < 0) {
+            diff = (int16_t)(-diff);
+        }
+        CHECK(diff <= 220, "mode 11 first[%lu] = %d, ref %d",
+              (unsigned long)i, (int)samples[i], (int)m11_first[i]);
+    }
+    for (i = 0ul; i < 8ul; i++) {
+        diff = (int16_t)(samples[n - 8ul + i] - m11_last[i]);
+        if (diff < 0) {
+            diff = (int16_t)(-diff);
+        }
+        CHECK(diff <= 220, "mode 11 last[%lu] = %d, ref %d",
+              (unsigned long)i, (int)samples[n - 8ul + i],
+              (int)m11_last[i]);
+    }
+
     /* Deterministic: a second run is bit-identical. */
     {
         static int16_t first_copy[64];
         uint32_t keep = n < 64ul ? n : 64ul;
         memcpy(first_copy, samples, keep * sizeof(int16_t));
-        n = run_stream(QPSK_TX_MODE5, pattern, 32ul, samples, TEST_MAX_SAMPLES);
+        n = run_stream(QPSK_TX_MODE11, pattern, 32ul, samples, TEST_MAX_SAMPLES);
         CHECK(memcmp(first_copy, samples, keep * sizeof(int16_t)) == 0,
-              "mode 5 deterministic samples");
+              "mode 11 deterministic samples");
     }
 }
 
@@ -298,6 +340,23 @@ static void test_carrier_frequency(void)
     hz = (uint32_t)(((uint64_t)crossings * QPSK_TX_SAMPLE_RATE +
                      (end - start) / 2ul) / (end - start));
     CHECK(hz >= 1625ul && hz <= 1675ul, "mode 5 carrier estimate %lu Hz",
+          (unsigned long)hz);
+
+    mode = QPSK_TX_MODE11;
+    bits_count = 600ul;
+    sps = 48ul;
+    total = run_stream(mode, ones, bits_count, samples, TEST_MAX_SAMPLES);
+    start = 2ul * sps;
+    end = (bits_count / 2ul) * sps - 2ul * sps;
+    crossings = 0ul;
+    for (i = start + 1ul; i < end; i++) {
+        if (samples[i - 1ul] <= 0 && samples[i] > 0) {
+            crossings++;
+        }
+    }
+    hz = (uint32_t)(((uint64_t)crossings * QPSK_TX_SAMPLE_RATE +
+                     (end - start) / 2ul) / (end - start));
+    CHECK(hz >= 1475ul && hz <= 1525ul, "mode 11 carrier estimate %lu Hz",
           (unsigned long)hz);
 }
 
@@ -443,6 +502,37 @@ static void test_frame_integration_and_tail(void)
                   (int)last);
         }
     }
+    /* Same frame in mode 11, the 1200-baud QPSK mode. */
+    preamble = qpsk_tx_preamble_bits(QPSK_TX_MODE11, 50ul);
+    CHECK(preamble == 120ul, "mode 11 preamble bits");
+    total_bits = qpsk_tx_pack_frame_bits(bits, sizeof(bits) * 8ul,
+                                         QPSK_TX_MODE11, 50ul, wire, wire_len);
+    CHECK(total_bits == 120ul + 24ul + (uint32_t)wire_len * 8ul,
+          "mode 11 packed bits %lu", (unsigned long)total_bits);
+    CHECK(total_bits == 640ul, "mode 11 hello total bits");
+    total = qpsk_tx_total_samples(QPSK_TX_MODE11, total_bits);
+    CHECK(total == 16081ul, "mode 11 hello samples %lu", (unsigned long)total);
+    n = run_stream(QPSK_TX_MODE11, bits, total_bits, samples, TEST_MAX_SAMPLES);
+    CHECK(n == total, "mode 11 hello stream length %lu", (unsigned long)n);
+    {
+        int16_t peak = 0;
+        uint64_t sumsq = 0;
+
+        for (i = 0ul; i < n; i++) {
+            int32_t v = samples[i];
+            int32_t av = v < 0 ? -v : v;
+            if (av > peak) {
+                peak = (int16_t)av;
+            }
+            sumsq += (uint64_t)(v * v);
+        }
+        CHECK(peak > 18000 && peak <= 26214, "mode 11 hello peak %d",
+              (int)peak);
+        CHECK(peak < 32767, "mode 11 no clipping");
+        CHECK(sumsq * 1000ull / ((uint64_t)n * (uint64_t)peak * (uint64_t)peak) >= 120ull &&
+              sumsq * 1000ull / ((uint64_t)n * (uint64_t)peak * (uint64_t)peak) <= 340ull,
+              "mode 11 crest range");
+    }
 }
 
 static void test_random_peak_bound(void)
@@ -457,12 +547,15 @@ static void test_random_peak_bound(void)
             bits[i >> 3] |= (uint8_t)(1u << (7u - (i & 7u)));
         }
     }
-    for (mode = 0u; mode < 2u; mode++) {
-        uint8_t m = mode == 0u ? QPSK_TX_MODE9 : QPSK_TX_MODE5;
+    for (mode = 0u; mode < 3u; mode++) {
+        uint8_t m = mode == 0u ? QPSK_TX_MODE9 :
+                    mode == 1u ? QPSK_TX_MODE5 : QPSK_TX_MODE11;
         uint32_t n = run_stream(m, bits, nbits, samples, TEST_MAX_SAMPLES);
         int32_t peak = 0;
         uint64_t sumsq = 0;
 
+        CHECK(n == qpsk_tx_total_samples(m, nbits),
+              "mode %u random stream length", (unsigned)m);
         for (i = 0ul; i < n; i++) {
             int32_t v = samples[i];
             int32_t av = v < 0 ? -v : v;

@@ -21,6 +21,21 @@ const IMAGES = {
     name: "NinoTNC mode 5, MHI v0.4.0",
     note: "3600 bit/s QPSK, 1800 baud, 1650 Hz carrier, IL2P+CRC.",
   },
+  mode8: {
+    url: "firmware/N9600A-mode8-v0.4.0.hex",
+    name: "NinoTNC mode 8, MHI v0.4.0",
+    note: "300 bit/s BPSK, 300 baud, 1500 Hz carrier, IL2P+CRC, 500 Hz chunk.",
+  },
+  mode10: {
+    url: "firmware/N9600A-mode10-v0.4.0.hex",
+    name: "NinoTNC mode 10, MHI v0.4.0",
+    note: "1200 bit/s BPSK, 1200 baud, 1500 Hz carrier, IL2P+CRC.",
+  },
+  mode11: {
+    url: "firmware/N9600A-mode11-v0.4.0.hex",
+    name: "NinoTNC mode 11, MHI v0.4.0",
+    note: "2400 bit/s QPSK, 1200 baud, 1500 Hz carrier, IL2P+CRC.",
+  },
   mule: {
     url: "firmware/N9600A-native-v0.4.0.hex",
     name: "NinoTNC AFSK mule, MHI v0.4.0",

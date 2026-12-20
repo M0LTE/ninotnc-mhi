@@ -1,10 +1,12 @@
 /*
- * Portable fixed-point QPSK transmit modulator for NinoTNC modes 9 and 5.
+ * Portable fixed-point QPSK transmit modulator for NinoTNC modes 9, 5 and 11.
  *
- * Mode 9: 300 symbols/s, 600 bit/s, 1500 Hz carrier, RRC roll-off 0.35,
- *         192 samples/symbol at 57600 Hz.
- * Mode 5: 1800 symbols/s, 3600 bit/s, 1650 Hz carrier, RRC roll-off 0.25,
- *         32 samples/symbol at 57600 Hz.
+ * Mode 9:  300 symbols/s, 600 bit/s, 1500 Hz carrier, RRC roll-off 0.35,
+ *          192 samples/symbol at 57600 Hz.
+ * Mode 5:  1800 symbols/s, 3600 bit/s, 1650 Hz carrier, RRC roll-off 0.25,
+ *          32 samples/symbol at 57600 Hz.
+ * Mode 11: 1200 symbols/s, 2400 bit/s, 1500 Hz carrier, RRC roll-off 0.35,
+ *          48 samples/symbol at 57600 Hz.
  *
  * IL2P differential QPSK symbol map, bits taken MSB first in dibits
  * (first bit, second bit):
@@ -23,7 +25,8 @@
  *
  * Fixed-point format and output scaling:
  *   - RRC coefficients are Q14: 1.0 = 16384, stored in flash.
- *   - Symbol amplitudes are +/-(8096) mode 9 and +/-(7184) mode 5. These
+ *   - Symbol amplitudes are +/-(8096) mode 9, +/-(7184) mode 5 and
+ *     +/-(8096) mode 11. These
  *     amplitudes make the worst-case QPSK envelope (all symbols aligned to
  *     one axis with signs following the RRC taps) peak at 0.8 of int16 full
  *     scale, so no input sequence clips. Typical framed bursts peak around
@@ -53,6 +56,7 @@
 
 #define QPSK_TX_MODE9 9u
 #define QPSK_TX_MODE5 5u
+#define QPSK_TX_MODE11 11u
 
 /* IL2P sync word, sent MSB first by qpsk_tx_pack_frame_bits(). */
 #define QPSK_TX_IL2P_SYNC 0xF15E48ul
@@ -83,17 +87,17 @@ typedef struct {
     uint16_t samples_per_symbol;
     uint16_t phase;           /* sample phase within current symbol */
     int16_t symbol_amp;       /* Q14-axis symbol amplitude for this mode */
-    uint8_t mode;             /* QPSK_TX_MODE9 or QPSK_TX_MODE5 */
+    uint8_t mode;             /* QPSK_TX_MODE9, QPSK_TX_MODE5 or QPSK_TX_MODE11 */
     uint8_t quadrant;         /* cumulative differential phase, 0..3 */
     uint8_t hist_base;        /* 0..32, start of 33-symbol window */
     int16_t hist_i[QPSK_TX_HIST_LEN];
     int16_t hist_q[QPSK_TX_HIST_LEN];
 } qpsk_tx_t;
 
-/* Initialises a transmit stream. mode is QPSK_TX_MODE9 or QPSK_TX_MODE5.
- * bits points to packed MSB-first bytes and must remain valid until the
- * stream finishes; nbits must be nonzero and even. Returns QPSK_TX_OK or a
- * negative qpsk_tx_err_t. */
+/* Initialises a transmit stream. mode is QPSK_TX_MODE9, QPSK_TX_MODE5 or
+ * QPSK_TX_MODE11. bits points to packed MSB-first bytes and must remain valid
+ * until the stream finishes; nbits must be nonzero and even. Returns
+ * QPSK_TX_OK or a negative qpsk_tx_err_t. */
 int qpsk_tx_init(qpsk_tx_t *tx, uint8_t mode, const uint8_t *bits,
                  uint32_t nbits);
 

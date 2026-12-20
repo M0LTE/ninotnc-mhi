@@ -1,23 +1,29 @@
 /*
- * Portable fixed-point QPSK receiver for NinoTNC modes 9 and 5.
+ * Portable fixed-point PSK receiver for NinoTNC modes 5, 8, 9, 10 and 11.
  *
  * Input: signed 16-bit mono PCM at 57600 Hz (DC centred).
- * Mode 9: 300 symbols/s, 600 bit/s, 1500 Hz carrier, RRC roll-off 0.35.
- * Mode 5: 1800 symbols/s, 3600 bit/s, 1650 Hz carrier, RRC roll-off 0.25.
+ * Mode 9:  300 symbols/s, 600 bit/s QPSK, 1500 Hz carrier, roll-off 0.35.
+ * Mode 5:  1800 symbols/s, 3600 bit/s QPSK, 1650 Hz carrier, roll-off 0.25.
+ * Mode 11: 1200 symbols/s, 2400 bit/s QPSK, 1500 Hz carrier, roll-off 0.35.
+ * Mode 8:  300 symbols/s, 300 bit/s BPSK, 1500 Hz carrier, roll-off 0.35.
+ * Mode 10: 1200 symbols/s, 1200 bit/s BPSK, 1500 Hz carrier, roll-off 0.35.
  *
  * Chain (all integer, no floating point, no dynamic allocation):
  *   DC blocker -> 32-bit NCO quadrature mixer at 57600 Hz -> CIC
- *   decimation to 8 samples/symbol (mode 9: /8 then /3; mode 5: /4) ->
- *   97-tap (+/-6 symbol) Q15 RRC matched filter -> Gardner symbol timing
- *   loop with linear interpolation -> symbol-rate differential product ->
- *   fourth-power frequency-offset window and seed, per-symbol rotation
- *   tracker, decision-feedback differential detector (mode 9) or plain
- *   conjugate product (mode 5) -> IL2P+CRC streaming deframer -> AX.25 frame
- *   callback (without FCS).
+ *   decimation to 8 samples/symbol (modes 8/9: /8 then /3; mode 5: /4;
+ *   modes 10/11: /6) -> 97-tap (+/-6 symbol) Q15 RRC matched filter ->
+ *   Gardner symbol timing loop with linear interpolation -> symbol-rate
+ *   differential product -> carrier-offset window and seed (fourth power
+ *   for QPSK, square for BPSK), per-symbol rotation tracker,
+ *   decision-feedback differential detector (modes 9/10/11), plain conjugate
+ *   product (mode 5) or BPSK decision-feedback detector (modes 8/10) ->
+ *   IL2P+CRC streaming deframer -> AX.25 frame callback (without FCS).
  *
  * Differential QPSK symbol map (bits left then right, MSB first):
  *   11 -> 0 deg, 10 -> +90 deg, 01 -> +270 deg, 00 -> +180 deg.
- * The demodulator emits dibits in that order into il2p_deframer_push_bit.
+ * BPSK: 1 -> hold phase, 0 -> 180 degree reversal.
+ * The demodulator emits dibits (QPSK) or single bits (BPSK) in wire order
+ * into il2p_deframer_push_bit.
  *
  * Fixed-point details (all integer, no libm):
  *   - Audio DC blocker: one-pole estimator in Q8, corner about 36 Hz.
@@ -61,6 +67,9 @@
 #define QPSK_RX_SAMPLE_RATE 57600ul
 #define QPSK_RX_MODE9 9u
 #define QPSK_RX_MODE5 5u
+#define QPSK_RX_MODE11 11u
+#define QPSK_RX_MODE8 8u
+#define QPSK_RX_MODE10 10u
 
 #define QPSK_RX_RRC_LEN 97u
 #define QPSK_RX_RRC_HALF 48u
@@ -115,14 +124,14 @@ typedef struct {
     int32_t dc_q8;
     uint32_t nco_phase;
 
-    /* CIC stage A: decimate by 8 (mode 9) or 4 (mode 5), order 4. */
+    /* CIC stage A: decimate by 8 (modes 8/9), 4 (mode 5) or 6 (modes 10/11), order 4. */
     uint32_t cic_a_int_i[4];
     uint32_t cic_a_int_q[4];
     uint32_t cic_a_comb_i[4];
     uint32_t cic_a_comb_q[4];
     uint8_t cic_a_count;
 
-    /* CIC stage B (mode 9 only): decimate by 3, order 4. */
+    /* CIC stage B (modes 8/9 only): decimate by 3, order 4. */
     uint32_t cic_b_int_i[4];
     uint32_t cic_b_int_q[4];
     uint32_t cic_b_comb_i[4];
@@ -160,11 +169,12 @@ typedef struct {
     uint8_t prev_busy;
     uint8_t tracker_active;
 
-    /* Decision-feedback reference (mode 9) and quadrant state. */
+    /* Decision-feedback reference (QPSK/BPSK) and quadrant/polarity state. */
     int32_t ref_i;
     int32_t ref_q;
     uint8_t ref_valid;
     uint8_t prev_abs;
+    uint8_t prev_pol;
 
     /* In-band energy (channel busy) detector. */
     int64_t energy_block_sum;
@@ -178,8 +188,8 @@ typedef struct {
     il2p_deframer_t deframer;
 } qpsk_rx_t;
 
-/* Initialises a receiver for mode 9 or 5. callback may be NULL. Returns
- * QPSK_RX_OK, QPSK_RX_ERR_ARG or QPSK_RX_ERR_MODE. */
+/* Initialises a receiver for mode 5, 8, 9, 10 or 11. callback may be NULL.
+ * Returns QPSK_RX_OK, QPSK_RX_ERR_ARG or QPSK_RX_ERR_MODE. */
 int qpsk_rx_init(qpsk_rx_t *rx, uint8_t mode, qpsk_rx_frame_cb_t callback,
                  void *user);
 

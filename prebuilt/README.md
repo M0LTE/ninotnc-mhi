@@ -1,7 +1,9 @@
 # Prebuilt artefacts
 
 Built from the commits in this repository with XC16 v2.10 (`make firmware`,
-`make MODE=mode5 firmware`, `make MODE=mode9 firmware`, `make wav`).
+`make MODE=mode5 firmware`, `make MODE=mode8 firmware`,
+`make MODE=mode9 firmware`, `make MODE=mode10 firmware`,
+`make MODE=mode11 firmware`, `make MODE=ofdm firmware`, `make wav`).
 
 - `N9600A-native-v0.4.0.hex`: v0.4.0 1200 baud AFSK AX.25 protocol mule
   behind the version 2 standard-track draft host protocol. SHA-256
@@ -9,11 +11,23 @@ Built from the commits in this repository with XC16 v2.10 (`make firmware`,
 - `N9600A-mode5-v0.4.0.hex`: v0.4.0 NinoTNC mode 5 single-mode image
   (3600 bit/s QPSK, 1800 baud, 1650 Hz carrier, IL2P+CRC, fixed-point TX
   and RX). SHA-256
-  `e9b20ff2fc9c0920c409bdb14bf8d014540078b63b68b126e44f26b78075a259`.
+  `4d4d71c18b9f8421f49ee35bd0197094473247afeedd24cc36b5f3e87c2f7668`.
 - `N9600A-mode9-v0.4.0.hex`: v0.4.0 NinoTNC mode 9 single-mode image
   (600 bit/s QPSK, 300 baud, 1500 Hz carrier, IL2P+CRC, 500 Hz chunk,
   fixed-point TX and RX). SHA-256
-  `a7ae294172ef7a2571b076736ddb510b395ecf4dda6870e7449afba4c45db6e9`.
+  `ef8dbf82254091bbb6ece13013e29863b8e0a7764d8bc8082fffdab20a10e594`.
+- `N9600A-mode8-v0.4.0.hex`: v0.4.0 NinoTNC mode 8 single-mode image
+  (300 bit/s BPSK, 300 baud, 1500 Hz carrier, IL2P+CRC, 500 Hz chunk,
+  fixed-point TX and RX). SHA-256
+  `9f09da8f10b9675086e8522f271a3f841cc251d68e4088e83c61e31f30aaff4a`.
+- `N9600A-mode10-v0.4.0.hex`: v0.4.0 NinoTNC mode 10 single-mode image
+  (1200 bit/s BPSK, 1200 baud, 1500 Hz carrier, IL2P+CRC, fixed-point TX
+  and RX). SHA-256
+  `1cb950d3fdadd68a37751771a18b2bf91cc7e1cd15995ea92017f59df29f1525`.
+- `N9600A-mode11-v0.4.0.hex`: v0.4.0 NinoTNC mode 11 single-mode image
+  (2400 bit/s QPSK, 1200 baud, 1500 Hz carrier, IL2P+CRC, fixed-point TX
+  and RX). SHA-256
+  `f326aea828b779613fb20a394e9671728f83d42be67bd16aad12a98f32c1ad2c`.
 - `N9600A-ofdm-v0.6.0.hex`: v0.6.0 experimental M0LTE.OfdmFm format 192
   OFDM-FM single-mode image (56-carrier BPSK at 12 kHz baseband, 4-32-symbol
   bursts selected by length, M0LTE header and payload LDPC codec, opaque host frames).
@@ -24,10 +38,13 @@ Built from the commits in this repository with XC16 v2.10 (`make firmware`,
   the same portable modem code. Dire Wolf's `atest -B 1200 hello-world.wav`
   decodes it.
 
-All four images use the common 125-count peak PWM deviation (see `docs/validation.md`).
+All seven images use the common 125-count peak PWM deviation (see
+`docs/validation.md`).
 
-All four hex images contain the stock v3.44 bootloader and config words,
+All seven hex images contain the stock v3.44 bootloader and config words,
 so they can be reflashed with `tools/ninotnc_flash.py` (native or
 `--legacy`) or with the stock `flashtnc.py` recovery path. Verify with
 `tools/verify_image.py`. Rebuild and compare with `make firmware`,
-`make MODE=mode5 firmware`, `make MODE=mode9 firmware`, `make MODE=ofdm firmware` and `make wav`.
+`make MODE=mode5 firmware`, `make MODE=mode8 firmware`,
+`make MODE=mode9 firmware`, `make MODE=mode10 firmware`,
+`make MODE=mode11 firmware`, `make MODE=ofdm firmware` and `make wav`.

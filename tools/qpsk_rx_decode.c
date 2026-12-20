@@ -1,8 +1,8 @@
 /*
- * Host decoder for the portable fixed-point QPSK receiver.
+ * Host decoder for the portable fixed-point PSK receiver.
  *
  * Usage:
- *   qpsk_rx_decode <5|9> <pcm.raw> [--offset-hz X]
+ *   qpsk_rx_decode <5|8|9|10|11> <pcm.raw> [--offset-hz X]
  *
  * <pcm.raw> is 16-bit little-endian mono PCM at 57600 Hz. Optional
  * --offset-hz X mixes the input audio up by X Hz before decoding (simulates
@@ -132,7 +132,7 @@ int main(int argc, char **argv)
     int i;
 
     if (argc < 3) {
-        fprintf(stderr, "usage: %s <5|9> <pcm.raw> [--offset-hz X]\n",
+        fprintf(stderr, "usage: %s <5|8|9|10|11> <pcm.raw> [--offset-hz X]\n",
                 argv[0]);
         return 2;
     }
@@ -140,8 +140,14 @@ int main(int argc, char **argv)
         mode = QPSK_RX_MODE9;
     } else if (strcmp(argv[1], "5") == 0) {
         mode = QPSK_RX_MODE5;
+    } else if (strcmp(argv[1], "11") == 0) {
+        mode = QPSK_RX_MODE11;
+    } else if (strcmp(argv[1], "8") == 0) {
+        mode = QPSK_RX_MODE8;
+    } else if (strcmp(argv[1], "10") == 0) {
+        mode = QPSK_RX_MODE10;
     } else {
-        fprintf(stderr, "bad mode '%s': use 5 or 9\n", argv[1]);
+        fprintf(stderr, "bad mode '%s': use 5, 8, 9, 10 or 11\n", argv[1]);
         return 2;
     }
     path = argv[2];

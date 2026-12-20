@@ -76,6 +76,57 @@
 #define APP_OCC_BW_HZ 500ul
 #define DEFAULT_KEYUP_MS 0u
 #define DEFAULT_PREAMBLE_MS 50u
+#elif APP_MODE == 8
+/* NinoTNC mode 8: 300 bit/s BPSK, 300 baud, 1500 Hz, IL2P+CRC, 500 Hz chunk. */
+#include "modem/il2p.h"
+#include "modem/bpsk_tx.h"
+#include "modem/qpsk_rx.h"
+#define APP_VERSION "0.4.0"
+#define APP_MODE_NAME "300 BPSK IL2P+CRC (NinoTNC mode 8)"
+#define APP_MODULATION "BPSK 300 Bd"
+#define APP_FRAMING "IL2P+CRC"
+#define APP_FORMAT_ID 8u
+#define APP_RATE_BPS 300ul
+#define APP_BIT_RATE 300ul
+#define APP_SYMBOL_RATE 300ul
+#define APP_CARRIER_HZ 1500ul
+#define APP_OCC_BW_HZ 500ul
+#define DEFAULT_KEYUP_MS 0u
+#define DEFAULT_PREAMBLE_MS 50u
+#elif APP_MODE == 10
+/* NinoTNC mode 10: 1200 bit/s BPSK, 1200 baud, 1500 Hz, IL2P+CRC. */
+#include "modem/il2p.h"
+#include "modem/bpsk_tx.h"
+#include "modem/qpsk_rx.h"
+#define APP_VERSION "0.4.0"
+#define APP_MODE_NAME "1200 BPSK IL2P+CRC (NinoTNC mode 10)"
+#define APP_MODULATION "BPSK 1200 Bd"
+#define APP_FRAMING "IL2P+CRC"
+#define APP_FORMAT_ID 10u
+#define APP_RATE_BPS 1200ul
+#define APP_BIT_RATE 1200ul
+#define APP_SYMBOL_RATE 1200ul
+#define APP_CARRIER_HZ 1500ul
+#define APP_OCC_BW_HZ 2400ul
+#define DEFAULT_KEYUP_MS 0u
+#define DEFAULT_PREAMBLE_MS 50u
+#elif APP_MODE == 11
+/* NinoTNC mode 11: 2400 bit/s QPSK, 1200 baud, 1500 Hz, IL2P+CRC. */
+#include "modem/il2p.h"
+#include "modem/qpsk_tx.h"
+#include "modem/qpsk_rx.h"
+#define APP_VERSION "0.4.0"
+#define APP_MODE_NAME "2400 QPSK IL2P+CRC (NinoTNC mode 11)"
+#define APP_MODULATION "QPSK 1200 Bd"
+#define APP_FRAMING "IL2P+CRC"
+#define APP_FORMAT_ID 11u
+#define APP_RATE_BPS 2400ul
+#define APP_BIT_RATE 2400ul
+#define APP_SYMBOL_RATE 1200ul
+#define APP_CARRIER_HZ 1500ul
+#define APP_OCC_BW_HZ 2400ul
+#define DEFAULT_KEYUP_MS 0u
+#define DEFAULT_PREAMBLE_MS 50u
 #elif APP_MODE == 3
 /* M0LTE.OfdmFm-compatible fixed format 192, 4 to 32-symbol bursts. */
 #include "modem/ofdm.h"
@@ -94,8 +145,12 @@
 #define DEFAULT_KEYUP_MS 0u
 #define DEFAULT_PREAMBLE_MS 0u
 #else
-#error "APP_MODE must be 0 (mule), 3 (OFDM), 5 or 9"
+#error "APP_MODE must be 0 (mule), 3 (OFDM), 5, 8, 9, 10 or 11"
 #endif
+
+#define APP_IS_QPSK ((APP_MODE == 5) || (APP_MODE == 9) || (APP_MODE == 11))
+#define APP_IS_BPSK ((APP_MODE == 8) || (APP_MODE == 10))
+#define APP_IS_PSK (APP_IS_QPSK || APP_IS_BPSK)
 
 #if APP_MODE == 3
 #undef APP_MAX_DATAGRAM
@@ -110,7 +165,7 @@
  * of the 8-bit PWM (0..255). Each gain is in counts per full-scale sample
  * in Q15 form:
  * - mule: sine table full scale +/-127 -> 125 counts (32252/32768);
- * - mode 5/9: qpsk_tx worst-case 0.8 int16 envelope (26214) -> 125 counts;
+ * - modes 5/8/9/10/11: PSK TX worst-case 0.8 int16 envelope (26214) -> 125 counts;
  * - OFDM: format 192 reference drive (RMS -6.8 dBFS, 0.95 FS peak limit)
  *   mapped so the peak limit is 125 counts and larger peaks clip there,
  *   matching the reference renderer. */
@@ -220,7 +275,11 @@ static volatile uint8_t g_ofdm_tx_active;
 static volatile uint32_t g_ofdm_tx_underruns;
 static uint8_t g_ofdm_rx_ready;
 #else
+#if APP_IS_QPSK
 static qpsk_tx_t g_qpsk_tx;
+#else
+static bpsk_tx_t g_bpsk_tx;
+#endif
 static uint8_t g_psk_wire[IL2P_MAX_WIRE_BYTES];
 #endif
 
@@ -310,7 +369,7 @@ static uint16_t g_outcome_reserve;
 /* Radio timing configuration (persists across sessions until reboot). */
 static uint16_t g_tx_keyup_ms;
 static uint16_t g_tx_tail_ms;
-#if APP_MODE == 5 || APP_MODE == 9
+#if APP_IS_PSK
 static uint16_t g_tx_preamble_ms;
 #endif
 
@@ -1179,7 +1238,7 @@ static uint8_t meta_append_num(uint8_t *b, uint16_t *p, uint16_t cap,
     return 1u;
 }
 
-#if APP_MODE == 5 || APP_MODE == 9
+#if APP_IS_PSK
 static uint8_t meta_append_i32(uint8_t *b, uint16_t *p, uint16_t cap,
                                uint16_t key, int32_t v)
 {
@@ -1226,7 +1285,7 @@ static uint8_t meta_append_key(uint8_t *b, uint16_t *p, uint16_t cap,
         return meta_append_num(b, p, cap, key, META_TYPE_U16, APP_MAX_DATAGRAM, 2u);
     case META_NINO_MODE:
         return meta_append_num(b, p, cap, key, META_TYPE_U16, APP_NINO_MODE_NUMBER, 2u);
-#if APP_MODE == 5 || APP_MODE == 9
+#if APP_IS_PSK
     case META_RX_FREQ_OFFSET:
         return meta_append_i32(b, p, cap, key,
                                qpsk_rx_frequency_offset_centihz(&g_qpsk_rx));
@@ -1234,10 +1293,17 @@ static uint8_t meta_append_key(uint8_t *b, uint16_t *p, uint16_t cap,
         return meta_append_num(b, p, cap, key, META_TYPE_U16,
                                g_tx_preamble_ms, 2u);
     case META_TX_PREAMBLE_BITS:
+#if APP_IS_QPSK
         return meta_append_num(b, p, cap, key, META_TYPE_U16,
                                qpsk_tx_preamble_bits((uint8_t)APP_MODE,
                                                      g_tx_preamble_ms),
                                2u);
+#else
+        return meta_append_num(b, p, cap, key, META_TYPE_U16,
+                               bpsk_tx_preamble_bits((uint8_t)APP_MODE,
+                                                     g_tx_preamble_ms),
+                               2u);
+#endif
 #endif
     case META_TX_KEYUP_MS:
         return meta_append_num(b, p, cap, key, META_TYPE_U16,
@@ -1608,7 +1674,7 @@ static void handle_set_config(const wire_msg_t *msg)
     uint16_t i;
     uint16_t new_keyup = g_tx_keyup_ms;
     uint16_t new_tail = g_tx_tail_ms;
-#if APP_MODE == 5 || APP_MODE == 9
+#if APP_IS_PSK
     uint16_t new_preamble = g_tx_preamble_ms;
 #endif
     uint8_t result = CONFIG_ACCEPTED;
@@ -1649,7 +1715,7 @@ static void handle_set_config(const wire_msg_t *msg)
                 } else if (key == META_TX_TAIL_MS) {
                     new_tail = value;
                 } else {
-#if APP_MODE == 5 || APP_MODE == 9
+#if APP_IS_PSK
                     new_preamble = value;
 #else
                     result = CONFIG_UNSUPPORTED;
@@ -1669,7 +1735,7 @@ static void handle_set_config(const wire_msg_t *msg)
     if (result == CONFIG_ACCEPTED) {
         g_tx_keyup_ms = new_keyup;
         g_tx_tail_ms = new_tail;
-#if APP_MODE == 5 || APP_MODE == 9
+#if APP_IS_PSK
         g_tx_preamble_ms = new_preamble;
 #endif
     }
@@ -2222,6 +2288,7 @@ static void tx_kickoff(void)
             (void)queue_remove(slot, 1u, DROP_NO_LONGER_FITS);
             return;
         }
+#if APP_IS_QPSK
         pbits = qpsk_tx_pack_frame_bits(g_tx_bits,
                                         (uint32_t)sizeof(g_tx_bits) * 8ul,
                                         (uint8_t)APP_MODE,
@@ -2233,6 +2300,19 @@ static void tx_kickoff(void)
             (void)queue_remove(slot, 1u, DROP_NO_LONGER_FITS);
             return;
         }
+#else
+        pbits = bpsk_tx_pack_frame_bits(g_tx_bits,
+                                        (uint32_t)sizeof(g_tx_bits) * 8ul,
+                                        (uint8_t)APP_MODE,
+                                        g_tx_preamble_ms,
+                                        g_psk_wire, wire_len);
+        if (pbits == 0ul ||
+            bpsk_tx_init(&g_bpsk_tx, (uint8_t)APP_MODE, g_tx_bits,
+                         pbits) != BPSK_TX_OK) {
+            (void)queue_remove(slot, 1u, DROP_NO_LONGER_FITS);
+            return;
+        }
+#endif
     }
     (void)flen;
     (void)nbits;
@@ -2492,7 +2572,7 @@ static void service_rx_frames(void)
 #endif
 }
 
-#if APP_MODE == 5 || APP_MODE == 9
+#if APP_IS_PSK
 static void psk_rx_frame_cb(void *user, const uint8_t *frame, uint16_t len)
 {
     uint8_t i;
@@ -2643,7 +2723,7 @@ void app_init(void)
 
     g_tx_keyup_ms = DEFAULT_KEYUP_MS;
     g_tx_tail_ms = DEFAULT_TXTAIL_MS;
-#if APP_MODE == 5 || APP_MODE == 9
+#if APP_IS_PSK
     g_tx_preamble_ms = DEFAULT_PREAMBLE_MS;
 #endif
 
@@ -2859,7 +2939,12 @@ void __attribute__((interrupt, no_auto_psv)) _T3Interrupt(void)
 #else
         {
             int16_t ps;
-            if (qpsk_tx_next(&g_qpsk_tx, &ps) == 1) {
+#if APP_IS_QPSK
+            int tx_rc = qpsk_tx_next(&g_qpsk_tx, &ps);
+#else
+            int tx_rc = bpsk_tx_next(&g_bpsk_tx, &ps);
+#endif
+            if (tx_rc == 1) {
                 duty = pwm_duty_scaled((int32_t)ps, PWM_QPSK_GAIN);
             } else {
                 g_tx_state = TX_TAIL;

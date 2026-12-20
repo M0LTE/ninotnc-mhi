@@ -6,7 +6,7 @@ implement the M0LTE.OfdmFm standard format 192 (4-32 symbol payload bursts).
 Host-side TX and RX cross-decode with the reference implementation; the
 image is flashed and MHI TX timing is verified. Hardware audio loopback,
 ADC receive, spectral measurements and adaptive formats are still pending.
-No OFDM code is part of the delivered v0.4.0 mule or mode 5/9 images. This
+No OFDM code is part of the delivered v0.4.0 mule or PSK mode images. This
 is a single-mode spike, separate from the mule and NinoTNC modes 5/9.
 
 ## Goal

@@ -116,19 +116,20 @@ RB0 low releases PTT.
 
 ## Firmware modes and the analog path
 
-Two single-mode image families exercise the same board hardware:
+The single-mode image families exercise the same board hardware:
 
 - v0.4.0 mule: 1200 baud Bell 202 AFSK AX.25 with HDLC framing, 48
   samples per bit at the 57.6 kHz ADC/PWM rate.
-- v0.4.0 mode 5 and mode 9: fixed-point QPSK with IL2P+CRC framing at
-  1800 and 300 baud respectively, using the same PWM TX filter and ADC RX
-  path.
+- v0.4.0 PSK modes 5, 8, 9, 10 and 11: fixed-point QPSK/BPSK with
+  IL2P+CRC framing at 1800, 300, 300, 1200 and 1200 baud, using the same
+  PWM TX filter and ADC RX path.
+- v0.6.0 OFDM-FM: fixed format 192 on the same PWM TX and ADC RX path.
 
 The host interface is the native binary protocol, not KISS;
 see `docs/design.md`, the MHI wire protocol in `packet-net/modem-host`
-(`docs/wire-format.md`) and `docs/mode-5-9.md`.
+(`docs/wire-format.md`), `docs/mode-5-9.md` and `docs/mode-8-10-11.md`.
 The analog chain was analysed from the schematic and stock firmware.
-Capture-only TX audio measurements (levels, crest and 99% OBW for all four
-images through the microphone rig) are in `docs/validation.md`; calibrated
+Capture-only TX audio measurements (levels, crest and 99% OBW for all
+seven images through the microphone rig) are in `docs/validation.md`; calibrated
 voltage/deviation, PWM spurs and the Bessel filter response still need a
 calibrated audio interface.

@@ -1,11 +1,12 @@
 /*
- * Portable fixed-point QPSK transmit modulator for NinoTNC modes 9 and 5.
+ * Portable fixed-point QPSK transmit modulator for NinoTNC modes 9, 5 and 11.
  *
  * Matches pdn's QpskModulator waveform conventions: IL2P differential QPSK
- * map, RRC pulse shaping of I and Q separately with roll-off 0.35 (mode 9)
- * or 0.25 (mode 5), span +/-16 symbols, and s[n] = i[n]*sin(carrierPhase)
- * + q[n]*cos(carrierPhase) with the carrier phase advanced before mixing.
- * The RRC tail is flushed rather than truncated.
+ * map, RRC pulse shaping of I and Q separately with roll-off 0.35 (modes 9
+ * and 11) or 0.25 (mode 5), span +/-16 symbols, and
+ * s[n] = i[n]*sin(carrierPhase) + q[n]*cos(carrierPhase) with the carrier
+ * phase advanced before mixing. The RRC tail is flushed rather than
+ * truncated.
  */
 #include "qpsk_tx.h"
 
@@ -16,17 +17,18 @@
 static const uint8_t dibit_turn[4] = { 2u, 3u, 1u, 0u };
 
 /* Carrier phase increments: round(2^32 * fc / 57600).
- * Mode 9: 1500 Hz = 5/192 cycles per sample.
+ * Modes 9 and 11: 1500 Hz = 5/192 cycles per sample.
  * Mode 5: 1650 Hz = 11/384 cycles per sample. */
 #define QPSK_INC_1500HZ 111848107ul
 #define QPSK_INC_1650HZ 123032917ul
 
 /* Symbol amplitudes chosen so the worst-case shaped envelope maps to 0.8 of
  * int16 full scale (26214 counts); see the table sum of |RRC| coefficients.
- * Mode 9: max sum |C| = 26478 Q14, bound = S * 26478 * 32767 / 2^28.
+ * Mode 9/11: max sum |C| = 26478 Q14, bound = S * 26478 * 32767 / 2^28.
  * Mode 5: max sum |C| = 29852 Q14, bound = S * 29852 * 32767 / 2^28. */
 #define QPSK_AMP_MODE9 ((int16_t)8096)
 #define QPSK_AMP_MODE5 ((int16_t)7184)
+#define QPSK_AMP_MODE11 ((int16_t)8096)
 
 uint32_t qpsk_tx_samples_per_symbol(uint8_t mode)
 {
@@ -35,6 +37,9 @@ uint32_t qpsk_tx_samples_per_symbol(uint8_t mode)
     }
     if (mode == QPSK_TX_MODE5) {
         return 32ul;
+    }
+    if (mode == QPSK_TX_MODE11) {
+        return 48ul;
     }
     return 0ul;
 }
@@ -73,6 +78,8 @@ uint32_t qpsk_tx_preamble_bits(uint8_t mode, uint32_t txdelay_ms)
         bit_rate = 600ul;
     } else if (mode == QPSK_TX_MODE5) {
         bit_rate = 3600ul;
+    } else if (mode == QPSK_TX_MODE11) {
+        bit_rate = 2400ul;
     } else {
         return 0ul;
     }
@@ -139,6 +146,11 @@ int qpsk_tx_init(qpsk_tx_t *tx, uint8_t mode, const uint8_t *bits,
         amp = QPSK_AMP_MODE5;
         inc = QPSK_INC_1650HZ;
         rrc = qpsk_rrc_mode5;
+    } else if (mode == QPSK_TX_MODE11) {
+        sps = 48u;
+        amp = QPSK_AMP_MODE11;
+        inc = QPSK_INC_1500HZ;
+        rrc = qpsk_rrc_mode11;
     } else {
         return QPSK_TX_ERR_MODE;
     }

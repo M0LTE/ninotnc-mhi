@@ -1,11 +1,12 @@
 /*
- * Host tests for the portable fixed-point QPSK receiver.
+ * Host tests for the portable fixed-point PSK receiver (QPSK and BPSK).
  *
  * Build:
  *   gcc -O2 -Wall -Wextra -std=c99 -Ifirmware/src \
  *       -o build/test_qpsk_rx tests/test_qpsk_rx.c \
  *       firmware/src/modem/qpsk_rx.c firmware/src/modem/qpsk_tx.c \
- *       firmware/src/modem/il2p.c firmware/src/modem/ax25.c
+ *       firmware/src/modem/bpsk_tx.c firmware/src/modem/il2p.c \
+ *       firmware/src/modem/ax25.c
  *
  * No floating point is used here either, so no libm link is required.
  */
@@ -14,6 +15,7 @@
 #include <string.h>
 
 #include "modem/ax25.h"
+#include "modem/bpsk_tx.h"
 #include "modem/il2p.h"
 #include "modem/qpsk_rx.h"
 #include "modem/qpsk_tx.h"
@@ -31,13 +33,13 @@ static int checks = 0;
     } \
 } while (0)
 
-#define TEST_MAX_SAMPLES 400000u
+#define TEST_MAX_SAMPLES 800000u
 static int16_t tx_buf[TEST_MAX_SAMPLES];
 static int16_t work_buf[TEST_MAX_SAMPLES];
 static uint8_t bits_buf[4096];
 
 /* ------------------------------------------------------------------ */
-/* Test waveform helpers: qpsk_tx audio, analytic frequency shift,    */
+/* Test waveform helpers: PSK TX audio, analytic frequency shift,     */
 /* fractional sample-rate stretch, deterministic noise.               */
 /* ------------------------------------------------------------------ */
 
@@ -215,23 +217,62 @@ static int32_t test_noise_sample(int32_t sigma)
     return (sum * sigma) / 256;
 }
 
+typedef union {
+    qpsk_tx_t qpsk;
+    bpsk_tx_t bpsk;
+} test_tx_state_t;
+
+static int test_mode_is_bpsk(uint8_t mode)
+{
+    return mode == BPSK_TX_MODE8 || mode == BPSK_TX_MODE10;
+}
+
+static uint32_t test_pack_frame_bits(uint8_t *out, uint32_t cap_bits,
+                                     uint8_t mode, uint32_t txdelay_ms,
+                                     const uint8_t *wire, uint16_t wire_len)
+{
+    if (test_mode_is_bpsk(mode)) {
+        return bpsk_tx_pack_frame_bits(out, cap_bits, mode, txdelay_ms,
+                                       wire, wire_len);
+    }
+    return qpsk_tx_pack_frame_bits(out, cap_bits, mode, txdelay_ms, wire,
+                                   wire_len);
+}
+
+static int test_tx_init(test_tx_state_t *tx, uint8_t mode,
+                        const uint8_t *bits, uint32_t nbits)
+{
+    if (test_mode_is_bpsk(mode)) {
+        return bpsk_tx_init(&tx->bpsk, mode, bits, nbits);
+    }
+    return qpsk_tx_init(&tx->qpsk, mode, bits, nbits);
+}
+
+static int test_tx_next(test_tx_state_t *tx, uint8_t mode, int16_t *sample)
+{
+    if (test_mode_is_bpsk(mode)) {
+        return bpsk_tx_next(&tx->bpsk, sample);
+    }
+    return qpsk_tx_next(&tx->qpsk, sample);
+}
+
 static uint32_t make_audio_wire(uint8_t mode, uint32_t txdelay_ms,
                                 const uint8_t *wire, uint16_t wire_len,
                                 int16_t *out, uint32_t cap,
                                 uint32_t lead_samples, uint32_t tail_samples)
 {
-    qpsk_tx_t tx;
+    test_tx_state_t tx;
     uint32_t nbits;
     uint32_t pos = 0ul;
     uint32_t i;
 
     memset(out, 0, (size_t)cap * sizeof(int16_t));
-    nbits = qpsk_tx_pack_frame_bits(bits_buf, sizeof(bits_buf) * 8u, mode,
-                                    txdelay_ms, wire, wire_len);
+    nbits = test_pack_frame_bits(bits_buf, sizeof(bits_buf) * 8u, mode,
+                                 txdelay_ms, wire, wire_len);
     if (nbits == 0ul) {
         return 0ul;
     }
-    if (qpsk_tx_init(&tx, mode, bits_buf, nbits) != QPSK_TX_OK) {
+    if (test_tx_init(&tx, mode, bits_buf, nbits) != QPSK_TX_OK) {
         return 0ul;
     }
     if (lead_samples > cap) {
@@ -241,7 +282,7 @@ static uint32_t make_audio_wire(uint8_t mode, uint32_t txdelay_ms,
     while (pos < cap) {
         int16_t s = 0;
 
-        if (qpsk_tx_next(&tx, &s) != 1) {
+        if (test_tx_next(&tx, mode, &s) != 1) {
             break;
         }
         out[pos++] = s;
@@ -285,6 +326,11 @@ static uint16_t build_test_frame(uint8_t *out, uint16_t info_len,
     }
     return (uint16_t)(total - 2u);
 }
+
+static const uint8_t test_modes[5] = {
+    QPSK_RX_MODE9, QPSK_RX_MODE5, QPSK_RX_MODE11,
+    QPSK_RX_MODE8, QPSK_RX_MODE10
+};
 
 typedef struct {
     uint16_t count;
@@ -424,6 +470,12 @@ static void test_api_and_size(void)
     CHECK(qpsk_rx_init(&rx, QPSK_RX_MODE5, 0, 0) == QPSK_RX_OK,
           "init mode5");
     CHECK(qpsk_rx_push_sample(&rx, 0) == QPSK_RX_OK, "push mode5");
+    CHECK(qpsk_rx_init(&rx, QPSK_RX_MODE11, 0, 0) == QPSK_RX_OK,
+          "init mode11");
+    CHECK(qpsk_rx_init(&rx, QPSK_RX_MODE8, 0, 0) == QPSK_RX_OK,
+          "init mode8");
+    CHECK(qpsk_rx_init(&rx, QPSK_RX_MODE10, 0, 0) == QPSK_RX_OK,
+          "init mode10");
 }
 
 static void test_clean_loopback(void)
@@ -434,8 +486,8 @@ static void test_clean_loopback(void)
     int m;
 
     CHECK(flen == 80u, "frame build len %u", (unsigned)flen);
-    for (m = 0; m < 2; m++) {
-        uint8_t mode = (m == 0) ? QPSK_RX_MODE9 : QPSK_RX_MODE5;
+    for (m = 0; m < 5; m++) {
+        uint8_t mode = test_modes[m];
         char tag[32];
         qpsk_rx_t rx;
         test_ctx_t ctx;
@@ -502,8 +554,8 @@ static void test_levels_and_dc(void)
     int m;
     int i;
 
-    for (m = 0; m < 2; m++) {
-        uint8_t mode = (m == 0) ? QPSK_RX_MODE9 : QPSK_RX_MODE5;
+    for (m = 0; m < 5; m++) {
+        uint8_t mode = test_modes[m];
         char tag[48];
 
         n = make_audio_frame(mode, 100ul, frame, flen, tx_buf,
@@ -578,6 +630,39 @@ static void test_frequency_offsets(void)
                        off5[i] * 100, 400, 1, 1);
         }
     }
+
+    {
+        static const uint8_t modes[3] = {
+            QPSK_RX_MODE11, QPSK_RX_MODE8, QPSK_RX_MODE10
+        };
+        static const int32_t limits[3] = { 100, 50, 150 };
+        static const int32_t tol[3] = { 500, 400, 1500 };
+        int mi;
+
+        for (mi = 0; mi < 3; mi++) {
+            uint8_t mode = modes[mi];
+            int32_t lim = limits[mi];
+
+            n = make_audio_frame(mode, 50ul, frame, flen, tx_buf,
+                                 TEST_MAX_SAMPLES, 5760u, 2880u);
+            CHECK(n > 0ul, "offset mode %u: generated", (unsigned)mode);
+            for (i = -5; i <= 5; i++) {
+                int32_t hz = (lim * i) / 5;
+                char tag[48];
+
+                snprintf(tag, sizeof(tag), "offset mode %u %ld",
+                         (unsigned)mode, (long)hz);
+                if (hz == 0) {
+                    feed_check(tag, mode, tx_buf, n, frame, flen, 0, 250,
+                               1, 1);
+                } else {
+                    test_shift(tx_buf, n, hz, work_buf);
+                    feed_check(tag, mode, work_buf, n, frame, flen,
+                               hz * 100, tol[mi], 1, 1);
+                }
+            }
+        }
+    }
 }
 
 static void test_clock_error(void)
@@ -589,8 +674,8 @@ static void test_clock_error(void)
     int m;
     int i;
 
-    for (m = 0; m < 2; m++) {
-        uint8_t mode = (m == 0) ? QPSK_RX_MODE9 : QPSK_RX_MODE5;
+    for (m = 0; m < 5; m++) {
+        uint8_t mode = test_modes[m];
 
         n = make_audio_frame(mode, 100ul, frame, flen, tx_buf,
                              TEST_MAX_SAMPLES, 5760u, 2880u);
@@ -617,8 +702,8 @@ static void test_noise(void)
     int m;
     int seed;
 
-    for (m = 0; m < 2; m++) {
-        uint8_t mode = (m == 0) ? QPSK_RX_MODE9 : QPSK_RX_MODE5;
+    for (m = 0; m < 5; m++) {
+        uint8_t mode = test_modes[m];
 
         n = make_audio_frame(mode, 100ul, frame, flen, tx_buf,
                              TEST_MAX_SAMPLES, 5760u, 2880u);
@@ -642,6 +727,38 @@ static void test_noise(void)
     }
 }
 
+static void test_weak_tone_lead(void)
+{
+    uint8_t frame[IL2P_MAX_FRAME_BYTES];
+    uint16_t flen = build_test_frame(frame, 40u, 8u);
+    uint32_t n;
+    int m;
+
+    for (m = 0; m < 5; m++) {
+        uint8_t mode = test_modes[m];
+        char tag[48];
+        uint32_t k;
+        uint32_t phase = 0ul;
+
+        n = make_audio_frame(mode, 50ul, frame, flen, tx_buf,
+                             TEST_MAX_SAMPLES, 28800u, 2880u);
+        CHECK(n > 0ul, "tone lead mode %u: generated", (unsigned)mode);
+        for (k = 0ul; k < n; k++) {
+            int32_t burst = ((int32_t)tx_buf[k] * 100) / 1000;
+            int32_t tone;
+
+            /* A continuous 2190 Hz tone at about 20 counts peak: well below
+             * the weak burst, but a persistent carrier the receiver can lock
+             * on before the burst arrives. */
+            phase += 163341ul;
+            tone = test_sin_phase(phase) / 1638;
+            work_buf[k] = clamp16(burst + tone);
+        }
+        snprintf(tag, sizeof(tag), "tone lead mode %u", (unsigned)mode);
+        feed_check(tag, mode, work_buf, n, frame, flen, INT32_MIN, 0, 1, 1);
+    }
+}
+
 static void test_multiblock_and_damaged(void)
 {
     uint8_t frame[IL2P_MAX_FRAME_BYTES];
@@ -653,8 +770,8 @@ static void test_multiblock_and_damaged(void)
     int m;
 
     CHECK(flen == 316u, "multiblock frame len %u", (unsigned)flen);
-    for (m = 0; m < 2; m++) {
-        uint8_t mode = (m == 0) ? QPSK_RX_MODE9 : QPSK_RX_MODE5;
+    for (m = 0; m < 5; m++) {
+        uint8_t mode = test_modes[m];
         char tag[48];
 
         n = make_audio_frame(mode, 50ul, frame, flen, tx_buf,
@@ -667,8 +784,8 @@ static void test_multiblock_and_damaged(void)
     /* One damaged burst (payload RS exceeds its correction budget), a
      * 500 ms gap to drop carrier and reset the deframer, then a good
      * burst. Only the good frame must be delivered. */
-    for (m = 0; m < 2; m++) {
-        uint8_t mode = (m == 0) ? QPSK_RX_MODE9 : QPSK_RX_MODE5;
+    for (m = 0; m < 5; m++) {
+        uint8_t mode = test_modes[m];
         uint8_t wire_good[IL2P_MAX_WIRE_BYTES];
         uint16_t wlen = 0u;
         uint32_t n1;
@@ -753,6 +870,7 @@ int main(void)
     test_clock_error();
     test_noise();
     test_multiblock_and_damaged();
+    test_weak_tone_lead();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

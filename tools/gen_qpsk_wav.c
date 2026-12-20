@@ -1,9 +1,10 @@
 /*
- * Generate a 57600 Hz 16-bit mono WAV using the portable fixed-point QPSK
- * transmit modulator (firmware/src/modem/qpsk_tx.c) in mode 5 or mode 9.
+ * Generate a 57600 Hz 16-bit mono WAV using the portable fixed-point PSK
+ * transmit modulators (qpsk_tx.c for modes 5, 9 and 11; bpsk_tx.c for modes
+ * 8 and 10).
  *
  * Usage:
- *   gen_qpsk_wav <5|9> <hello|q0aaa|hexfile> <out.wav>
+ *   gen_qpsk_wav <5|8|9|10|11> <hello|q0aaa|hexfile> <out.wav>
  *                [--txdelay-ms N] [--rate 57600]
  *                [--lead-ms N] [--tail-ms N]
  *
@@ -18,6 +19,7 @@
 #include <string.h>
 
 #include "modem/ax25.h"
+#include "modem/bpsk_tx.h"
 #include "modem/il2p.h"
 #include "modem/qpsk_tx.h"
 
@@ -128,10 +130,73 @@ static uint16_t build_q0aaa_no_fcs(uint8_t *out, uint16_t cap)
     return (uint16_t)(total - 2u);
 }
 
+typedef union {
+    qpsk_tx_t qpsk;
+    bpsk_tx_t bpsk;
+} tx_state;
+
+static int mode_is_bpsk(uint8_t mode)
+{
+    return mode == BPSK_TX_MODE8 || mode == BPSK_TX_MODE10;
+}
+
+static uint32_t mode_preamble_bits(uint8_t mode, uint32_t txdelay_ms)
+{
+    if (mode_is_bpsk(mode)) {
+        return bpsk_tx_preamble_bits(mode, txdelay_ms);
+    }
+    return qpsk_tx_preamble_bits(mode, txdelay_ms);
+}
+
+static uint32_t mode_pack_frame_bits(uint8_t *out, uint32_t cap_bits,
+                                     uint8_t mode, uint32_t txdelay_ms,
+                                     const uint8_t *wire, uint16_t wire_len)
+{
+    if (mode_is_bpsk(mode)) {
+        return bpsk_tx_pack_frame_bits(out, cap_bits, mode, txdelay_ms,
+                                       wire, wire_len);
+    }
+    return qpsk_tx_pack_frame_bits(out, cap_bits, mode, txdelay_ms, wire,
+                                   wire_len);
+}
+
+static uint32_t mode_total_samples(uint8_t mode, uint32_t nbits)
+{
+    if (mode_is_bpsk(mode)) {
+        return bpsk_tx_total_samples(mode, nbits);
+    }
+    return qpsk_tx_total_samples(mode, nbits);
+}
+
+static uint32_t mode_samples_per_symbol(uint8_t mode)
+{
+    if (mode_is_bpsk(mode)) {
+        return bpsk_tx_samples_per_symbol(mode);
+    }
+    return qpsk_tx_samples_per_symbol(mode);
+}
+
+static int mode_init(tx_state *tx, uint8_t mode, const uint8_t *bits,
+                     uint32_t nbits)
+{
+    if (mode_is_bpsk(mode)) {
+        return bpsk_tx_init(&tx->bpsk, mode, bits, nbits);
+    }
+    return qpsk_tx_init(&tx->qpsk, mode, bits, nbits);
+}
+
+static int mode_next(tx_state *tx, uint8_t mode, int16_t *sample)
+{
+    if (mode_is_bpsk(mode)) {
+        return bpsk_tx_next(&tx->bpsk, sample);
+    }
+    return qpsk_tx_next(&tx->qpsk, sample);
+}
+
 static void usage(const char *prog)
 {
     fprintf(stderr,
-            "usage: %s <5|9> <hello|q0aaa|hexfile> <out.wav> "
+            "usage: %s <5|8|9|10|11> <hello|q0aaa|hexfile> <out.wav> "
             "[--txdelay-ms N] [--rate 57600] [--lead-ms N] [--tail-ms N]\n",
             prog);
 }
@@ -174,7 +239,7 @@ int main(int argc, char **argv)
     uint64_t tail_samples;
     uint64_t total_samples;
     uint64_t data_bytes;
-    qpsk_tx_t tx;
+    tx_state tx;
     FILE *f;
     int i;
     uint32_t nsamp;
@@ -188,10 +253,16 @@ int main(int argc, char **argv)
     }
     if (strcmp(argv[1], "5") == 0) {
         mode = QPSK_TX_MODE5;
+    } else if (strcmp(argv[1], "8") == 0) {
+        mode = BPSK_TX_MODE8;
     } else if (strcmp(argv[1], "9") == 0) {
         mode = QPSK_TX_MODE9;
+    } else if (strcmp(argv[1], "10") == 0) {
+        mode = BPSK_TX_MODE10;
+    } else if (strcmp(argv[1], "11") == 0) {
+        mode = QPSK_TX_MODE11;
     } else {
-        fprintf(stderr, "mode must be 5 or 9\n");
+        fprintf(stderr, "mode must be 5, 8, 9, 10 or 11\n");
         return 2;
     }
     src = argv[2];
@@ -246,7 +317,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    preamble_bits = qpsk_tx_preamble_bits(mode, txdelay_ms);
+    preamble_bits = mode_preamble_bits(mode, txdelay_ms);
     total_bits = (uint64_t)preamble_bits + 24ull + (uint64_t)wire_len * 8ull;
     bit_bytes = (total_bits + 7ull) >> 3;
     bits = (uint8_t *)malloc((size_t)bit_bytes);
@@ -254,14 +325,14 @@ int main(int argc, char **argv)
         fprintf(stderr, "out of memory\n");
         return 1;
     }
-    if (qpsk_tx_pack_frame_bits(bits, (uint32_t)total_bits, mode, txdelay_ms,
-                                wire, wire_len) != (uint32_t)total_bits) {
+    if (mode_pack_frame_bits(bits, (uint32_t)total_bits, mode, txdelay_ms,
+                             wire, wire_len) != (uint32_t)total_bits) {
         fprintf(stderr, "bit packing failed\n");
         free(bits);
         return 1;
     }
 
-    audio_samples = qpsk_tx_total_samples(mode, (uint32_t)total_bits);
+    audio_samples = mode_total_samples(mode, (uint32_t)total_bits);
     if (audio_samples == 0ul) {
         fprintf(stderr, "invalid sample count\n");
         free(bits);
@@ -277,8 +348,8 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    if (qpsk_tx_init(&tx, mode, bits, (uint32_t)total_bits) != QPSK_TX_OK) {
-        fprintf(stderr, "qpsk_tx_init failed\n");
+    if (mode_init(&tx, mode, bits, (uint32_t)total_bits) != QPSK_TX_OK) {
+        fprintf(stderr, "modulator init failed\n");
         free(bits);
         return 1;
     }
@@ -309,7 +380,7 @@ int main(int argc, char **argv)
     nsamp = (uint32_t)audio_samples;
     for (n = 0ul; n < nsamp; n++) {
         int16_t s = 0;
-        if (qpsk_tx_next(&tx, &s) != 1) {
+        if (mode_next(&tx, mode, &s) != 1) {
             fprintf(stderr, "modulator ended early at sample %lu\n",
                     (unsigned long)n);
             fclose(f);
@@ -331,9 +402,11 @@ int main(int argc, char **argv)
 
     printf("mode %u: %lu symbols/s, %lu samples/symbol, %lu Hz sample rate\n",
            (unsigned)mode,
-           (unsigned long)(qpsk_tx_samples_per_symbol(mode) == 192ul ? 300ul
-                                                                     : 1800ul),
-           (unsigned long)qpsk_tx_samples_per_symbol(mode),
+           (unsigned long)(mode_samples_per_symbol(mode) == 192ul ? 300ul
+                           : mode_samples_per_symbol(mode) == 48ul ? 1200ul
+                           : mode_samples_per_symbol(mode) == 32ul ? 1800ul
+                                                                   : 0ul),
+           (unsigned long)mode_samples_per_symbol(mode),
            (unsigned long)QPSK_TX_SAMPLE_RATE);
     printf("ax25 frame (%u bytes): ", (unsigned)frame_len);
     print_hex(frame, frame_len);
@@ -342,7 +415,7 @@ int main(int argc, char **argv)
     printf("\npreamble %lu bits (TXDELAY %lu ms), total %lu bits = %lu symbols\n",
            (unsigned long)preamble_bits, (unsigned long)txdelay_ms,
            (unsigned long)total_bits, (unsigned long)(total_bits / 2ull));
-    printf("audio %lu samples (%.3f s airtime incl. RRC tail flush), "
+    printf("audio %lu samples (%.3f s airtime), "
            "WAV %lu samples (%.3f s incl. %lu ms lead + %lu ms tail)\n",
            (unsigned long)audio_samples,
            (double)audio_samples / (double)QPSK_TX_SAMPLE_RATE,

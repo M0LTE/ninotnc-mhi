@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Oracle fixture runner for the fixed-point QPSK receiver.
+"""Oracle fixture runner for the fixed-point PSK receiver.
 
 Resamples the pdn-soundmodem reference WAVs (48 kHz and 12 kHz) to the
 receiver's 57600 Hz input rate with a high-quality band-limited windowed-sinc
 interpolator (Kaiser window beta 8, 48 input taps, cutoff at the input
 Nyquist), writes 16-bit little-endian mono PCM, runs qpsk_rx_decode, and
-checks decoded frame counts/contents.
+checks decoded frame counts/contents for QPSK and BPSK modes.
 
 Usage:
   python3 tools/qpsk_rx_fixtures.py --decoder build/qpsk_rx_decode \
@@ -96,10 +96,19 @@ FIXTURES = [
     # relative path, mode, expected frames, substring, exact hex (optional)
     ("pdn/pdn-mode09-qpsk600-50ms-48k.wav", 9, 10, "PDN qpsk", None),
     ("pdn/pdn-mode05-qpsk3600-50ms-48k.wav", 5, 10, "PDN qpsk", None),
+    ("pdn/pdn-mode08-bpsk300-50ms-48k.wav", 8, 10, "PDN bpsk30", None),
+    ("pdn/pdn-mode10-bpsk1200-50ms-48k.wav", 10, 10, "PDN bpsk12", None),
+    ("pdn/pdn-mode11-qpsk2400-50ms-48k.wav", 11, 10, "PDN qpsk24", None),
     ("qtsm/qtsm-qpsk600.wav", 9, 10, "QTSM-qpsk600-", None),
     ("qtsm/qtsm-qpsk3600.wav", 5, 10, "QTSM-qpsk3600-", None),
+    ("qtsm/qtsm-bpsk300.wav", 8, 10, "QTSM-bpsk300-", None),
+    ("qtsm/qtsm-bpsk1200.wav", 10, 10, "QTSM-bpsk1200-", None),
+    ("qtsm/qtsm-qpsk2400-v26a.wav", 11, 8, "QTSMTX-", None),
     ("ninotnc/qpsk600.wav", 9, 6, "BENCH qpsk600", None),
     ("ninotnc/qpsk3600.wav", 5, 3, "BENCH qpsk3600", None),
+    ("ninotnc/bpsk300.wav", 8, 6, "BENCH bpsk300", None),
+    ("ninotnc/bpsk1200.wav", 10, 6, "BENCH bpsk1200", None),
+    ("ninotnc/qpsk2400.wav", 11, 8, "BENCH qpsk2400", None),
     ("offair/2026-08-21/packet-24738.wav", 9, 1, "N2IRZ-2", OFFAIR_BEACON.hex().upper()),
     ("demo/03-qpsk3600-ax25-ui.wav", 5, 1,
      "pdn-soundmodem QPSK3600 NinoTNC mode 5 data demo de M0LTE", None),

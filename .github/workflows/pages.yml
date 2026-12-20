@@ -30,9 +30,15 @@ jobs:
           cp -r web/. _site/
           cp prebuilt/N9600A-native-v0.4.0.hex _site/firmware/
           cp prebuilt/N9600A-mode5-v0.4.0.hex _site/firmware/
+          cp prebuilt/N9600A-mode8-v0.4.0.hex _site/firmware/
           cp prebuilt/N9600A-mode9-v0.4.0.hex _site/firmware/
+          cp prebuilt/N9600A-mode10-v0.4.0.hex _site/firmware/
+          cp prebuilt/N9600A-mode11-v0.4.0.hex _site/firmware/
           cp prebuilt/N9600A-ofdm-v0.6.0.hex _site/firmware/
           test -f _site/stock/N9600A-v3-44.hex
+          test -f _site/firmware/N9600A-mode8-v0.4.0.hex
+          test -f _site/firmware/N9600A-mode10-v0.4.0.hex
+          test -f _site/firmware/N9600A-mode11-v0.4.0.hex
           test -f _site/firmware/N9600A-ofdm-v0.6.0.hex
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

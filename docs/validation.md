@@ -1,9 +1,9 @@
 # Validation and bench evidence
 
 This records the test coverage and measured results for the firmware, the
-version 2 standard-track draft host protocol, the fixed-point QPSK engines and the
+version 2 standard-track draft host protocol, the fixed-point PSK engines and the
 single-mode images. Technical details are in `docs/design.md`,
-`docs/mode-5-9.md` and the MHI wire protocol
+`docs/mode-5-9.md`, `docs/mode-8-10-11.md` and the MHI wire protocol
 (`packet-net/modem-host`, `docs/wire-format.md`).
 
 ## Automated tests
@@ -17,8 +17,10 @@ single-mode images. Technical details are in `docs/design.md`,
   `tests/test_ofdm.c` (624 checks for the M0LTE format 192 codec,
   variable 4-32 symbol bursts, 5 Hz carrier-offset fixture, reference bit
   vectors, streaming receiver, reference and bench-capture waveform
-  fixtures and limits), `tests/test_qpsk_tx.c` (138623 checks) and
-  `tests/test_qpsk_rx.c` (614 checks).
+  fixtures and limits), `tests/test_qpsk_tx.c` (168204 checks),
+  `tests/test_bpsk_tx.c` (288685 checks) and `tests/test_qpsk_rx.c`
+  (1662 checks across QPSK modes 5/9/11 and BPSK modes 8/10, including
+  a weak-tone lead regression test).
 - `make image-test`: `tools/verify_image.py`, `tests/test_image.py` (13
   checks on the built hex, bootloader bytes, signature line, config words
   and prebuilt sync) and `tests/test_tools.py` (7 checks).
@@ -27,8 +29,8 @@ single-mode images. Technical details are in `docs/design.md`,
   lifetime synthesis, events, metadata, config, flasher and bootloader
   protocol against in-process fakes).
 
-`make qpsk-rx-oracle` runs the fixed-point receiver against WAV fixtures
-from a pdn-soundmodem `samples` directory (see below).
+`make qpsk-rx-oracle` runs the fixed-point PSK receiver against WAV
+fixtures from a pdn-soundmodem `samples` directory (see below).
 
 ## QPSK TX host validation
 
@@ -39,6 +41,9 @@ Generated with `make qpsk-wav` (57600 Hz, 16-bit mono, 500 ms lead-in,
 |---|---|---|---|---|---|---|
 | 9 | `HELLO>CQ: hello world` | 27 | 62 | 552 / 276 | 55873 / 0.970 s | 0.732 FS |
 | 5 | `Q0AAA>TEST: NinoTNC QPSK mode 5/9 fixed-point TX` | 52 | 87 | 900 / 450 | 14881 / 0.258 s | 0.723 FS |
+| 8 | `HELLO>CQ: hello world` | 27 | 62 | 544 / 544 | 104448 / 1.813 s | 0.788 FS |
+| 10 | `HELLO>CQ: hello world` | 27 | 62 | 580 / 580 | 27840 / 0.483 s | 0.785 FS |
+| 11 | `HELLO>CQ: hello world` | 27 | 62 | 640 / 320 | 16081 / 0.279 s | 0.733 FS |
 
 `pdn-decode --modes qpsk600,qpsk3600` on the generated 57600 Hz WAVs:
 
@@ -55,6 +60,8 @@ Generated with `make qpsk-wav` (57600 Hz, 16-bit mono, 500 ms lead-in,
 The mode 5 "1 byte FEC-corrected, -12 Hz off centre" diagnostic also
 appears when pdn's own float `QpskModulator` generates the same Type 0
 bit stream at 57600 Hz; it is not unique to the fixed-point engine.
+The mode 8/10/11 hello WAVs decoded as `bpsk300`, `bpsk1200` and
+`qpsk2400` respectively with IL2P+CRC ok and text `hello world`.
 Linear-resampled 48 kHz copies decoded identically. On-air
 interoperability with a stock NinoTNC remains to be checked on the wired
 bench.
@@ -67,6 +74,9 @@ overlap, first burst excluding lead/tail):
 | 9 (50 ms default) | 57600 Hz | 14.0625 Hz | 351.56 Hz | 1321.88 to 1673.44 Hz | 0.340 FS | 6.66 dB |
 | 5 (50 ms default) | 57600 Hz | 14.0625 Hz | 1968.75 Hz | 675.00 to 2643.75 Hz | 0.305 FS | 7.51 dB |
 | 5 (300 ms run) | 57600 Hz | 14.0625 Hz | 1870.31 Hz | 717.19 to 2587.50 Hz | 0.307 FS | 7.43 dB |
+| 8 (50 ms default) | 57600 Hz | 14.0625 Hz | 351.56 Hz | 1321.88 to 1673.44 Hz | 0.354 FS | 6.95 dB |
+| 10 (50 ms default) | 57600 Hz | 14.0625 Hz | 1392.19 Hz | 801.56 to 2193.75 Hz | 0.354 FS | 6.92 dB |
+| 11 (50 ms default) | 57600 Hz | 14.0625 Hz | 1378.12 Hz | 801.56 to 2179.69 Hz | 0.341 FS | 6.65 dB |
 
 Mode 9 matches pdn's 351.6 Hz reference and is 148 Hz inside the 500 Hz
 chunk limit. Mode 5 measures about 1.87 to 1.97 kHz depending on preamble
@@ -75,7 +85,7 @@ length and frame, inside the 1.8 to 2.0 kHz target and far inside a
 bit streams is -52.3 dB RMS (mode 9) and -48.0 dB (mode 5) after optimal
 gain alignment, mostly from the 10-bit carrier sine table.
 
-## QPSK RX host validation
+## PSK RX host validation
 
 `tools/qpsk_rx_fixtures.py` resamples the pdn-soundmodem fixture WAVs
 (48 kHz or 12 kHz) to the receiver's 57600 Hz input using a band-limited
@@ -85,10 +95,19 @@ Kaiser-windowed sinc interpolator and runs `qpsk_rx_decode`:
 |---|---:|---:|---:|---:|---|
 | `pdn/pdn-mode09-qpsk600-50ms-48k.wav` | 9 | 10/10 | 0/0/0 | -0.05 Hz | PASS |
 | `pdn/pdn-mode05-qpsk3600-50ms-48k.wav` | 5 | 10/10 | 0/0/0 | -0.12 Hz | PASS |
+| `pdn/pdn-mode08-bpsk300-50ms-48k.wav` | 8 | 10/10 | 0/0/0 | 0.00 Hz | PASS |
+| `pdn/pdn-mode10-bpsk1200-50ms-48k.wav` | 10 | 10/10 | 0/0/0 | 0.02 Hz | PASS |
+| `pdn/pdn-mode11-qpsk2400-50ms-48k.wav` | 11 | 10/10 | 0/0/0 | 0.03 Hz | PASS |
 | `qtsm/qtsm-qpsk600.wav` | 9 | 10/10 | 0/0/0 | +0.31 Hz | PASS |
 | `qtsm/qtsm-qpsk3600.wav` | 5 | 10/10 | 0/0/0 | +7.01 Hz | PASS |
+| `qtsm/qtsm-bpsk300.wav` | 8 | 10/10 | 0/0/0 | 0.00 Hz | PASS |
+| `qtsm/qtsm-bpsk1200.wav` | 10 | 10/10 | 0/0/0 | 0.00 Hz | PASS |
+| `qtsm/qtsm-qpsk2400-v26a.wav` | 11 | 8/8 | 0/0/0 | +2.56 Hz | PASS |
 | `ninotnc/qpsk600.wav` | 9 | 6/6 | 0/0/0 | +0.34 Hz | PASS |
-| `ninotnc/qpsk3600.wav` | 5 | 3/3 | 1/0/0 | -3.48 Hz | PASS |
+| `ninotnc/qpsk3600.wav` | 5 | 3/3 | 1/0/0 | -3.50 Hz | PASS |
+| `ninotnc/bpsk300.wav` | 8 | 6/6 | 0/0/0 | +0.22 Hz | PASS |
+| `ninotnc/bpsk1200.wav` | 10 | 6/6 | 0/0/0 | +1.41 Hz | PASS |
+| `ninotnc/qpsk2400.wav` | 11 | 8/8 | 0/0/0 | +5.23 Hz | PASS |
 | `demo/03-qpsk3600-ax25-ui.wav` | 5 | 1/1 | 0/0/0 | -0.23 Hz | PASS |
 | `offair/2026-08-21/packet-24738.wav` | 9 | 0/1 | 1/0/0 | +0.80 Hz | XFAIL |
 
@@ -100,12 +119,21 @@ out of scope for the dsPIC budget here.
 
 Synthetic sweeps:
 
-- Committed `tests/test_qpsk_rx.c` covers clean loopback, 0 and 50 ms
-  TXDELAY, amplitudes 0.05 to 1.3 FS with clipping, DC offsets, mode 9
-  offsets -35 to +35 Hz, mode 5 offsets -100 to +100 Hz, +/-500 and
-  +/-1000 ppm clock error, three noise seeds at amplitude 0.2 FS with
-  sigma 1000 counts, a 316-byte multi-block AX.25 frame (300-byte
-  information field) and reset after a damaged burst.
+- Committed `tests/test_qpsk_rx.c` covers clean loopback for all five
+  PSK modes, 0 and 50 ms TXDELAY, amplitudes 0.05 to 1.3 FS with
+  clipping, DC offsets, mode 9 offsets -35 to +35 Hz, mode 5 offsets
+  -100 to +100 Hz, mode 11 -100 to +100 Hz, mode 8 -50 to +50 Hz, mode
+  10 -150 to +150 Hz, +/-500 and +/-1000 ppm clock error, three noise
+  seeds at amplitude 0.2 FS with sigma 1000 counts, a 316-byte
+  multi-block AX.25 frame (300-byte information field), reset after a
+  damaged burst and a persistent weak 2190 Hz tone lead test for every
+  mode.
+- Ad-hoc host sweeps with the final receiver decoded mode 8 offsets to
+  +/-70 Hz, mode 10 to +/-250 Hz and mode 11 to +/-140 Hz, and clock
+  error to +/-2000 ppm for modes 10/11 and -1000/+2000 ppm for mode 8
+  (the committed tests stay at the conservative ranges above). Tracked
+  offset accuracy in the committed new-mode tests uses wider tolerances
+  than the old modes (up to 15 Hz for mode 10 near +/-150 Hz).
 - Ad-hoc host analysis (not a committed test script) additionally
   observed: tracked offset error within about 3 Hz (mode 9) and 4 Hz
   (mode 5); noise at amplitude 0.2 FS decoding mode 9 with 5/5 seeds up
@@ -128,8 +156,11 @@ Prebuilt images (byte-identical to the `make` outputs):
 | Image | Hex lines | Application bytes | SHA-256 |
 |---|---:|---:|---|
 | `prebuilt/N9600A-native-v0.4.0.hex` | 2394 | 23908 | `df102e5962b7f46ca7f1a6b3b9a781afee24eed8ed94e0785a24aa1a51a38b8b` |
-| `prebuilt/N9600A-mode5-v0.4.0.hex` | 5772 | 77940 | `e9b20ff2fc9c0920c409bdb14bf8d014540078b63b68b126e44f26b78075a259` |
-| `prebuilt/N9600A-mode9-v0.4.0.hex` | 5771 | 77920 | `a7ae294172ef7a2571b076736ddb510b395ecf4dda6870e7449afba4c45db6e9` |
+| `prebuilt/N9600A-mode5-v0.4.0.hex` | 6182 | 84500 | `4d4d71c18b9f8421f49ee35bd0197094473247afeedd24cc36b5f3e87c2f7668` |
+| `prebuilt/N9600A-mode8-v0.4.0.hex` | 5416 | 72236 | `9f09da8f10b9675086e8522f271a3f841cc251d68e4088e83c61e31f30aaff4a` |
+| `prebuilt/N9600A-mode9-v0.4.0.hex` | 6181 | 84480 | `ef8dbf82254091bbb6ece13013e29863b8e0a7764d8bc8082fffdab20a10e594` |
+| `prebuilt/N9600A-mode10-v0.4.0.hex` | 5416 | 72244 | `1cb950d3fdadd68a37751771a18b2bf91cc7e1cd15995ea92017f59df29f1525` |
+| `prebuilt/N9600A-mode11-v0.4.0.hex` | 6180 | 84460 | `f326aea828b779613fb20a394e9671728f83d42be67bd16aad12a98f32c1ad2c` |
 | `prebuilt/N9600A-ofdm-v0.6.0.hex` | 7360 | 103344 | `186f227cfdca4babee47bb2f48233b625d0094055ec639b43566d3dddb1317bf` |
 
 ### Flashing
@@ -343,15 +374,16 @@ NinoTNC ADC, host-to-modem audio receive testing and calibrated
 voltage/deviation/spectrum measurements still need a bidirectional audio
 interface.
 
-### All implemented modes captured from real hardware (2026-12-20)
+### Earlier mule, mode 5/9 and OFDM hardware captures (2026-12-20)
 
 Each prebuilt single-mode image was flashed onto the same N9600A4r2 and
 its standard `HELLO>CQ: hello world` burst (27-byte AX.25 UI frame, MHI
 protocol byte 0) was captured through the same capture-only USB
-microphone rig at 48 kHz while the board transmitted through MHI. All four
-images decoded their captured burst: `pdn-decode` read `afsk1200` (FCS ok)
-from the mule, `qpsk600` and `qpsk3600` (IL2P+CRC ok) from modes 9 and 5,
-and the firmware OFDM receiver read the v0.6.0 format 192 bursts.
+microphone rig at 48 kHz while the board transmitted through MHI. Those
+four images decoded their captured burst: `pdn-decode` read `afsk1200`
+(FCS ok) from the mule, `qpsk600` and `qpsk3600` (IL2P+CRC ok) from modes
+9 and 5, and the firmware OFDM receiver read the v0.6.0 format 192
+bursts.
 
 Levels are relative to the uncalibrated microphone path. Noise floor AC
 RMS was about 17 LSB (-65.7 dBFS) after removing the -131 LSB DC offset.
@@ -367,12 +399,12 @@ used for the 57.6 kHz host WAVs above.
 | Mode 5, 3600 bit/s QPSK | 5 | `qpsk3600`, IL2P+CRC ok | 950 (-30.8) | 2152 | 7.1 dB | 1980 Hz (644.5..2625.0 Hz) |
 | OFDM-FM v0.6.0, format 192 | 192 | firmware OFDM receiver | 1156 (-29.1) | 2752 | 7.5 dB | 1394 Hz (199.2..1593.8 Hz) |
 
-- **The 600 bit/s implemented mode is mode 9, 300-baud QPSK, not BPSK.**
-  Its measured 99% OBW is 351.6 Hz, matching the 351.56 Hz synthetic
-  result in the table above and leaving 148 Hz inside the 500 Hz chunk
-  requirement. No 600 bit/s BPSK mode is
-  implemented in these images; NinoTNC's 300 bit/s BPSK mode 8 has no
-  image here.
+- **The 600 bit/s mode is mode 9, 300-baud QPSK, not BPSK.** Its
+  measured 99% OBW is 351.6 Hz, matching the 351.56 Hz synthetic result
+  in the table above and leaving 148 Hz inside the 500 Hz chunk
+  requirement. NinoTNC's 300 bit/s BPSK mode 8 and 1200 bit/s BPSK mode
+  10 are implemented as their own single-mode images; their host
+  synthetic 99% OBW is 351.56 Hz and 1392.19 Hz respectively.
 - Mode 5 measures 1980 Hz with the 4096-point FFT (1992 Hz before gain
   normalisation), consistent with the 1968.75 Hz synthetic result and well
   inside the 3 kHz FM voice-channel target. The mule measures 2332 Hz,
@@ -383,6 +415,22 @@ used for the 57.6 kHz host WAVs above.
   LSB; the RMS spread is the modes' own crest-factor difference (3.4 dB
   mule, 6.5 to 7.1 dB QPSK, 7.5 dB peak-limited OFDM). Every captured
   burst still decoded and all OBWs stayed inside their limits.
+- **New PSK modes 8, 10 and 11 hardware captures (2026-12-20).** The
+  final v0.4.0 images for modes 8, 10 and 11 were built, verified and
+  flashed on `pi@radio3` through the native bootloader path (5416, 5416
+  and 6180 hex lines). Metadata reported the expected mode names,
+  modulation, rates, carriers, bandwidth limits and mode numbers 8/10/11.
+  Each standard `HELLO>CQ: hello world` burst was sent from MHI and
+  captured with the same capture-only USB microphone rig: `TRANSMITTED`
+  airtime ticks were 104448 (mode 8), 27840 (mode 10) and 16081 (mode
+  11), matching the host engine sample counts exactly. Both
+  `pdn-decode` (`bpsk300`, `bpsk1200`, `qpsk2400`) and the firmware PSK
+  receiver decoded the captured frames with IL2P+CRC ok and `hello
+  world`; mode 8/10 native-level microphone captures also exposed and now
+  regress the weak-tone-lead burst-reset fix described in
+  `docs/mode-8-10-11.md`. The board was left running the mode 11 v0.4.0
+  image. Receiver audio injection and closed-loop RX remain unverified
+  because the microphone has no playback endpoint.
 - **PWM transmit gain normalisation.** The earlier captures showed
   OFDM-FM about 15 dB below mode 9 and using only about 1.7% of the PWM
   range (peak deviation 33 counts). All modes now go through one
@@ -393,15 +441,17 @@ used for the 57.6 kHz host WAVs above.
   +/-125 counts; OFDM gain 2904 maps the format 192 reference drive (RMS
   -6.8 dBFS, 0.95 FS peak limit) so the peak limit is +/-125 counts, with
   larger peaks clipped as in the reference renderer. After rebuilding
-  all four images, OFDM burst RMS rose from 153.5 to 1156 LSB (+17.5 dB),
+  the images then in use, OFDM burst RMS rose from 153.5 to 1156 LSB (+17.5 dB),
   peak from 553 to 2752 LSB, crest from 11.1 to 7.5 dB, OBW from 1746 to
   1394 Hz and aligned SNR from 14.8 to 16.4 dB; mode 9 RMS rose from 870
   to 1086 LSB and peak from 1860 to 2288 LSB; mode 5 RMS from 760 to 950
   and peak from 1732 to 2152; mule RMS from 1384 to 1741 and peak from
   2038 to 2562. The prebuilt images and the bench-capture fixture were
   rebuilt from this source.
-- The board was restored to `N9600A-ofdm-v0.6.0.hex` after the mode 5/9
-  captures and answered `info` as firmware 0.6.0.
+- The board was restored to `N9600A-ofdm-v0.6.0.hex` after the earlier
+  mode 5/9 captures and answered `info` as firmware 0.6.0; it was later
+  left on the new mode 11 v0.4.0 image after the mode 8/10/11 captures
+  above.
 
 ## Web flasher validation
 
@@ -416,5 +466,6 @@ The static flasher in `web/` was exercised on 2026-12-20:
   (16573 lines, bootloader `d`), flashed the OFDM v0.5.0 image back from
   stock firmware, and later flashed the OFDM v0.6.0 format 192 image from
   v0.5.0 (4728 lines, bootloader `d`).
-- The Pages workflow deployed the site with stock and prebuilt images at
+- The Pages workflow deploys the site with stock and all prebuilt images
+  (mule, PSK modes 5/8/9/10/11 and OFDM) at
   <https://m0lte.github.io/ninotnc-mhi/>.
