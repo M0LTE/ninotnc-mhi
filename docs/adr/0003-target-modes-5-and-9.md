@@ -1,7 +1,7 @@
 # ADR 0003: Target modes 5 and 9, single-mode images
 
 - Date: 2026-12-20
-- Status: Accepted; implemented as single-mode v0.3.0 images (see
+- Status: Accepted; implemented as single-mode images from v0.3.0 onward (current v0.4.0; see
   `docs/mode-5-9.md` and `docs/validation.md`).
 
 ## Context

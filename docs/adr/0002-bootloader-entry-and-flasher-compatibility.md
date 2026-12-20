@@ -1,7 +1,7 @@
 # ADR 0002: Bootloader entry and flasher compatibility
 
 - Date: 2026-12-20
-- Status: Accepted and implemented in firmware v0.2.0/v0.3.0; both entry
+- Status: Accepted and implemented in firmware v0.2.0 and later (current v0.4.0); both entry
   paths were exercised on the N9600A4r2 (see `docs/validation.md`).
 
 ## Context

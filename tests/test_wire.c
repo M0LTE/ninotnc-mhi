@@ -93,7 +93,7 @@ static void test_wire_build_parse(void)
                      frame, sizeof(frame));
     check(len == 9u + 4u + 2u, "wire_build length");
     check(wire_parse(frame, len, &msg) == 1u, "wire_parse accepts");
-    check(msg.version == 1u && msg.type == MSG_SEND, "wire_parse header");
+    check(msg.version == 2u && msg.type == MSG_SEND, "wire_parse header");
     check(msg.seq == 0x1234u && msg.ack == 0u, "wire_parse seq/ack");
     check(msg.len == 4u && msg.payload[3] == 4u, "wire_parse payload");
 

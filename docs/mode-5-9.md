@@ -1,6 +1,6 @@
 # NinoTNC modes 5 and 9
 
-This is the technical reference for the single-mode v0.3.0 images:
+This is the technical reference for the single-mode v0.4.0 images:
 NinoTNC mode 5 (3600 bit/s QPSK for FM) and mode 9 (600 bit/s QPSK for
 40 m NVIS SSB). Both use IL2P+CRC framing and a fixed-point QPSK
 transmit/receive engine at the board's nominal 57600 Hz sample clock.
@@ -78,11 +78,13 @@ below the minimum clamp to 32 bits. `tx_preamble_ms` is settable with
 `SET_CONFIG` and reported with the effective `tx_preamble_bits` metadata.
 
 The packed bit stream uses the shared 768-byte (6144-bit) `g_tx_bits`
-buffer. A full 512-byte datagram is 579 IL2P wire bytes (4632 bits) plus
-24 sync bits, leaving 1488 bits for preamble. The first failing preamble
-settings for a full 512-byte frame are 414 ms in mode 5 (1490 bits) and
-2482 ms in mode 9 (1490 bits); a datagram that fails packing at kickoff
-is dropped with `NoLongerFits` even though `SEND` was accepted earlier.
+buffer. A full 512-byte protocol-0 datagram is 579 IL2P wire bytes (4632
+bits) plus 24 sync bits, leaving 1488 bits for preamble; first failing
+preamble settings are 414 ms mode 5 and 2482 ms mode 9. Non-zero host
+protocols add the 2-byte NinoTNC profile wrapper (581 IL2P wire bytes),
+leaving 1472 bits; first failing settings are 410 ms mode 5 and 2455 ms
+mode 9. A datagram that fails packing at kickoff is dropped with
+`NoLongerFits` even though `SEND` was accepted earlier.
 `tx_keyup_ms` (default 0 for PSK) is a silent PTT lead before the preamble;
 `tx_tail_ms` (default 20 ms) holds PTT after the last audio sample.
 Neither key-up nor tail is part of audio airtime, but both count as own
@@ -190,9 +192,11 @@ Hamming byte corrects one bit error.
 ### Sizes and bitstream API
 
 `IL2P_MAX_FRAME_BYTES` defaults to 512 (host datagram limit) and can be
-overridden at compile time. Type 0 wire length is
+overridden at compile time; the v0.4.0 firmware builds with 514 so a
+512-byte non-zero-protocol datagram plus its 2-byte profile wrapper fits,
+while host library tests use the default 512. Type 0 wire length is
 `15 + P + 16 * ceil(P / 239) + 4`; a 512-byte frame becomes 579 wire
-bytes (4632 bits). The 4-byte CRC trailer is not included in the payload
+bytes (4632 bits) and a 514-byte wrapped frame 581 bytes. The 4-byte CRC trailer is not included in the payload
 count.
 
 `il2p_encode_frame()` takes an AX.25 frame without FCS and emits the

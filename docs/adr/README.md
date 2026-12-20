@@ -3,8 +3,7 @@
 These record the direction agreed during the December 2026 design
 discussions. They sit alongside `docs/design.md` (firmware architecture),
 `docs/mode-5-9.md` (mode 5/9 waveform and framing),
-`docs/host-wire-format.md` (standard-track draft and experimental v1
-baseline), `docs/ninotnc-profile.md` (NinoTNC device profile),
+`docs/host-wire-format.md` (standard-track draft and version 2 baseline), `docs/ninotnc-profile.md` (NinoTNC device profile),
 `docs/ofdm-fm-subset-plan.md` (reduced OFDM-FM plan) and
 `docs/validation.md` (test and bench evidence).
 

@@ -30,7 +30,7 @@ convention.
 |---|---|---|
 | `0x000000..0x000003` | `0x00000..0x00007` | reset: `GOTO 0x000200` |
 | `0x000004..0x0001ff` | `0x00008..0x003ff` | interrupt vector table (T3, AD1, U1RX, U1TX populated) |
-| `0x000200..0x0097e9` | `0x00400..0x12fd3` | application region: v0.3.0 mode 5/9 images reach up to about `0x0097e9`; the v0.2.0 mule ends at `0x002e29` (hex `0x05c53`) |
+| `0x000200..0x0098a6` | `0x00400..0x1314c` | application region: v0.4.0 mode 5/9 images reach up to about `0x0098a6` (hex `0x1314c`); the v0.4.0 mule ends at `0x002f12` (hex `0x05e24`) |
 | after application end to `0x0293ff` | not in image | unused application flash, left as-is |
 | `0x029400..0x02afeb` | `0x52800..0x55fd7` | stock bootloader |
 | `0x02afec..0x02afef` | `0x55fd8..0x55fdf` | erased gap (stock hex omits these bytes; written as `0xff`) |

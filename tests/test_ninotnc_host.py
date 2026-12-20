@@ -131,10 +131,14 @@ class FakeNativeModem:
         self.transport = transport
         self.ack_timeout = ack_timeout
         self.suppress_bootloader_k = suppress_bootloader_k
-        self.capability_bits = (1, 2, 3, 8, 9, 10, 13, 14)
+        self.capability_bits = (1, 2, 3, 8, 9, 10)
         self.capabilities = sum(1 << bit for bit in self.capability_bits)
+        self.supported_features = (host.FEAT_METADATA |
+                                   host.FEAT_MANAGEMENT_CONFIG |
+                                   host.FEAT_PROFILE_EXTENSIONS)
+        self.protocol_features = 0
         self.modem_name = "N9600A native modem"
-        self.fw_version = "0.2.0"
+        self.fw_version = "0.4.0"
         self.clock_hz = 66_000_000
         self.max_frame = 640
         self.max_datagram = 512
@@ -158,7 +162,7 @@ class FakeNativeModem:
         self.tx_config = {"keyup_ms": 0, "preamble_ms": 50, "tail_ms": 20}
         self.metadata: list[tuple[int, int, object]] = [
             (0x0001, 6, "N9600A native modem"),
-            (0x0002, 6, "0.2.0"),
+            (0x0002, 6, "0.4.0"),
             (0x0003, 6, "N9600A4r2"),
             (0x0004, 6, "dsPIC33EP256GP502"),
             (0x0005, 3, 66_360_000),
@@ -308,17 +312,20 @@ class FakeNativeModem:
 
     def _handle_hello(self, msg: host.Message) -> None:
         payload = msg.payload
-        if len(payload) < 5:
+        if len(payload) < 9:
             return
-        proto_min, proto_max, host_max_frame = struct.unpack_from("<BBH", payload, 0)
-        name_len = payload[4]
-        name = payload[5:5 + name_len].decode("utf-8", errors="replace")
+        proto_min, proto_max, host_max_frame, host_features = struct.unpack_from(
+            "<BBHI", payload, 0)
+        name_len = payload[8]
+        name = payload[9:9 + name_len].decode("utf-8", errors="replace")
         self.hello_fields = {
             "proto_min": proto_min,
             "proto_max": proto_max,
             "host_max_frame": host_max_frame,
+            "host_features": host_features,
             "client_name": name,
         }
+        self.protocol_features = host_features & self.supported_features
         self.hello_count += 1
         self.expected_host_seq = 1
         self.last_acked_host_seq = 0
@@ -333,12 +340,13 @@ class FakeNativeModem:
         name_raw = self.modem_name.encode("ascii")
         fw_raw = self.fw_version.encode("ascii")
         ack_payload = struct.pack(
-            "<BHHIIHI",
-            1,
+            "<BHHIIIHI",
+            host.PROTOCOL_VERSION,
             self.max_frame,
             self.max_datagram,
             self.clock_hz,
             cap,
+            self.protocol_features,
             self.lease_ms,
             self.ack_timeout_ms,
         )
@@ -744,7 +752,7 @@ class FramingTests(unittest.TestCase):
         with self.assertRaises(host.FrameError):
             host.decode_frame(raw[:5])
         bad_version = bytearray(raw)
-        bad_version[0] = 2
+        bad_version[0] = 1
         crc = host.crc16_x25(bytes(bad_version[:-2]))
         bad_version[-2:] = struct.pack("<H", crc)
         with self.assertRaises(host.FrameError):
@@ -839,30 +847,34 @@ class HostSessionTests(unittest.TestCase):
     def test_handshake_hello_ack_capabilities(self) -> None:
         transport, modem, session, ack = make_session(session_kwargs={"client_name": "test-host"})
         self.assertEqual(modem.hello_count, 1)
-        self.assertEqual(modem.hello_fields["proto_min"], 1)
-        self.assertEqual(modem.hello_fields["proto_max"], 1)
+        self.assertEqual(modem.hello_fields["proto_min"], 2)
+        self.assertEqual(modem.hello_fields["proto_max"], 2)
         self.assertGreaterEqual(modem.hello_fields["host_max_frame"], 600)
         self.assertEqual(modem.hello_fields["host_max_frame"], 640)
         self.assertEqual(modem.hello_fields["client_name"], "test-host")
-        self.assertEqual(ack.selected_version, 1)
+        self.assertEqual(ack.selected_version, 2)
         self.assertEqual(ack.modem_max_frame, 640)
         self.assertEqual(ack.max_datagram, 512)
         self.assertEqual(ack.clock_hz, 66_000_000)
         self.assertEqual(ack.lease_ms, 5000)
         self.assertEqual(ack.ack_timeout_ms, 400)
         self.assertEqual(ack.modem_name, "N9600A native modem")
-        self.assertEqual(ack.fw_version, "0.2.0")
+        self.assertEqual(ack.fw_version, "0.4.0")
         self.assertEqual(session.lease_ms, 5000)
         caps = ack.capabilities
         for name in ("exact_transmitted", "cancel", "channel_busy", "congestion",
-                     "occupancy", "expedited_first_slot", "closed", "metadata"):
+                     "occupancy", "expedited_first_slot"):
             self.assertTrue(getattr(caps, name), name)
         for name in ("adaptive", "receiving_bracket", "reply_wait", "path_report",
                      "burst_not_decoded", "sender_address", "quality"):
             self.assertFalse(getattr(caps, name), name)
         self.assertEqual(set(caps.names()), {
             "exact_transmitted", "cancel", "channel_busy", "congestion",
-            "occupancy", "expedited_first_slot", "closed", "metadata",
+            "occupancy", "expedited_first_slot",
+        })
+        self.assertEqual(ack.protocol_features.raw, 0x7)
+        self.assertEqual(set(ack.protocol_features.names()), {
+            "metadata", "management_config", "profile_extensions",
         })
 
     def test_metadata_tlv_parsing(self) -> None:
@@ -944,6 +956,85 @@ class HostSessionTests(unittest.TestCase):
         self.assertGreater(pong.modem_tick, 1000)
         queued = session.drain_events()
         self.assertTrue(any(isinstance(e, host.Pong) for e in queued))
+
+    def test_reconnect_synthesizes_link_closed_outcomes_and_closed(self) -> None:
+        transport, modem, session, ack = make_session()
+        modem.auto_transmit = False
+        events = []
+        session.subscribe(events.append)
+        session.set_identity("M0LTE", timeout=0.5)
+        me = host.LinkAddress.from_ascii("M0LTE")
+        bob = host.LinkAddress.from_ascii("G9XYZ")
+        self.assertEqual(
+            session.send(b"one", bob, me, tag=0x11, timeout=0.5).result, 0)
+        self.assertEqual(
+            session.send(b"two", bob, me, tag=0x12, timeout=0.5).result, 0)
+        events.clear()
+        session.handshake(timeout=0.5)
+        drops = [e for e in events if isinstance(e, host.Dropped)]
+        self.assertEqual([(d.tag, d.reason) for d in drops],
+                         [(0x11, 3), (0x12, 3)])
+        closed_idx = events.index(host.Closed())
+        self.assertLess(max(i for i, e in enumerate(events)
+                            if isinstance(e, host.Dropped)), closed_idx)
+        self.assertIsInstance(events[-1], host.HelloAck)
+        self.assertFalse(session.closed)
+        self.assertEqual(session._outstanding, {})
+
+    def test_enter_bootloader_synthesizes_outcomes_and_closed(self) -> None:
+        transport, modem, session, ack = make_session()
+        modem.auto_transmit = False
+        events = []
+        session.subscribe(events.append)
+        session.set_identity("M0LTE", timeout=0.5)
+        me = host.LinkAddress.from_ascii("M0LTE")
+        bob = host.LinkAddress.from_ascii("G9XYZ")
+        session.send(b"one", bob, me, tag=0x31, timeout=0.5)
+        events.clear()
+        leftover = session.enter_bootloader(timeout=0.5)
+        self.assertEqual(leftover, b"K")
+        self.assertEqual([(e.tag, e.reason) for e in events
+                          if isinstance(e, host.Dropped)], [(0x31, 3)])
+        self.assertEqual(events.count(host.Closed()), 1)
+        session.disconnect()
+        self.assertEqual(events.count(host.Closed()), 1)
+
+    def test_feature_negotiation_gates_extensions(self) -> None:
+        transport, modem, session, ack = make_session(
+            session_kwargs={"host_features": host.FEAT_METADATA})
+        self.assertEqual(ack.protocol_features.raw, host.FEAT_METADATA)
+        self.assertEqual(len(session.meta_get(timeout=0.5).items), 19)
+        with self.assertRaises(RuntimeError):
+            session.set_config(tail_ms=20, timeout=0.5)
+        with self.assertRaises(RuntimeError):
+            session.enter_bootloader(timeout=0.5)
+        modem.supported_features = (host.FEAT_METADATA |
+                                    host.FEAT_MANAGEMENT_CONFIG)
+        session.host_features = (host.FEAT_METADATA |
+                                 host.FEAT_MANAGEMENT_CONFIG)
+        ack2 = session.handshake(timeout=0.5)
+        self.assertEqual(ack2.protocol_features.raw,
+                         host.FEAT_METADATA | host.FEAT_MANAGEMENT_CONFIG)
+        self.assertEqual(session.set_config(tail_ms=20, timeout=0.5).result, 0)
+        with self.assertRaises(RuntimeError):
+            session.enter_bootloader(timeout=0.5)
+
+    def test_disconnect_synthesizes_link_closed_and_closed_once(self) -> None:
+        transport, modem, session, ack = make_session()
+        modem.auto_transmit = False
+        events = []
+        session.subscribe(events.append)
+        session.set_identity("M0LTE", timeout=0.5)
+        me = host.LinkAddress.from_ascii("M0LTE")
+        bob = host.LinkAddress.from_ascii("G9XYZ")
+        session.send(b"one", bob, me, tag=0x21, timeout=0.5)
+        events.clear()
+        session.disconnect()
+        self.assertEqual([e.tag for e in events if isinstance(e, host.Dropped)],
+                         [0x21])
+        self.assertEqual(events.count(host.Closed()), 1)
+        session.disconnect()
+        self.assertEqual(events.count(host.Closed()), 1)
 
     def test_set_config_updates_timing_and_validation(self) -> None:
         transport, modem, session, ack = make_session()
@@ -1290,7 +1381,7 @@ class HostSessionTests(unittest.TestCase):
             session.set_identity("M0LTE", timeout=0.2)
 
         ack2 = session.handshake(timeout=0.5)
-        self.assertEqual(ack2.selected_version, 1)
+        self.assertEqual(ack2.selected_version, 2)
         self.assertEqual(modem.hello_count, 2)
         self.assertFalse(session.closed)
         self.assertTrue(session.handshaken)

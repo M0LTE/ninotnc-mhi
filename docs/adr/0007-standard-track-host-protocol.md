@@ -1,8 +1,9 @@
 # ADR 0007: Standard-track host wire protocol to replace KISS
 
 - Date: 2026-12-20
-- Status: Proposed (standard-track direction; firmware v0.2.0/v0.3.0
-  remain an experimental NinoTNC profile, not a standard)
+- Status: Accepted (direction); standard-track draft version 2 is
+  implemented by firmware v0.4.0 and the Python host tools as an
+  experimental NinoTNC profile, not yet a published standard.
 
 ## Context
 
@@ -105,11 +106,11 @@ The standard-track protocol is split into independent layers:
 - Define security expectations per transport; configuration and
   bootloader entry over non-local transports need authorization.
 - Until these steps complete, the protocol remains experimental and the
-  existing NinoTNC v1 implementation is a profile, not a standard.
+  existing NinoTNC v2 implementation is a profile, not a standard.
 
 ## Open decisions before a standard version 1 freeze
 
-- Framing and error detection: COBS + CRC-16 is the v1 baseline; compare
+- Framing and error detection: COBS + CRC-16 is the v2 baseline; compare
   against CRC-32 and other framing options and choose with measured
   false-accept and overhead analysis.
 - Size negotiation and flow control: replace fixed 640-byte frames,
@@ -125,10 +126,12 @@ The standard-track protocol is split into independent layers:
 ## Consequences
 
 - `docs/host-wire-format.md` documents both the standard-track target
-  requirements and the implemented experimental v1 baseline.
+  requirements and the implemented version 2 baseline.
 - NinoTNC-specific wire details move to `docs/ninotnc-profile.md`.
-- The existing firmware and tools keep working as an experimental
-  profile; fixing the protocol-byte and silent-reset gaps and separating
-  feature negotiation are required before claiming standard compliance.
+- Firmware v0.4.0 and the Python tools implement protocol version 2 with
+  separate capabilities/features, payload/protocol-byte carriage and
+  host-adapter lifetime reconciliation; final framing, flow control,
+  error responses, registries and authentication remain open before
+  standard compliance can be claimed.
 - ADR 0006's OFDM-FM subset uses a payload-agnostic host mode boundary
   built on this direction.

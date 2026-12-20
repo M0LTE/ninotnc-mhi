@@ -1,7 +1,7 @@
 # Reduced OFDM-FM subset: implementation plan
 
 Status: proposed research plan, companion to ADR 0006 and ADR 0004. No
-OFDM code is part of the delivered v0.2.0/v0.3.0 images. This is a
+OFDM code is part of the delivered v0.4.0 images. This is a
 single-mode spike, separate from the mule and NinoTNC modes 5/9.
 
 ## Goal
@@ -34,10 +34,11 @@ The host-facing interface is the Packet.ModemHost model, not AX.25:
   AX.25 FCS.
 - The protocol byte (`LinkProtocol`) is carried unchanged from host to
   mode and from received burst to host; the modem does not filter or
-  interpret it. The current v0.2.0/v0.3.0 plain-profile prototype ignores
-  `protocol` on TX and reports 0 on RX, which must be corrected in the
-  host protocol before OFDM work (the legacy mule/modes 5 and 9 remain
-  stock-compatible AX.25-shaped mode profiles at the mode layer).
+  interpret it. Version 2 of the host protocol implements this carriage;
+  the stock-compatible mule/mode 5/9 profiles wrap non-zero protocols in a
+  2-byte profile header because their air formats are AX.25-shaped. An
+  OFDM-FM mode should carry protocol natively inside its own framing
+  instead of using that wrapper.
 - Link addresses remain opaque 1..32 byte values with the contract CRC-32
   key fallback. OFDM station/adaptation identifiers belong inside the
   OFDM mode layer or metadata, not in an AX.25 parser.
@@ -215,9 +216,9 @@ Only after fixed-format TX/RX is proven:
 - Correlation/timing: no multi-pass tracked receiver or large ring; use
   the format's preamble/training for timing and frequency estimates and
   accept reduced sensitivity/fading performance for the first spike.
-- Host protocol: the prototype protocol currently does not carry
-  `protocol` correctly; fix that and keep the mode interface free of
-  AX.25 coupling before OFDM image work.
+- Host protocol: version 2 now carries `protocol` (with a stock-profile
+  wrapper for non-zero protocols); OFDM work must still keep its mode
+  interface free of AX.25 coupling and carry protocol natively.
 - Bench: requires a sound card or second audio path and M0LTE.OfdmFm
   reference software; RF effects and radio ALC/splatter still need a
   radio and spectrum measurement.

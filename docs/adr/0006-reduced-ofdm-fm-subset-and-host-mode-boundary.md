@@ -1,8 +1,8 @@
 # ADR 0006: Reduced OFDM-FM subset and host mode boundary
 
 - Date: 2026-12-20
-- Status: Proposed (research spike; separate from the delivered v0.2.0
-  mule and v0.3.0 mode 5/9 images)
+- Status: Proposed (research spike; separate from the delivered v0.2.0 to v0.4.0
+  mule and mode 5/9 images)
 
 ## Context
 
@@ -15,7 +15,7 @@ a 16.4 s receive ring, a multi-pass tracked receiver and per-neighbour
 adaptation.
 
 A reduced compatible subset may still be feasible. The host protocol is
-also still a proposed prototype and the existing v0.2.0/v0.3.0 profiles
+also a standard-track draft and the existing v0.4.0 profiles
 are deliberately stock-compatible NinoTNC modes whose over-the-air
 payloads are AX.25-shaped (AX.25 HDLC for the mule, IL2P+CRC carrying a
 whole AX.25 frame for modes 5 and 9). That compatibility must not make
@@ -61,10 +61,12 @@ The legacy NinoTNC mode profiles remain stock-compatible exceptions at
 the mode layer: the mule wraps host datagrams as AX.25 HDLC, and mode
 5/9 carry AX.25 frames inside IL2P+CRC because that is how stock NinoTNC
 modes 5/9 work. That is a property of those mode profiles, not of the
-host interface. The current prototype's plain-profile `SEND` ignores the
-protocol byte and reports 0 on RX; the OFDM-FM mode must carry it
-correctly and the host protocol should be tightened before OFDM
-integration.
+host interface. At the time of this decision the prototype's
+plain-profile `SEND` ignored the protocol byte and reported 0 on RX; the
+host protocol was subsequently tightened to version 2, which carries the
+protocol byte end to end (with a stock-profile wrapper for non-zero
+protocols). The OFDM-FM mode must carry it natively and stay free of
+AX.25 coupling.
 
 ### 3. Audio time base and timing
 
@@ -97,4 +99,4 @@ risk list.
 - Validation needs M0LTE.OfdmFm vectors/WAV decoding, frequency/timing
   offset and noise sweeps, a measured RAM/CPU budget, and eventually a
   sound card or radio for closed-loop audio. None of the OFDM-FM work is
-  required for the v0.2.0/v0.3.0 features already delivered.
+  required for the features already delivered.

@@ -118,9 +118,9 @@ RB0 low releases PTT.
 
 Two single-mode image families exercise the same board hardware:
 
-- v0.2.0 mule: 1200 baud Bell 202 AFSK AX.25 with HDLC framing, 48
+- v0.4.0 mule: 1200 baud Bell 202 AFSK AX.25 with HDLC framing, 48
   samples per bit at the 57.6 kHz ADC/PWM rate.
-- v0.3.0 mode 5 and mode 9: fixed-point QPSK with IL2P+CRC framing at
+- v0.4.0 mode 5 and mode 9: fixed-point QPSK with IL2P+CRC framing at
   1800 and 300 baud respectively, using the same PWM TX filter and ADC RX
   path.
 

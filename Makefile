@@ -16,18 +16,18 @@ APP_ELF := $(BUILD_DIR)/app.elf
 APP_HEX := $(BUILD_DIR)/app.hex
 BOOT_BIN := bootloader/bootloader_256gp_v3.44.bin
 
-# MODE=mule (default v0.2.0 1200 AFSK), mode5 or mode9 (v0.3.0 single-mode
+# MODE=mule (default v0.4.0 1200 AFSK), mode5 or mode9 (v0.4.0 single-mode
 # QPSK + IL2P+CRC images). Switch modes with a clean or let the stamp rebuild.
 MODE ?= mule
 ifeq ($(MODE),mule)
 APP_MODE_DEF := 0
-FW_HEX := $(BUILD_DIR)/N9600A-native-v0.2.0.hex
+FW_HEX := $(BUILD_DIR)/N9600A-native-v0.4.0.hex
 else ifeq ($(MODE),mode5)
 APP_MODE_DEF := 5
-FW_HEX := $(BUILD_DIR)/N9600A-mode5-v0.3.0.hex
+FW_HEX := $(BUILD_DIR)/N9600A-mode5-v0.4.0.hex
 else ifeq ($(MODE),mode9)
 APP_MODE_DEF := 9
-FW_HEX := $(BUILD_DIR)/N9600A-mode9-v0.3.0.hex
+FW_HEX := $(BUILD_DIR)/N9600A-mode9-v0.4.0.hex
 else
 $(error MODE must be mule, mode5 or mode9)
 endif
@@ -35,6 +35,7 @@ MODE_STAMP := $(BUILD_DIR)/.mode-$(MODE)
 
 CFLAGS_XC16 := -mcpu=33EP256GP502 -O2 -mlarge-code -Wall -Wextra \
 	-DAPP_MODE=$(APP_MODE_DEF) -Ifirmware/src \
+	$(if $(filter-out 0,$(APP_MODE_DEF)),-DIL2P_MAX_FRAME_BYTES=514) \
 	-Wl,--script=firmware/linker/p33EP256GP502_app.gld \
 	-Wl,--defsym=_stock_bootloader=0x29400 \
 	-Wl,-Map=$(BUILD_DIR)/app.map

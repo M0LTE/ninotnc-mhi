@@ -1,7 +1,7 @@
 # Validation and bench evidence
 
 This records the test coverage and measured results for the firmware, the
-prototype native host protocol, the fixed-point QPSK engines and the
+version 2 standard-track draft host protocol, the fixed-point QPSK engines and the
 single-mode images. Technical details are in `docs/design.md`,
 `docs/mode-5-9.md` and `docs/host-wire-format.md`.
 
@@ -18,9 +18,10 @@ single-mode images. Technical details are in `docs/design.md`,
 - `make image-test`: `tools/verify_image.py`, `tests/test_image.py` (13
   checks on the built hex, bootloader bytes, signature line, config words
   and prebuilt sync) and `tests/test_tools.py` (7 checks).
-- `make python-test`: `tests/test_ninotnc_host.py` (34 checks covering
-  framing, host session reliability, events, metadata, config, flasher
-  and bootloader protocol against in-process fakes).
+- `make python-test`: `tests/test_ninotnc_host.py` (38 checks covering
+  version 2 framing, feature negotiation, host session reliability,
+  lifetime synthesis, events, metadata, config, flasher and bootloader
+  protocol against in-process fakes).
 
 `make qpsk-rx-oracle` runs the fixed-point receiver against WAV fixtures
 from a pdn-soundmodem `samples` directory (see below).
@@ -125,90 +126,98 @@ Final prebuilt images (byte-identical to the `make` outputs):
 
 | Image | Hex lines | Application bytes | SHA-256 |
 |---|---:|---:|---|
-| `prebuilt/N9600A-native-v0.2.0.hex` | 2354 | 23256 | `0aca41d1690d7e0b7bf8ecef675f98e6303b36d375fe2e61e3b91d649cdc1973` |
-| `prebuilt/N9600A-mode5-v0.3.0.hex` | 5739 | 77400 | `e68feae64cd68cacd2299198d26391cdaf1946af365cc6f1f2649df6d6ec47ac` |
-| `prebuilt/N9600A-mode9-v0.3.0.hex` | 5737 | 77380 | `5f5eae71029a305afd5a2a9b20eb2037c157e59c58f85d48b98fc0b3851ee3da` |
+| `prebuilt/N9600A-native-v0.4.0.hex` | 2383 | 23720 | `158e1ed9bfc1b1687b273cabe509fdf2709d0a354b151e9b594b4fc64aaa2f95` |
+| `prebuilt/N9600A-mode5-v0.4.0.hex` | 5762 | 77776 | `3ebf344a93283a025b5e0b7a2ae0781f0f82fd0c28bb37528817080d3833602d` |
+| `prebuilt/N9600A-mode9-v0.4.0.hex` | 5761 | 77756 | `7471a37b24a5b03c31ada56be6285eb78f099353aca4ba6cd27909980835e49d` |
 
 ### Flashing
 
-- Stock firmware to v0.2.0: `ninotnc_flash.py --legacy` (drain, GETALL
-  flush, `C0 0D 37 C0`, bootloader `K`, `V` -> `d`, line transfer)
+- Stock firmware to custom v0.2.0: `ninotnc_flash.py --legacy` (drain,
+  GETALL flush, `C0 0D 37 C0`, bootloader `K`, `V` -> `d`, line transfer)
   succeeded.
 - Native `ENTER_BOOTLOADER` reflash and legacy `C0 0D 37 C0` recovery
-  reflash were both verified from running custom firmware, using the
-  stock bootloader protocol (`V` -> `d` for 256GP).
+  reflash were verified from running custom firmware, using the stock
+  bootloader protocol (`V` -> `d` for 256GP).
 - On several native entries the bootloader ready `K` was not seen by the
-  host. The flasher now falls back to probing with `V`; a real bootloader
-  answered `d` and the transfer completed. The fallback has a regression
-  test in `tests/test_ninotnc_host.py`.
+  host. The flasher falls back to probing `V`; a real bootloader answered
+  `d` and the transfer completed. The fallback has a regression test in
+  `tests/test_ninotnc_host.py`.
+- v0.4.0 migration: an earlier mode 9 v0.4.0 build was flashed from the
+  earlier v0.3.0 v1-protocol firmware with `--legacy` because the v2 host
+  tools do not handshake with v1 firmware; a native v2
+  `ENTER_BOOTLOADER` reflash of that v0.4.0 image then succeeded
+  (bootloader `d`). The final mode 9 v0.4.0 image (5761 lines) was then
+  natively reflashed from the earlier v0.4.0 build. Users updating from
+  v0.2.0/v0.3.0 must use `--legacy` or stock `flashtnc.py` once.
 - Restoring stock v3.44 end to end was not run on hardware. The upstream
   stock hex is available from the flashtnc repository and the stock
   bootloader's `V` reply was verified.
 
-### Mule protocol and transmit checks
+### Earlier bring-up checks (v0.2.0 mule, v0.3.0 mode 5/9)
 
-On the v0.2.0 mule image:
-
-- Native `info` returned firmware 0.2.0, clock 57604 Hz and capabilities
-  `0x0000670e` (ExactTransmitted, Cancel, ChannelBusy, Congestion,
-  Occupancy, ExpeditedFirstSlot, Closed, Metadata); `status` returned 19
-  metadata items.
-- `send-hello` transmitted the 27-byte AX.25 UI frame and reported
-  `TRANSMITTED ... format=6 rate_bps=1200 airtime_ticks=18048`
-  (376 HDLC bits * 48 samples = 0.3133 s audio, excluding the 300 ms
-  key-up lead and 20 ms tail).
-- `tools/bench_exercise.py` passed: identity Accepted/Different, empty
-  snapshot, one Configured link state for Bob (rate 1200, format 6, room
-  512), key-only send carried Bob's address, Everyone excluded from
-  snapshot, 513-byte frame TooLarge, 512-byte frame transmit, four-slot
-  queue fill and QueueFull, congestion writable false, cancel by tag and
-  address with `DROPPED(Cancelled)`, snapshot first-sent order, close
-  dropping remaining queue items with `LinkClosed`, `CLOSED` last, no
-  events after Closed, and exactly one outcome per accepted datagram.
+- v0.2.0 mule protocol checks: `info`/`status` capabilities `0x0000670e`,
+  19 metadata items, `send-hello` format 6 / rate 1200 /
+  `airtime_ticks=18048`; `tools/bench_exercise.py` passed identity
+  Accepted/Different, snapshot, LinkState Bob (1200/6/512 Configured),
+  key-only/Everyone addresses, TooLarge 513, 512-byte transmit, queue
+  fill and QueueFull, congestion false, cancel tag/address, close
+  ordering and one-outcome invariant. Those v0.2.0 capabilities included
+  the old local extension bits 13/14 superseded in v0.4.0.
+- v0.3.0 mode 5 and mode 9 images were flashed and verified for metadata
+  (22 items including RX offset and timing settings), mode 9 hello
+  airtime 55873 ticks at the 50 ms default preamble, 100 ms preamble
+  giving 60 bits and 58561 ticks, 512-byte mode 9 frame 467137 ticks at
+  the earlier 300 ms preamble (8.11 s airtime; 8.24 s wall-clock wait
+  with heartbeat alive), key-up 0 -> 100 ms adding about 98 ms before
+  `TRANSMITTED`, tail 20 -> 250 ms moving `CHANNEL_BUSY(false)` from
+  about 95 ms to 245 ms, and idle monitor showing no false channel-busy
+  edges after the DCD/energy split. Mode 5 default 50 ms hello airtime
+  was model-derived as 11681 ticks.
 - The AFSK audio waveform and receive path were verified in host
-  simulation (1047 checks; `make direwolf-test` also decodes the generated
+  simulation (1047 checks; `make direwolf-test` decodes the generated
   AFSK hello WAV), not captured on the hardware bench.
 
-### Mode 5 and mode 9 image checks
+### v0.4.0 standard-track protocol checks
 
-- Both mode 5 and mode 9 v0.3.0 images were flashed on the board. The
-  mode 9 image reported mode name `600 QPSK IL2P+CRC (NinoTNC mode 9)`,
-  `QPSK 300 Bd`, `IL2P+CRC`, bit rate 600, symbol rate 300, carrier
-  1500 Hz, occupied bandwidth 500 Hz, mode number 9. The mode 5 image
-  reported the matching mode 5 values (3600 bit/s, 1800 baud, 1650 Hz,
-  3000 Hz, mode 5). Final mode 5/9 images report 22 metadata items
-  including 0x0300..0x0303 and 0x0200 (the mule reports 19; earlier
-  pre-config PSK test images reported 18).
-- Mode 9 `send-hello` with the 50 ms default preamble reported
-  `format=9 rate_bps=600 airtime_ticks=55873` (276 symbols + 15 tail
-  symbols, * 192 + 1). With a 100 ms preamble, `tx_preamble_bits` rose
-  from 32 to 60 and hello airtime was 58561 ticks.
-- A mode 9 512-byte datagram transmitted at the earlier 300 ms preamble
-  default reported `airtime_ticks=467137` (8.11 s airtime at 57604 Hz;
-  8.24 s wall-clock wait for delivery); the host heartbeat ran throughout
-  and the main loop stayed responsive while the Timer3 TX ISR generated
-  samples.
-- TX timing configuration on the mode 9 image: `config` readback at
-  defaults gave key-up 0 ms, preamble 50 ms, tail 20 ms, effective
-  preamble bits 32. `config --preamble-ms 100 --keyup-ms 100 --tail-ms
-  250` returned `Accepted`, persisted across a new host session, and
-  metadata reported the new values. A timing probe measured key-up
-  0 -> 100 ms moving `TRANSMITTED` from about 1.023 s to 1.121 s after
-  send acceptance (about +98 ms), and tail 20 -> 250 ms moving
-  `CHANNEL_BUSY(false)` from about 95 ms to 245 ms after `TRANSMITTED`.
-  Settings were restored to defaults.
-- Idle monitoring after the DCD/energy split and pulse deadline fix showed
-  no false `CHANNEL_BUSY` events, one occupancy report (idle `unreadable`
-  about 1.3% from bench noise), and no session loss.
-- Mode 5's default 50 ms hello airtime is 11681 ticks by the same model;
-  the mode 5 default-preamble build was not separately re-timed on
-  hardware after the timing defaults changed.
+On the mode 9 v0.4.0 image on `pi@radio3`:
+
+- `info` returned protocol 2, firmware 0.4.0, max frame 640, max
+  datagram 512, clock 57604 Hz, capabilities `0x0000070e`
+  (ExactTransmitted, Cancel, ChannelBusy, Congestion, Occupancy,
+  ExpeditedFirstSlot) and protocol features `0x00000007` (metadata,
+  management_config, profile_extensions).
+- `status` returned 22 metadata items including `0x0200 rx_freq_offset`
+  and `0x0300..0x0303` timing settings; `send-hello` returned
+  `TRANSMITTED ... format=9 rate_bps=600 airtime_ticks=55873`.
+- A custom protocol byte `0xCC` frame was accepted and transmitted
+  (`TRANSMITTED ... burst=3 ... airtime_ticks=58945` for a 29-byte AX.25
+  frame plus the 2-byte profile wrapper; 292 symbols + 15 tail symbols,
+  * 192 + 1). The wrapped over-air frame was not decoded on hardware
+  because no receiver/loopback is attached; host tests cover layout and
+  the firmware compiles the wrap/unwrap path.
+- Lifetime/reconnect check: after accepting a 0xCC send (tag 0x55)
+  without waiting for its outcome, a second `handshake()` emitted
+  synthetic `DROPPED(LinkClosed)` for 0x55 and `CLOSED`, then completed
+  protocol 2 `HELLO`/`HELLO_ACK`; a fresh send, `config` (management
+  feature) and `close_session` (closed event observed) all worked.
+- The final mode 9 v0.4.0 image (5761 lines, SHA-256 above) was
+  natively reflashed and re-verified: `info` and `status` gave the same
+  protocol/capability/feature/metadata values, `send-hello` gave
+  `airtime_ticks=55873`, the 0xCC protocol-byte send/reconnect/close
+  check passed again, and `tools/bench_exercise.py` passed the address,
+  snapshot, TooLarge/QueueFull, congestion, cancel and close ordering
+  checks with the accepted-datagram outcome invariant satisfied.
+- v0.4.0 mode 5 and mule images were built and host-tested but not
+  separately re-flashed on hardware; the shared host layer changes are
+  identical and mode 9 hardware exercised them.
 
 ### Not yet verified on hardware
 
 - Receive audio path and over-the-air AFSK or QPSK decode: no sound card
   or radio is attached to the bench board. RX validation is host-only
   until a closed loop is wired.
+- Reconciliation of non-zero protocol wrapper decode over the air and
+  end-to-end between two v0.4.0 boards.
 - Stock NinoTNC v3.44 interoperability in either direction.
 - Restoring stock firmware end to end.
 - PTT electrical timing, PWM spectrum, Bessel filter response, 8-bit PWM

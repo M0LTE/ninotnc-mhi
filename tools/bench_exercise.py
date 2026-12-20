@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live bench exercise for the v0.2.0 native host protocol.
+"""Live bench exercise for the v0.4.0 native host protocol.
 
 Usage:
     python3 tools/bench_exercise.py /dev/ttyACM0 [--baud 57600]

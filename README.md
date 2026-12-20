@@ -4,15 +4,15 @@ Custom firmware for the **NinoTNC N9600A4r2** (Microchip
 dsPIC33EP256GP502) that keeps the stock bootloader intact while replacing
 the host interface and modem application.
 
-- **v0.2.0 mule**: a 1200 baud Bell 202 AFSK AX.25 plain-profile modem
-  behind the proposed native binary host protocol.
-- **v0.3.0 mode 5 and mode 9**: single-mode NinoTNC **mode 5**
+- **v0.4.0 mule**: a 1200 baud Bell 202 AFSK AX.25 plain-profile modem
+  behind the version 2 standard-track draft native binary host protocol.
+- **v0.4.0 mode 5 and mode 9**: single-mode NinoTNC **mode 5**
   (3600 bit/s QPSK for FM) and **mode 9** (600 bit/s QPSK for 40 m NVIS
   SSB inside a 500 Hz chunk), both IL2P+CRC with fixed-point QPSK
   transmit and receive.
 
-KISS is not part of the host API. The native wire format is an
-**experimental v1 baseline and a standard-track draft, not yet a
+KISS is not part of the host API. The native wire format is a
+**version 2 standard-track draft implementation, not yet a published
 standard**; its current definition is in
 [docs/host-wire-format.md](docs/host-wire-format.md), with NinoTNC device
 details in [docs/ninotnc-profile.md](docs/ninotnc-profile.md) and
@@ -33,23 +33,34 @@ Pin map, signal paths and bootloader details are in
 | Item | Result |
 |---|---|
 | Schematic pin/peripheral analysis | done, cross-checked against stock v3.44 PPS and GPIO setup |
-| Firmware builds with XC16 v2.10 | yes, -O2; mule 23256 bytes application, mode 5/9 about 77.4 KB including QPSK tables |
+| Firmware builds with XC16 v2.10 | yes, -O2; mule 23720 bytes application, mode 5/9 about 77.8 KB including QPSK tables |
 | Host tests (`make host-test`) | 1047 AFSK/modem checks, wire codec tests, 5336 IL2P checks, 138623 QPSK TX checks, 614 QPSK RX checks pass |
 | pdn-soundmodem QPSK oracle | mode 9/5 TX WAVs decode with IL2P+CRC; mode 9 99% OBW 351.6 Hz, mode 5 1.87 to 1.97 kHz; RX decodes pdn 10/10, QtSoundModem 10/10, stock NinoTNC 6/6 and 3/3, demo 1/1; off-air beacon XFAIL |
-| Flashable images | mule v0.2.0 (2354 hex lines) and mode 5/9 v0.3.0 (5739/5737 lines); prebuilt copies in `prebuilt/` |
+| Flashable images | mule v0.4.0 (2383 hex lines) and mode 5/9 v0.4.0 (5762/5761 lines); prebuilt copies in `prebuilt/` |
 | Bootloader checks | exact `flashtnc.py` 256GP signature line, stock bootloader bytes, config words, reset/vector checks pass |
-| Host library and flasher | `tools/ninotnc_host.py`, `tools/ninotnc_flash.py`; 34 host/flasher tests pass |
-| Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; mule protocol suite, mode 5/9 metadata and transmit timing, TX timing config, native and legacy reflash verified; hardware audio RX/loopback, stock interoperability and stock restore still pending; see [docs/validation.md](docs/validation.md) |
+| Host library and flasher | `tools/ninotnc_host.py`, `tools/ninotnc_flash.py`; 38 host/flasher tests pass |
+| Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; v0.4.0 mode 9 verified for protocol 2 handshake/features/capabilities, metadata, transmit timing, TX config, protocol-byte send, close and native/legacy reflash; earlier mule/mode 5 checks recorded in validation; hardware audio RX/loopback, stock interoperability and stock restore still pending; see [docs/validation.md](docs/validation.md) |
 
 ## What it does
 
-- **Host (prototype native protocol)**: 57600 8N1 over the MCP2221A
+- **Host (version 2 standard-track draft)**: 57600 8N1 over the MCP2221A
   USB-UART, `0x00` + COBS + `0x00` framing, CRC-16/X.25, versioned
   messages, stop-and-wait reliable sequences with ACKs and 400 ms
-  retransmit, PING/PONG heartbeat and 5 s lease. Requests cover identity,
-  send, cancel, snapshot, metadata, TX timing config, close and bootloader
-  entry; events cover transmitted, dropped, received, link state, channel
-  busy, congestion, occupancy and closed.
+  retransmit, PING/PONG heartbeat and 5 s lease. `HELLO`/`HELLO_ACK`
+  negotiate contract capabilities (mask `0x070e`) separately from
+  protocol features (`0x07`: metadata, management/config, profile
+  extensions). Requests cover identity, send, cancel, snapshot, metadata,
+  TX timing config, close and bootloader entry; events cover transmitted,
+  dropped, received, link state, channel busy, congestion, occupancy and
+  closed. Host adapters convert reconnect/disconnect with pending work
+  into `Dropped(LinkClosed)` outcomes followed by `Closed`.
+- **Payload neutrality**: host datagrams are opaque and the protocol byte
+  is carried unchanged. In the NinoTNC stock-compatible mode profiles,
+  protocol 0 (`Ax25Frame`) uses the stock AX.25-shaped payload; non-zero
+  protocols use a `<0xFF><protocol><datagram>` profile encapsulation on
+  air (first byte 0xFF cannot begin an AX.25 address) and are unwrapped on
+  receive. Future modes such as OFDM-FM should carry protocol natively
+  rather than using this profile wrapper.
 - **Mule over the air**: AX.25 frames in HDLC with CRC-16/X.25 FCS, Bell
   202 AFSK at 1200 baud, 48 samples per bit, 16 opening flags, 300 ms
   default key-up lead and 20 ms default PTT tail.
@@ -72,9 +83,9 @@ Pin map, signal paths and bootloader details are in
 - **Metadata**: firmware name/version, board/MCU, mode details, DIP switch
   nibble, PTT state, uptime, RX carrier offset (mode 5/9) and TX timing
   settings.
-- **Prebuilt**: `prebuilt/N9600A-native-v0.2.0.hex`,
-  `prebuilt/N9600A-mode5-v0.3.0.hex` and
-  `prebuilt/N9600A-mode9-v0.3.0.hex` are byte-identical to their `make`
+- **Prebuilt**: `prebuilt/N9600A-native-v0.4.0.hex`,
+  `prebuilt/N9600A-mode5-v0.4.0.hex` and
+  `prebuilt/N9600A-mode9-v0.4.0.hex` are byte-identical to their `make`
   outputs; `prebuilt/hello-world.wav` is a decodable 1200 baud AFSK
   recording generated from the same modem code.
 
@@ -93,7 +104,7 @@ firmware build (on the reference machine at
 Python standard library (termios fallback when pyserial is absent).
 
 ```sh
-make XC16_BIN=/opt/microchip/xc16/v2.10/bin firmware   # mule v0.2.0
+make XC16_BIN=/opt/microchip/xc16/v2.10/bin firmware   # mule v0.4.0
 make test
 make wav direwolf-test   # optional Dire Wolf atest decode of AFSK hello WAV
 make qpsk-wav            # mode 9/5 WAV samples at 50 ms default preamble
@@ -107,8 +118,8 @@ make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode9 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode5 firmware
 ```
 
-They produce `firmware/build/N9600A-mode9-v0.3.0.hex` and
-`firmware/build/N9600A-mode5-v0.3.0.hex` with the stock bootloader
+They produce `firmware/build/N9600A-mode9-v0.4.0.hex` and
+`firmware/build/N9600A-mode5-v0.4.0.hex` with the stock bootloader
 overlay and native host protocol. QPSK TX and RX are integrated and host-validated; hardware
 audio RX and closed-loop interoperability await a sound card or radio.
 Mode 9/5 default TX timing is 0 ms key-up, 50 ms preamble and 20 ms
@@ -120,13 +131,13 @@ From stock firmware, enter the bootloader with the legacy path (or stock
 `flashtnc.py`):
 
 ```sh
-python3 tools/ninotnc_flash.py prebuilt/N9600A-native-v0.2.0.hex /dev/ttyACM0 --legacy
+python3 tools/ninotnc_flash.py prebuilt/N9600A-native-v0.4.0.hex /dev/ttyACM0 --legacy
 ```
 
 Once custom firmware is running, the native path is the default:
 
 ```sh
-python3 tools/ninotnc_flash.py prebuilt/N9600A-mode9-v0.3.0.hex /dev/ttyACM0
+python3 tools/ninotnc_flash.py prebuilt/N9600A-mode9-v0.4.0.hex /dev/ttyACM0
 ```
 
 The stock updater remains a recovery fallback because the application
@@ -135,7 +146,7 @@ of <https://github.com/ninocarrillo/flashtnc>, for example cloned as
 `flashtnc/` beside this repository):
 
 ```sh
-python3 flashtnc/flashtnc.py prebuilt/N9600A-native-v0.2.0.hex /dev/ttyACM0
+python3 flashtnc/flashtnc.py prebuilt/N9600A-native-v0.4.0.hex /dev/ttyACM0
 ```
 
 ### Host smoke test
@@ -160,8 +171,8 @@ troubleshooting and recovery are in
 | Document | Contents |
 |---|---|
 | [docs/design.md](docs/design.md) | firmware architecture, host layer, mule, mode 5/9 integration, timing and OFDM-FM mapping, bootloader, LEDs, file map |
-| [docs/host-wire-format.md](docs/host-wire-format.md) | standard-track target requirements and exact experimental v1 wire encoding, session, messages, extensions, events, open questions |
-| [docs/ninotnc-profile.md](docs/ninotnc-profile.md) | NinoTNC device profile: metadata/config keys, mode payload profiles, bootloader escape and v1 gaps versus standard target |
+| [docs/host-wire-format.md](docs/host-wire-format.md) | standard-track target requirements and exact version 2 draft wire encoding, session, messages, extensions, events, open questions |
+| [docs/ninotnc-profile.md](docs/ninotnc-profile.md) | NinoTNC device profile: metadata/config keys, protocol wrapper, mode payload profiles, bootloader escape and remaining standard gaps |
 | [docs/mode-5-9.md](docs/mode-5-9.md) | mode 5/9 QPSK waveform, IL2P+CRC framing, fixed-point TX/RX engines and limits |
 | [docs/validation.md](docs/validation.md) | automated test coverage, pdn oracle results, OBW measurements, hardware bench record and unverified items |
 | [docs/hardware.md](docs/hardware.md) | N9600A4r2 schematic analysis, pin map and signal paths |

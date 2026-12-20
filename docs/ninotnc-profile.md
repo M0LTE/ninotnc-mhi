@@ -1,57 +1,67 @@
-# NinoTNC wire profile (experimental v1 implementation)
+# NinoTNC wire profile (version 2 standard-track draft implementation)
 
 This document records the NinoTNC-specific profile and the exact wire
-behaviour implemented by firmware v0.2.0 (mule) and v0.3.0 (mode 5/9)
-and the Python host tools. It is an **experimental device profile**, not
-part of the core standard-track protocol. The generic encoding and
-session rules are in `docs/host-wire-format.md`; the standard-track
+behaviour implemented by firmware v0.4.0 (mule, mode 5 and mode 9) and
+the Python host tools. It is a **device profile implementing the version
+2 standard-track draft**, not a published standard. The generic encoding
+and session rules are in `docs/host-wire-format.md`; the standard-track
 direction is ADR 0007.
 
 ## Device and images
 
 - Board: NinoTNC N9600A4r2, dsPIC33EP256GP502, MCP2221A USB-UART at
   57600 8N1 in the current profile.
-- Firmware v0.2.0 mule: 1200 baud Bell 202 AFSK AX.25, format 6, rate
+- Firmware v0.4.0 mule: 1200 baud Bell 202 AFSK AX.25, format 6, rate
   1200 bit/s.
-- Firmware v0.3.0 mode 5: 3600 bit/s QPSK, 1800 baud, 1650 Hz carrier,
+- Firmware v0.4.0 mode 5: 3600 bit/s QPSK, 1800 baud, 1650 Hz carrier,
   format 5, rate 3600 bit/s.
-- Firmware v0.3.0 mode 9: 600 bit/s QPSK, 300 baud, 1500 Hz carrier,
+- Firmware v0.4.0 mode 9: 600 bit/s QPSK, 300 baud, 1500 Hz carrier,
   format 9, rate 600 bit/s.
 - Mode is fixed at build time; it is not reported in the HELLO handshake.
   It appears in metadata (mode name, rates, format/mode number) and in
   Configured link-state/transmitted values.
-- Host protocol version is 1. The v1 wire format predates the
-  standard-track split in ADR 0007; its quirks are listed under
-  "Divergences from the standard-track target" below.
+- Host protocol version is 2. Contract capabilities are `0x070e`;
+  protocol features are `0x07` (metadata, management/config, profile
+  extensions). NinoTNC-specific details and remaining standard gaps are
+  listed below.
 
 ## Mode payload profiles
 
 The NinoTNC stock-compatible mode layers carry AX.25-shaped payloads,
 but this is a property of these profiles, not of the host interface:
 
-- **Mule (format 6):** a host datagram is a whole AX.25 frame without
-  FCS. The mule appends the 2-byte FCS and sends it in HDLC with flags,
-  bit stuffing and NRZI over Bell 202 AFSK. The receiver validates FCS
-  and reports the frame without FCS. Timing defaults: 300 ms silent
-  key-up lead, 20 ms tail; preamble setting is Unsupported (fixed 16
-  HDLC opening flags and 2 tail flags). Metadata: 19 items.
-- **Mode 5 and mode 9 (formats 5 and 9):** a host datagram is a whole
-  AX.25 frame without FCS; the mode wraps it in IL2P+CRC Type 0 framing
-  with all-zero preamble symbols and the QPSK waveform described in
-  `docs/mode-5-9.md`. RX accepts IL2P Type 0 and Type 1 and reports the
-  reconstructed AX.25 frame without FCS. Timing defaults: 0 ms key-up,
-  50 ms preamble, 20 ms tail. Metadata: 22 items including RX offset
-  and preamble settings.
+- **Protocol 0 (`Ax25Frame`) is stock AX.25-shaped:** for protocol 0 the
+  mule treats the opaque datagram as a whole AX.25 frame without FCS,
+  appends FCS and sends HDLC/flags/bit stuffing/NRZI over Bell 202 AFSK;
+  mode 5/9 wraps it in IL2P+CRC Type 0 with all-zero preamble symbols and
+  QPSK. RX validates FCS (mule) or IL2P (PSK), accepts Type 0/1, and
+  reports the frame/payload with protocol 0.
+- **Non-zero protocol profile encapsulation:** for any `protocol != 0`
+  the host payload is wrapped on air as `0xFF`, protocol byte, opaque
+  datagram and unwrapped by a receiving NinoTNC v0.4.0 profile. The
+  leading `0xFF` cannot begin an AX.25 address field (AX.25 address bytes
+  are even values 0x40..0xBE), so protocol 0 frames remain byte-for-byte
+  stock compatible. Stock peers will not decode non-zero protocol
+  wrappers (they have no host protocol byte); a future mode such as
+  OFDM-FM must carry protocol natively rather than using this wrapper.
+- **Mule timing:** 300 ms silent key-up lead, 20 ms tail; preamble
+  setting Unsupported (fixed 16 HDLC opening flags and 2 tail flags).
+  Metadata: 19 items.
+- **Mode 5/9 timings:** 0 ms key-up, 50 ms preamble, 20 ms tail; metadata
+  22 items including RX offset and preamble settings. Firmware builds
+  IL2P with a 514-byte frame limit to fit the 2-byte wrapper around a
+  512-byte non-zero-protocol datagram; stock protocol 0 frames remain up
+  to 512 bytes.
 
 ## NinoTNC metadata keys
 
-The NinoTNC profile uses keys 0x0001..0x0303 in the v1 generic
+The NinoTNC profile uses keys 0x0001..0x0303 in the v2 generic
 metadata request/response (section 9 of `docs/host-wire-format.md`):
 
 | Key | Type | Images | Meaning |
 |---|---|---|---|
 | 0x0001 | string | all | firmware name (`N9600A native modem`) |
-| 0x0002 | string | all | firmware version (`0.2.0` mule, `0.3.0` mode 5/9) |
+| 0x0002 | string | all | firmware version (`0.4.0`) |
 | 0x0003 | string | all | hardware board (`N9600A4r2`) |
 | 0x0004 | string | all | MCU name (`dsPIC33EP256GP502`) |
 | 0x0005 | u32 | all | Fcy in Hz (66360000) |
@@ -77,11 +87,13 @@ metadata request/response (section 9 of `docs/host-wire-format.md`):
 The mule emits 19 items (0x0301 and 0x0303 are omitted along with
 0x0200/0x0201); mode 5/9 images emit 22. Dynamic values are sampled when
 `META_GET` is answered. `0x0200` reflects the last tracker/seed value
-and can be nonzero on idle noise before any burst.
+and can be nonzero on idle noise before any burst. Metadata is negotiated
+by protocol feature bit 0; the Python host refuses `meta_get` if it was
+not negotiated.
 
 ## NinoTNC TX timing configuration
 
-The v1 `SET_CONFIG` request (section 10 of `docs/host-wire-format.md`)
+The v2 `SET_CONFIG` request (section 10 of `docs/host-wire-format.md`)
 accepts the following profile keys, all 0..2550 ms:
 
 | Key | Meaning | Mule default | Mode 5/9 default |
@@ -90,15 +102,18 @@ accepts the following profile keys, all 0..2550 ms:
 | 0x0301 | NinoTNC PSK all-zero preamble TXDELAY | unsupported | 50 ms |
 | 0x0302 | PTT tail after audio | 20 ms | 20 ms |
 
-For PSK modes `tx_preamble_bits = max(32, floor(tx_preamble_ms * bit_rate / 1000))`
-rounded up to even; mode 5 50 ms gives 180 bits, mode 9 50 ms gives 32
-bits. Values persist across sessions until reboot, apply atomically from
-the next burst and are readable in metadata 0x0300..0x0303. The PSK
-preamble uses the shared 768-byte (6144-bit) TX bit buffer: a full
-512-byte frame (579 IL2P wire bytes plus 24 sync bits) first fails
-packing at 414 ms preamble in mode 5 and 2482 ms in mode 9, and is then
-dropped with `DROPPED(NoLongerFits)` at kickoff even though `SEND` was
-accepted earlier.
+For PSK modes `bits = floor(tx_preamble_ms * bit_rate / 1000)`, clamped
+to at least 32 and incremented if odd; mode 5 50 ms gives 180 bits,
+mode 9 50 ms gives 32 bits. Values persist across sessions until reboot,
+apply atomically from the next burst and are readable in metadata
+0x0300..0x0303. The PSK preamble uses the shared 768-byte (6144-bit) TX
+bit buffer: a full 512-byte protocol-0 frame (579 IL2P wire bytes plus
+24 sync bits) first fails packing at 414 ms preamble in mode 5 and
+2482 ms in mode 9; a non-zero protocol adds the 2-byte wrapper (581 wire
+bytes), first failing at 410 ms mode 5 and 2455 ms mode 9. Such a frame
+is dropped with `DROPPED(NoLongerFits)` at kickoff even though `SEND` was
+accepted earlier. Config is negotiated by protocol feature bit 1;
+requests without it are ignored.
 
 For OFDM-FM or other new modes, `tx_keyup_ms` and `tx_tail_ms` remain
 common radio settings; format-owned acquisition preamble is not governed
@@ -114,45 +129,43 @@ This is a NinoTNC profile feature, not a core wire protocol feature.
   zero) the scanner is disabled. Stock `flashtnc.py` and
   `tools/ninotnc_flash.py --legacy` use this path; stock GETALL/R probes
   are ignored harmlessly.
-- The reliable `ENTER_BOOTLOADER` request (0x2b, empty payload) sends
-  its transport ACK, drains the UART TX ring/shift register while
-  clearing the watchdog, then calls the stock bootloader. No native
-  frames are processed afterwards.
+- The reliable `ENTER_BOOTLOADER` request (0x2b, empty payload, negotiated
+  protocol feature bit 2) sends its transport ACK, drains the UART TX
+  ring/shift register while clearing the watchdog, then calls the stock
+  bootloader. No native frames are processed afterwards. Entering the
+  bootloader ends the host session; the Python host adapter treats it like
+  disconnect and synthesises `DROPPED(LinkClosed)` for outstanding accepted
+  datagrams plus `CLOSED` before returning the bootloader prompt bytes.
 - The flasher waits for the bootloader raw `K`; if it is missed, it
   probes `V` and continues if the bootloader returns its version letter.
 - `board_enter_stock_bootloader()` disables GIE, Timer3/ADC/UART interrupts, drops PTT
   and LEDs, returns PWM to mid-scale and enters at PC `0x029400` with
   `w0 = 0x2000`. Details are in `docs/bootloader.md`.
 
-## Divergences from the standard-track target
+## Remaining gaps from the standard-track target
 
-The current NinoTNC v1 implementation predates ADR 0007 and is not yet
-a compliant core standard implementation. Known gaps:
+v2 implements the core direction of ADR 0007 (contract-only capability
+bits, separate protocol feature negotiation, payload/protocol-byte
+carriage, host-adapter lifetime reconciliation). Remaining gaps:
 
-- **Protocol byte:** `SEND` accepts `protocol` and discards it;
-  `RECEIVED` always reports protocol 0. The standard requires opaque
-  payloads and protocol byte carried unchanged end to end. Legacy
-  AX.25-shaped mode profiles are not a justification for retaining this
-  in the core.
-- **Lifetime/outcome semantics:** a new `HELLO` or lease expiry drops
-  queued datagrams and aborts an active burst without `Dropped(LinkClosed)`
-  or `Closed`; within a stable session the one-outcome rule holds. The
-  standard makes lifetime mandatory and requires explicit reconciliation
-  on host reset/transport loss.
-- **Extension bits:** v1 uses capability bits 13 (`Closed/Lifetime`)
-  and 14 (`Metadata`) beyond `ModemCapabilities`. The standard makes
-  lifetime core, metadata an optional separate extension/interface and
-  uses separate feature/extension negotiation.
 - **Device quirks in the serial stream:** the idle bootloader byte
-  escape and NinoTNC mode numbers/keys are profile-specific and must
-  not be part of the core standard.
-- **Fixed limits and reliability:** v1 uses 640-byte decoded frames,
-  512-byte datagrams, a four-slot queue, stop-and-wait ACKs and
-  CRC-16/X.25. The standard-track process will decide final framing,
-  error detection, negotiated size limits, windowed/credit flow control
-  and normative `ERROR` responses.
+  escape, NinoTNC mode numbers/keys/timing defaults and the non-zero
+  protocol wrapper are profile-specific and not part of the core
+  standard. The wrapper is a compatibility measure for stock AX.25-shaped
+  modes; new modes must carry protocol natively.
+- **Fixed limits and reliability:** v2 uses 640-byte decoded frames,
+  512-byte datagrams, a four-slot queue, 4096-byte event ring,
+  stop-and-wait ACKs, fixed 400/5000 ms timers and COBS+CRC-16/X.25.
+  Final framing/error detection, negotiated size limits, windowed/credit
+  flow control and normative `ERROR` responses remain standard-track
+  decisions.
+- **Reset wire exchange:** modem `HELLO`/lease expiry clears old state as
+  a clean reconnect; the Python host adapter synthesises LinkClosed
+  outcomes and Closed. A future standard may define an explicit wire
+  reset transaction and other host implementations must implement the
+  adapter obligation.
 - **Management:** TX timing config is volatile across reboot and has no
   auth/permission model; metadata 0x0201 is defined but not emitted.
 - **Security:** there is no authentication or authorization for
-  configuration or bootloader entry; acceptable for a local serial
-  bench prototype, not for a general standard over untrusted transports.
+  configuration or bootloader entry; acceptable for a local serial bench
+  prototype, not for a general standard over untrusted transports.

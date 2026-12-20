@@ -1,14 +1,17 @@
-# Native host wire protocol: standard-track draft and experimental v1 baseline
+# Native host wire protocol: standard-track draft and version 2 implementation
 
-Status: **standard-track draft, not yet a standard.** The goal is a
-global replacement for KISS that carries the `Packet.ModemHost` contract
-(ADR 0007). Part I records the required standard-track architecture and
-mandatory semantics. Part II specifies the experimental version 1 wire
-encoding actually implemented by firmware v0.2.0/v0.3.0 and
-`tools/ninotnc_host.py` / `tools/ninotnc_flash.py`; its device-specific
-details live in `docs/ninotnc-profile.md`. Version 1 is not settled and
-is a NinoTNC profile, not a compliant implementation of the whole
-standard-track target.
+Status: **standard-track draft, not yet a published standard.** The goal
+is a global replacement for KISS that carries the `Packet.ModemHost`
+contract (ADR 0007). Part I records the required standard-track
+architecture and mandatory semantics. Part II specifies the version 2
+draft wire encoding implemented by firmware v0.4.0 and
+`tools/ninotnc_host.py` / `tools/ninotnc_flash.py`; device-specific
+details live in `docs/ninotnc-profile.md`. Version 2 implements the
+layer separation, mandatory lifetime handling, contract-only capability
+bits, separate protocol feature negotiation and payload/protocol-byte
+boundary described in ADR 0007, but final framing, flow control, error
+responses, registries and authentication remain open standard-track
+items.
 
 All multi-byte integers are little-endian. "Request" means host to modem;
 response and event mean modem to host.
@@ -89,15 +92,15 @@ response and event mean modem to host.
   interfaces with Packet.ModemHost maintainers. Until then the protocol
   stays experimental.
 
-### 3. Open decisions before a standard version 1 freeze
+### 3. Open decisions before the first standard version freeze
 
-- Framing and error detection: v1 uses COBS + CRC-16/X.25; compare with
+- Framing and error detection: v2 uses COBS + CRC-16/X.25; compare with
   CRC-32 and alternative framing using measured false-accept probability
   and overhead.
 - Size negotiation, queue limits and whether windowed/credit flow
   control becomes part of the baseline or an optional extension.
 - Normative `ERROR` responses for malformed, unsupported, busy and
-  unauthorized requests (the v1 prototype never emits `ERROR`).
+  unauthorized requests (v2 never emits `ERROR`).
 - Exact wire exchange for host-initiated reset, transport loss and lease
   expiry, and host-adapter obligations for synthesising `LinkClosed`
   outcomes.
@@ -105,16 +108,19 @@ response and event mean modem to host.
   metadata/config permission model and authentication mechanism for
   non-local transports.
 
-## Part II: experimental version 1 baseline (implemented)
+## Part II: version 2 draft baseline (implemented)
 
-Version 1 is the serial protocol currently implemented by the NinoTNC
-profile and Python tools. It predates Part I and has known gaps:
-`protocol` is ignored on TX and reported as 0 on RX; HELLO/lease resets
-silently discard old work; capability bits 13/14 are local extension
-bits; and NinoTNC bootloader/mode/metadata specifics are embedded in
-this profile. These are recorded in `docs/ninotnc-profile.md`.
+Version 2 is the serial protocol currently implemented by the NinoTNC
+profile and Python tools. It implements separate contract capability and
+protocol feature masks, negotiated metadata/config/profile extensions,
+opaque payload/protocol-byte transport (with a NinoTNC stock-mode profile
+wrapper for non-zero protocols), and host-adapter lifetime reconciliation.
+Known profile limitations (fixed frame/datagram limits, COBS+CRC-16
+framing, stop-and-wait reliability, no `ERROR` emission, NinoTNC
+bootloader escape, volatile config and no auth) are recorded in
+`docs/ninotnc-profile.md`.
 
-### 4. Serial framing and bootloader escape (v1)
+### 4. Serial framing and bootloader escape (v2)
 
 - A native frame is `0x00`, COBS-encoded payload, `0x00`. COBS output
   contains no zero bytes. Receivers tolerate repeated `0x00` delimiters
@@ -130,15 +136,15 @@ this profile. These are recorded in `docs/ninotnc-profile.md`.
   11 decoded bytes, COBS/CRC failure or longer than 640 bytes is
   discarded.
 - **NinoTNC profile extension:** while idle outside a native frame, the
-  v1 NinoTNC profile scans raw non-zero bytes for the stock bootloader
+  NinoTNC profile scans raw non-zero bytes for the stock bootloader
   sequence `c0 0d 37 c0` and jumps to the stock bootloader. This is not
   part of the core protocol; see `docs/ninotnc-profile.md`.
 
-### 5. Message header (v1)
+### 5. Message header (v2)
 
 | Offset | Size | Field |
 |---|---|---|
-| 0 | 1 | `version` = 1 |
+| 0 | 1 | `version` = 2 |
 | 1 | 1 | `type` |
 | 2 | 2 | `seq` (sender reliable sequence; 0 unsequenced) |
 | 4 | 2 | `ack` (acknowledged sequence in `MSG_ACK`; 0 otherwise) |
@@ -147,16 +153,21 @@ this profile. These are recorded in `docs/ninotnc-profile.md`.
 | 9 | `len` | payload |
 | 9 + `len` | 2 | CRC-16/X.25 over bytes 0..8+`len` |
 
-Other versions are discarded; v1 has no version negotiation beyond
-`HELLO`.
+Other versions are discarded; v2 negotiates only version 2 in `HELLO`.
 
-### 6. Session, reliability and flow control (v1)
+### 6. Session, reliability and flow control (v2)
 
-- `HELLO`/`HELLO_ACK` start a session; a valid `HELLO` at any time starts
-  a new one: both sequence directions reset to 1, queues/address table
-  are dropped without events, RX slots/event ring/occupancy clear, any
-  transmission in progress aborts without an event, and `HELLO_ACK` is
-  sent. Identity and TX timing config survive sessions until reboot.
+- `HELLO`/`HELLO_ACK` (version 2) start a session and negotiate contract
+  capabilities separately from protocol feature bits. A valid `HELLO` at
+  any time starts a new session: both sequence directions reset to 1,
+  queues/address table are dropped, RX slots/event ring/occupancy clear,
+  any transmission in progress aborts, and `HELLO_ACK` is sent. Identity
+  and TX timing config survive sessions until reboot. A new `HELLO` is a
+  clean reconnect at the modem; the host adapter must account for any
+  old-session accepted datagrams with `Dropped(LinkClosed)` and `Closed`
+  before starting it (the Python `HostSession` does this automatically).
+  Lease expiry clears modem state as transport loss; the host adapter
+  emits `Dropped(LinkClosed)`/`Closed` for its pending work.
 - Reliable messages each direction use stop-and-wait with 16-bit
   sequences starting at 1, wrapping 65535 to 1, skipping 0. Receivers
   keep `expected_seq` and `last_acked_seq`: expected is accepted,
@@ -183,9 +194,9 @@ Other versions are discarded; v1 has no version negotiation beyond
 - Malformed frames failing COBS/CRC/length/version are discarded. A
   reliable request with well-formed header but malformed payload is
   ACKed and either returns `Invalid`/`Unsupported` where defined or is
-  silently dropped; no `ERROR` response is emitted in v1.
+  silently dropped; no `ERROR` response is emitted in v2.
 
-### 7. Message types and payloads (v1)
+### 7. Message types and payloads (v2)
 
 Unsequenced (`seq = 0`): `HELLO` 0x01, `HELLO_ACK` 0x02, `ACK` 0x03,
 `PING` 0x04, `PONG` 0x05, `ERROR` 0x06. All other defined types are
@@ -194,25 +205,28 @@ reliable.
 #### 0x01 HELLO (host)
 
 ```
-u8  proto_min = 1
-u8  proto_max = 1
+u8  proto_min = 2
+u8  proto_max = 2
 u16 host_max_frame        (>= 600)
+u32 host_features         (feature bits the host supports)
 u8  client_name_len       (0..31)
 u8  client_name[...]
 ```
 
-Length must equal `5 + client_name_len`; `proto_min <= 1` and
-`proto_max >= 1`. Invalid `HELLO` is ignored with no session change but
-refreshes the lease as a valid-CRC frame.
+Length must equal `9 + client_name_len`; `proto_min <= 2` and
+`proto_max >= 2`. Protocol features returned by the modem are
+`host_features & supported_features`. Invalid `HELLO` is ignored with no
+session change but refreshes the lease as a valid-CRC frame.
 
 #### 0x02 HELLO_ACK (modem)
 
 ```
-u8  selected_version = 1
+u8  selected_version = 2
 u16 modem_max_frame = 640
 u16 max_datagram = 512
 u32 clock_hz = 57604
 u32 capabilities
+u32 protocol_features
 u16 lease_ms = 5000
 u32 ack_timeout_ms = 400
 u8  modem_name_len
@@ -221,9 +235,9 @@ u8  fw_version_len
 u8  fw_version[...]
 ```
 
-Capability bits:
+Contract capabilities (`ModemCapabilities` only):
 
-| Bit | Name | v1 value |
+| Bit | Name | v2 value |
 |---:|---|---|
 | 0 | Adaptive | 0 |
 | 1 | ExactTransmitted | 1 |
@@ -238,23 +252,33 @@ Capability bits:
 | 10 | ExpeditedFirstSlot | 1 |
 | 11 | SenderAddress | 0 |
 | 12 | Quality | 0 |
-| 13 | Closed/Lifetime (legacy local extension) | 1 |
-| 14 | Metadata (legacy local extension) | 1 |
 
-Bits 0..12 follow `ModemCapabilities`; bits 13/14 are legacy v1 local
-extensions, superseded by mandatory core lifetime and optional extension
-negotiation in Part I. Current mask is `0x0000670e` for all images.
+Current capability mask is `0x0000070e` for all images (lifetime,
+metadata and config are not capability bits).
+
+Protocol feature bits (`protocol_features`, separate word; NinoTNC
+supports `0x07`):
+
+| Bit | Name | Meaning |
+|---:|---|---|
+| 0 | Metadata | `META_GET`/`META_LIST` extension available |
+| 1 | Management/config | `SET_CONFIG`/`CONFIG_RESPONSE` extension available |
+| 2 | Profile extensions | NinoTNC profile messages such as `ENTER_BOOTLOADER` available |
+| 3..31 | Reserved | 0 |
+
+Requests for an extension whose negotiated bit is clear are ignored by
+the firmware.
 
 #### 0x03 ACK, 0x04 PING, 0x05 PONG, 0x06 ERROR
 
 ACK: `seq = 0`, `ack = acknowledged sequence`, empty payload.
 PING payload: `u32 token`. PONG: `u32 token`, `u64 modem_tick` (Timer3
 clock at response), sent only during an active session for 4-byte PING.
-ERROR (optional, host parser accepts, v1 firmware never emits):
+ERROR (optional, host parser accepts, v2 firmware never emits):
 `u16 code`, `u8 text_len`, `text[...]`; codes 1 bad version, 2 bad
 request, 3 unsupported.
 
-#### 8. Link address encoding
+### 8. Link address encoding
 
 - `0xff`: `LinkAddress.Everyone`.
 - `0xfe`: key-only, followed by `u32 key`.
@@ -267,7 +291,7 @@ MSB-first per byte, no reflection/final invert). Key-only and full forms
 of one key share address table entry and queue; events carry the form
 stored when first accepted.
 
-#### 9. Metadata request/response (v1 extension)
+### 9. Metadata request/response (v2 extension)
 
 `META_GET` (0x10 reliable request): `u16 count`, then `count` key IDs
 (`u16`); length `2 + 2*count`; count 0 requests all supported keys.
@@ -275,11 +299,11 @@ stored when first accepted.
 items of `u16 key`, `u8 type`, `u16 len`, `value`. Unknown keys omitted.
 Types: `1 u8, 2 u16, 3 u32, 4 u64, 5 i32, 6 ASCII/UTF-8 string, 7 bytes`.
 Encoded payload capped at 560 bytes; items appended until full. Concrete
-NinoTNC keys and per-image counts are in `docs/ninotnc-profile.md`; v1
-uses direct key IDs rather than Part I's standard registry/feature
-negotiation.
+NinoTNC keys and per-image counts are in `docs/ninotnc-profile.md`;
+this extension is negotiated by protocol feature bit 0. Keys are still
+NinoTNC/v2 direct IDs pending a finalized standard registry.
 
-#### 10. Requests and responses (v1)
+### 10. Requests and responses (v2)
 
 **0x20 SET_IDENTITY / 0x21 IDENTITY_RESPONSE:** request `u8 len` (1..16)
 plus ASCII `A-Z 0-9 / -`; response `u16 corr_seq`, `u8 result` (0
@@ -290,7 +314,7 @@ Accepted, 1 Invalid, 2 Different). Persists across sessions until reboot.
 ```
 u32 tag
 u8  flags        bit0 expedited, bit1 report_wanted (ignored)
-u8  protocol     accepted and ignored in v1 plain profile (RX reports 0)
+u8  protocol     carried unchanged through host layer and mode profile
 address to
 address from
 u16 datagram_len
@@ -303,8 +327,12 @@ queue/address room. Refused send queues nothing and raises no
 `TRANSMITTED`/`DROPPED`; QueueFull may raise `CONGESTION(writable=0)` for
 a known address or `Everyone`; TooLarge/NoIdentity/unknown-address
 refusals raise no event. Malformed SEND payloads are dropped after ACK.
-Datagrams are opaque bytes; v1 NinoTNC mode layers interpret them as
-AX.25-frame-shaped payloads (profile).
+Datagrams are opaque bytes and `protocol` is carried unchanged end to
+end. In the NinoTNC stock-compatible profile, protocol 0 (`Ax25Frame`)
+is the stock AX.25-shaped payload; non-zero protocols use the profile
+`0xFF, protocol, datagram` wrapper described in
+`docs/ninotnc-profile.md`. A future mode must carry protocol natively;
+the wrapper is a profile compatibility measure, not a core requirement.
 
 **0x24 CANCEL_TAG (u32 tag) / 0x25 CANCEL_RESPONSE (corr_seq, u16 count):**
 cancels matching queued datagrams FIFO with `DROPPED(Cancelled)`; active
@@ -317,8 +345,9 @@ first-sent order.
 
 **0x2a CLOSE:** empty payload, semantics in section 6.
 
-**0x2b ENTER_BOOTLOADER:** NinoTNC profile extension (empty payload);
-semantics in `docs/ninotnc-profile.md`. Not part of the core standard.
+**0x2b ENTER_BOOTLOADER:** NinoTNC profile extension (empty payload,
+requires negotiated protocol feature bit 2); semantics in
+`docs/ninotnc-profile.md`. Not part of the core standard.
 
 **0x2c SET_CONFIG / 0x2d CONFIG_RESPONSE:** optional management
 extension. Request:
@@ -331,13 +360,13 @@ repeat item_count:
   u8  value[len]
 ```
 
-Atomic validation before apply. Response `corr_seq`, `u8 result` (0
-Accepted, 1 Invalid malformed/range, 2 Unsupported unknown/inapplicable).
-Duplicate keys use last value. NinoTNC keys, 0..2550 ms ranges, defaults,
-persistence and preamble bit-buffer limits are in
-`docs/ninotnc-profile.md`.
+Requires negotiated protocol feature bit 1. Atomic validation before
+apply. Response `corr_seq`, `u8 result` (0 Accepted, 1 Invalid
+malformed/range, 2 Unsupported unknown/inapplicable). Duplicate keys use
+last value. NinoTNC keys, 0..2550 ms ranges, defaults, persistence and
+preamble bit-buffer limits are in `docs/ninotnc-profile.md`.
 
-#### 11. Link state entry encoding
+### 11. Link state entry encoding
 
 ```
 address
@@ -359,7 +388,7 @@ Plain profile: located=1, has_format=1, has_rate=1,
 has_recommended_rate=0, gone=0, has_reply_waits=0, has_path_state=0,
 knowledge=3 Configured, age_ms=0, datagram_room=burst_room.
 
-### 12. Events (v1)
+### 12. Events (v2)
 
 All are reliable modem-to-host messages with their own sequence.
 
@@ -369,7 +398,7 @@ audio sample), `u64 airtime_ticks` (audio start to end, excluding key-up
 lead and PTT tail). Reply-wait fields absent (`ReplyWait` false).
 
 **0x81 DROPPED:** `u32 tag`, `u8 reason` (0 Cancelled, 1 Expired,
-2 NoLongerFits, 3 LinkClosed). v1 emits 0, 2 (HDLC/IL2P/preamble packing
+2 NoLongerFits, 3 LinkClosed). v2 emits 0, 2 (HDLC/IL2P/preamble packing
 failure at kickoff) and 3; reason 1 is defined but not emitted.
 
 **0x82 RECEIVED:**
@@ -386,9 +415,10 @@ u16 datagram_len
 u8  datagram[...]
 ```
 
-Plain profile: flags=0, protocol=0, addressing=3 Unknown, no
-from/for/quality fields; datagram is opaque bytes (NinoTNC profiles
-carry AX.25 frames without FCS).
+Plain profile: flags=0, addressing=3 Unknown, no from/for/quality
+fields; `protocol` is the carried protocol byte (0 for stock AX.25-shaped
+payloads, the host's protocol value for wrapped non-zero payloads);
+datagram is the opaque payload bytes without the profile wrapper.
 
 **0x83 LINK_STATE:** one link state entry; raised once when a
 non-`Everyone` destination is first accepted.
@@ -418,25 +448,31 @@ tail; `unreadable` counts RX DCD (mule) or DCD/in-band energy (PSK);
 **0x87 CLOSED:** empty payload, raised once after LinkClosed drops (and
 any active burst outcome), nothing follows in session.
 
-### 13. Queue, congestion and reset behaviour (v1)
+### 13. Queue, congestion and reset behaviour (v2)
 
 Four queued datagram slots are shared by all destinations plus active
-burst; bounded by count. Within a stable session accepted datagrams end
-in exactly one `TRANSMITTED` or `DROPPED`; new `HELLO` and lease expiry
-drop queued/active work without events (a v1 deviation from the
-mandatory standard-track lifecycle; see Part I and profile). `CANCEL`
+burst; bounded by count. Accepted datagrams end in exactly one
+`TRANSMITTED` or `DROPPED` at the host contract boundary: in-session
+outcomes/cancel/close come from the modem, while new `HELLO` and lease
+expiry are clean modem reconnects and the host adapter emits
+`DROPPED(LinkClosed)` for outstanding accepted work and `CLOSED` before
+starting the new session, on disconnect or when entering the NinoTNC
+bootloader. The Python host library implements this reconciliation; the
+exact wire reset exchange remains a standard-track item (Part I). `CANCEL`
 emits `DROPPED(Cancelled)` in queue order; expedited precedes ordinary.
 Up to 8 non-`Everyone` destinations are remembered in first-sent order;
 further new addresses get QueueFull. `CLOSE` lets an active burst finish
 and emit `TRANSMITTED` before `CLOSED`. `TRANSMITTED` is raised at the
 last audio sample before PTT tail ends.
 
-### 14. v1 implementation status and conformance
+### 14. v2 implementation status and conformance
 
-- Firmware v0.2.0 mule and v0.3.0 mode 5/9 implement this v1 encoding.
+- Firmware v0.4.0 mule and mode 5/9 implement this v2 encoding; Python
+  host tools implement v2 plus host-adapter lifetime reconciliation.
 - Device/profile values (firmware names/versions, metadata keys, config
   keys/defaults, mode numbers, AX.25-shaped payload profiles, bootloader
   escape, timing formulas) are in `docs/ninotnc-profile.md`.
-- v1 is a NinoTNC experimental profile. It is not a standard-track
-  conformant implementation until Part I mandatory lifetime, payload
-  neutrality and feature/extension negotiation are implemented.
+- v2 is a NinoTNC standard-track draft implementation. It is not yet a
+  published standard: final framing/error detection, size/flow control,
+  `ERROR` semantics, extension registries and authentication remain open
+  Part I decisions.

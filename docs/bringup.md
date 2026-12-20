@@ -2,9 +2,9 @@
 
 Bench checklist for an N9600A4r2 (dsPIC33EP256GP502 in a 28-pin SPDIP,
 stock bootloader v3.06 or later, ideally v3.44). Current image families
-are the v0.2.0 1200 baud AFSK AX.25 mule and the v0.3.0 mode 5 and mode
+are the v0.4.0 1200 baud AFSK AX.25 mule and the v0.4.0 mode 5 and mode
 9 IL2P+CRC QPSK images. They keep the stock bootloader and use the
-native host protocol (experimental v1 NinoTNC profile) in
+version 2 standard-track draft native host protocol in
 `docs/host-wire-format.md` and `docs/ninotnc-profile.md`. The latest
 hardware bench record is in `docs/validation.md`.
 
@@ -20,7 +20,7 @@ make qpsk-rx-oracle      # host QPSK RX against pdn-soundmodem fixtures
 
 Outputs:
 
-- `firmware/build/N9600A-native-v0.2.0.hex` (mule, 2354 lines)
+- `firmware/build/N9600A-native-v0.4.0.hex` (mule, 2383 lines)
 - `firmware/build/app.elf`, `app.hex`, `app.map` (application only)
 
 Single-mode QPSK images are selected at build time:
@@ -30,14 +30,14 @@ make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode9 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode5 firmware
 ```
 
-They produce `firmware/build/N9600A-mode9-v0.3.0.hex` (5737 lines) and
-`firmware/build/N9600A-mode5-v0.3.0.hex` (5739 lines); prebuilt copies are
+They produce `firmware/build/N9600A-mode9-v0.4.0.hex` (5761 lines) and
+`firmware/build/N9600A-mode5-v0.4.0.hex` (5762 lines); prebuilt copies are
 in `prebuilt/`. The default `MODE` is `mule`; switching modes forces a
 rebuild through `firmware/build/.mode-*`.
 
 `make test` runs the AFSK loopback simulation (1047 checks), C wire, IL2P
 (5336 checks) and QPSK TX/RX tests (138623 and 614 checks), image/build
-checks (13 and 7 tests) and 34 Python host/flasher tests. `make
+checks (13 and 7 tests) and 38 Python host/flasher tests. `make
 qpsk-rx-oracle` needs numpy and defaults to the pdn-soundmodem `samples`
 directory at `/home/tf/work124/pdn-soundmodem/samples`. To use another
 checkout, run
@@ -64,14 +64,14 @@ Stock NinoTNC firmware speaks KISS and only accepts the bootloader
 escape, so first flash uses `--legacy` (or stock `flashtnc.py`):
 
 ```sh
-python3 tools/ninotnc_flash.py prebuilt/N9600A-native-v0.2.0.hex /dev/ttyACM0 --legacy
-python3 tools/ninotnc_flash.py prebuilt/N9600A-mode9-v0.3.0.hex /dev/ttyACM0 --legacy
+python3 tools/ninotnc_flash.py prebuilt/N9600A-native-v0.4.0.hex /dev/ttyACM0 --legacy
+python3 tools/ninotnc_flash.py prebuilt/N9600A-mode9-v0.4.0.hex /dev/ttyACM0 --legacy
 ```
 
 The stock updater also works unchanged:
 
 ```sh
-python3 flashtnc/flashtnc.py prebuilt/N9600A-native-v0.2.0.hex /dev/ttyACM0
+python3 flashtnc/flashtnc.py prebuilt/N9600A-native-v0.4.0.hex /dev/ttyACM0
 ```
 
 The `flashtnc/flashtnc.py` command requires a separate checkout of
@@ -85,14 +85,17 @@ Expected:
 - bootloader entered and answers `K` (or a `V` probe fallback if `K` is
   missed)
 - bootloader version `d` (v3.44 256GP)
-- expected number of hex lines accepted (2354 mule, 5737 mode 9, 5739
+- expected number of hex lines accepted (2383 mule, 5761 mode 9, 5762
   mode 5 in the final prebuilt images)
 - `Z` / firmware update successful; the TNC resets and the PKT LED (D4)
   blinks once for about 250 ms.
 
-Once custom firmware is running, omit `--legacy` to use the native
-`ENTER_BOOTLOADER` path. If the updater reports the wrong target or
-refuses the bootloader version, stop; do not force it.
+Once v0.4.0 or another v2-protocol image is running, omit `--legacy` to
+use the native `ENTER_BOOTLOADER` path. To update a board still running
+the older v0.2.0/v0.3.0 v1-protocol firmware with v2 host tools, use
+`--legacy` once (the v2 HELLO will not handshake with v1 firmware). If the
+updater reports the wrong target or refuses the bootloader version, stop;
+do not force it.
 
 ## 4. First native smoke test over USB
 
@@ -103,13 +106,14 @@ python3 tools/ninotnc_host.py --port /dev/ttyACM0 meta
 
 Expected from `info`:
 
-- modem name `N9600A native modem`, firmware `0.2.0` (mule) or `0.3.0`
-  (mode 5/9)
-- maximum frame 640, maximum datagram 512, clock 57604 Hz
-- lease 5000 ms, ACK timeout 400 ms
-- capabilities `0x0000670e`: ExactTransmitted, Cancel, ChannelBusy,
-  Congestion, Occupancy, ExpeditedFirstSlot, Closed, Metadata; all other
-  defined capabilities false.
+- modem name `N9600A native modem`, firmware `0.4.0` (all images)
+- protocol version 2; maximum frame 640, maximum datagram 512, clock
+  57604 Hz; lease 5000 ms, ACK timeout 400 ms
+- capabilities `0x0000070e`: ExactTransmitted, Cancel, ChannelBusy,
+  Congestion, Occupancy, ExpeditedFirstSlot; all other contract
+  capabilities false
+- protocol features `0x00000007`: metadata, management_config,
+  profile_extensions.
 
 Expected metadata:
 
@@ -127,6 +131,11 @@ Expected metadata:
   on idle noise), `0x0301 tx_preamble_ms` and `0x0303 tx_preamble_bits`
 - all images: `0x0300 tx_keyup_ms`, `0x0302 tx_tail_ms`; 19 metadata
   items on the mule, 22 on mode 5/9.
+- Protocol byte handling: host datagrams are opaque and `protocol` is
+  carried unchanged. In NinoTNC stock modes, protocol 0 (`Ax25Frame`) is
+  the stock AX.25-shaped payload; non-zero protocols use the profile
+  wrapper `0xFF, protocol, datagram` on air. Protocol 0 frames sent by
+  older stock peers still decode unchanged.
 
 If there is no reply, check UART PPS/baud, TX/RX orientation and that the
 board reset into the expected image (PKT blink, D6 off on idle).
@@ -188,8 +197,9 @@ after `TRANSMITTED` (20 ms tail gives about a 100 ms busy tail, 250 ms
 gives about 250 ms). Key-up and tail also appear in occupancy `own`. The TX bit buffer is
 fixed at 768 bytes, so very large preamble settings can make long
 datagrams fail packing at kickoff and be dropped with `NoLongerFits`; for
-a 512-byte frame the first failing settings are 414 ms (mode 5) and
-2482 ms (mode 9).
+a full 512-byte protocol-0 frame the first failing settings are 414 ms
+(mode 5) and 2482 ms (mode 9); non-zero protocol adds the 2-byte profile
+wrapper, first failing at 410 ms and 2455 ms.
 
 ## 7. Mode 5 and mode 9 receive test
 
@@ -227,13 +237,13 @@ ADC input sit at an internal 1.65 V bias). DCD (D3) should assert, PKT
 Native path from any running custom image (mule or mode 5/9):
 
 ```sh
-python3 tools/ninotnc_flash.py prebuilt/N9600A-mode9-v0.3.0.hex /dev/ttyACM0
+python3 tools/ninotnc_flash.py prebuilt/N9600A-mode9-v0.4.0.hex /dev/ttyACM0
 ```
 
 Legacy recovery path (also what stock `flashtnc.py` uses):
 
 ```sh
-python3 tools/ninotnc_flash.py prebuilt/N9600A-native-v0.2.0.hex /dev/ttyACM0 --legacy
+python3 tools/ninotnc_flash.py prebuilt/N9600A-native-v0.4.0.hex /dev/ttyACM0 --legacy
 ```
 
 Both should enter the bootloader (`K` or `V` probe fallback), read `d`
@@ -258,7 +268,7 @@ end to end during the latest bench session.
 
 ## 11. Scope and known limits
 
-- Single-mode images only: v0.2.0 mule 1200 AFSK AX.25; v0.3.0 mode 5
+- Single-mode images only: v0.4.0 mule 1200 AFSK AX.25 or v0.4.0 mode 5
   or mode 9 QPSK+IL2P+CRC. No multi-mode image, CSMA/persistence,
   digipeating or connected-mode AX.25 (host side) and no KISS host API.
 - TX timing key-up/tail/preamble is set through the host protocol; RV2 is

@@ -4,7 +4,7 @@ The firmware is bare-metal XC16 C for the NinoTNC N9600A4r2
 (dsPIC33EP256GP502), with a portable C99 modem core shared with host
 tests. It replaces the stock host interface with a native binary protocol
 while keeping the stock bootloader intact. The host protocol is a
-**standard-track draft with an experimental v1 baseline, not yet
+**standard-track draft with a version 2 baseline, not yet
 settled**; its definition is in `docs/host-wire-format.md`, its NinoTNC
 profile in `docs/ninotnc-profile.md`, and standard-track direction in
 ADR 0007.
@@ -16,9 +16,9 @@ One mode is compiled per image with `APP_MODE` (set by `MODE=mule`,
 
 | Image | Version | Mode | Host datagram | On-air framing |
 |---|---|---|---|---|
-| mule (default) | 0.2.0 | 1200 baud Bell 202 AFSK AX.25 | AX.25 frame without FCS | AX.25 HDLC + FCS |
-| mode 5 | 0.3.0 | 3600 bit/s QPSK, 1800 baud, 1650 Hz | AX.25 frame without FCS | IL2P+CRC, QPSK |
-| mode 9 | 0.3.0 | 600 bit/s QPSK, 300 baud, 1500 Hz | AX.25 frame without FCS | IL2P+CRC, QPSK |
+| mule (default) | 0.4.0 | 1200 baud Bell 202 AFSK AX.25 | opaque datagram; protocol 0 AX.25 frame, non-zero wrapped | AX.25 HDLC + FCS |
+| mode 5 | 0.4.0 | 3600 bit/s QPSK, 1800 baud, 1650 Hz | opaque datagram; protocol 0 AX.25 frame, non-zero wrapped | IL2P+CRC, QPSK |
+| mode 9 | 0.4.0 | 600 bit/s QPSK, 300 baud, 1500 Hz | opaque datagram; protocol 0 AX.25 frame, non-zero wrapped | IL2P+CRC, QPSK |
 
 All images carry the same native host layer, four-slot queue, event
 reservation, congestion, cancel, snapshot, close, metadata and bootloader
@@ -101,10 +101,15 @@ Session and flow control:
 - `PING`/`PONG` heartbeats and a 5000 ms lease detect a vanished host.
   Lease expiry drops queued work and aborts any transmission without
   events.
-- `HELLO` resets session sequence numbers, queue, address table, event
-  ring, RX slots and occupancy, aborts a keyed burst and sends
+- `HELLO` (version 2) carries host max frame and a host feature mask;
+  `HELLO_ACK` returns selected version 2, max frame/datagram, clock,
+  contract capabilities (`0x070e`), negotiated protocol features (`0x07`:
+  metadata, management/config, profile extensions), lease/ACK values and
+  names. `HELLO` resets session sequence numbers, queue, address table,
+  event ring, RX slots and occupancy, aborts a keyed burst and sends
   `HELLO_ACK`. Configuration (identity and TX timing) persists across
-  sessions until reboot.
+  sessions until reboot. Metadata, config and bootloader requests are
+  accepted only when their negotiated feature bit is set.
 - Repeated `0x00` delimiters are tolerated. The idle-state legacy scanner
   is active only while idle outside a native frame; from a leading zero
   through its terminating zero the scanner is disabled.
@@ -133,14 +138,33 @@ Queue and address semantics:
 - Cancellation removes queued datagrams in FIFO order and queues
   `DROPPED(Cancelled)`; an already keyed burst is unaffected.
 
-Capability bits set are `ExactTransmitted`, `Cancel`, `ChannelBusy`,
-`Congestion`, `Occupancy`, `ExpeditedFirstSlot`, `Closed/Lifetime`
-(wire bit 13) and `Metadata` (wire bit 14). `Adaptive`, `ReplyWait`,
+Capability bits set in `HELLO_ACK` are only `ExactTransmitted`,
+`Cancel`, `ChannelBusy`, `Congestion`, `Occupancy` and
+`ExpeditedFirstSlot` (mask `0x070e`). `Adaptive`, `ReplyWait`,
 `PathReport`, `BurstNotDecoded`, `SenderAddress`, `Quality` and
-`ReceivingBracket` are clear. The wire format defines these extension
-bits and all generic payload layouts in `docs/host-wire-format.md`;
-NinoTNC-specific keys and profile values are in
-`docs/ninotnc-profile.md`.
+`ReceivingBracket` are clear. Lifetime, metadata and management/config
+are not capability bits: lifetime is mandatory host-adapter/session
+behaviour, while metadata and config are protocol feature bits in
+`protocol_features`. All generic payload layouts are in
+`docs/host-wire-format.md`; NinoTNC-specific keys and profile values are
+in `docs/ninotnc-profile.md`.
+
+Payload handling in v2: `SEND` stores the host `protocol` byte with the
+queued datagram and the mode layer carries it end to end. NinoTNC
+stock-compatible mode profiles keep protocol 0 (`Ax25Frame`) as the
+unmodified AX.25-shaped payload; any non-zero protocol is wrapped as
+`0xFF`, protocol byte, opaque datagram and unwrapped by a receiving
+NinoTNC v0.4.0 mode layer. This profile wrapper preserves the protocol
+byte without changing stock interoperability for protocol 0.
+
+Lifetime in v2: `CLOSE` drops queued datagrams with `LinkClosed`, lets an
+active burst finish with `Transmitted`, then raises `Closed`. A new
+`HELLO` or lease expiry clears old modem session state as a clean
+reconnect; the host library tracks accepted datagrams, emits
+`Dropped(LinkClosed)` for outstanding ones and raises `Closed` before a
+new handshake, on disconnect or on bootloader entry. The wire
+`HELLO`/lease reset itself does not deliver old-session events (ADR 0007
+host-adapter obligation).
 
 ### TX timing configuration
 
@@ -177,19 +201,20 @@ mode 5/9 section.
 
 ### Host payload boundary and OFDM-FM direction
 
-The host-facing interface is intended to be payload-agnostic: host
-datagrams are opaque bytes, `LinkAddress` values are opaque, and the
+The host-facing interface is payload-agnostic: host datagrams are
+opaque bytes, `LinkAddress` values are opaque, and the
 `LinkProtocol`/protocol byte is carried unchanged without modem parsing
-or filtering. The delivered v0.2.0/v0.3.0 profiles are stock-compatible
-NinoTNC modes whose mode layers happen to expect AX.25-shaped payloads
-(AX.25 HDLC/FCS for the mule, IL2P+CRC carrying a whole AX.25 frame for
-modes 5 and 9); in this prototype plain profile `SEND` ignores the
-protocol byte and `RECEIVED` reports 0, which is a known prototype gap.
-A future OFDM-FM mode must not inherit that AX.25 coupling: its host
-interface accepts opaque datagrams and carries the protocol byte
-end-to-end, with OFDM framing/coding owned by the mode layer. ADR 0006
-and `docs/ofdm-fm-subset-plan.md` define the reduced-subset plan and
-gates; see also the timing mapping below.
+or filtering. v0.4.0 implements this through the host queue and mode
+boundary. The NinoTNC stock-compatible mode profiles still carry
+AX.25-shaped payloads for protocol 0 (`Ax25Frame`: AX.25 HDLC/FCS for the
+mule, IL2P+CRC carrying a whole AX.25 frame for modes 5 and 9); non-zero
+protocols use the NinoTNC profile's `0xFF`, protocol, datagram wrapper
+and are unwrapped on receive. That wrapper is a mode-profile detail, not
+a host-layer AX.25 assumption. A future OFDM-FM mode must not inherit
+AX.25 coupling: its host interface accepts opaque datagrams and carries
+the protocol byte natively, with OFDM framing/coding owned by the mode
+layer. ADR 0006 and `docs/ofdm-fm-subset-plan.md` define the
+reduced-subset plan and gates; see also the timing mapping below.
 
 ### OFDM-FM timing mapping
 
@@ -202,7 +227,7 @@ through metadata or link state; if extra guard time is needed for a
 radio, use the key-up lead (or a future separate minimum-lead extension),
 not a host-chosen fixed preamble substituted for the format's header.
 
-## Mule: 1200 baud AFSK AX.25 (v0.2.0)
+## Mule: 1200 baud AFSK AX.25 (v0.4.0)
 
 TX path: `tx_kickoff()` takes the next queue slot, appends the two
 CRC-16/X.25 FCS bytes, and calls `hdlc_encode()` to emit 16 opening
@@ -249,7 +274,7 @@ with random frames, 6 dB SNR, +/-500 ppm clock error, +/-50 Hz tone offset
 and +/-300 count DC offset; `make wav direwolf-test` independently
 decodes the generated AFSK hello WAV with Dire Wolf.
 
-## Mode 5 and mode 9 images (v0.3.0)
+## Mode 5 and mode 9 images (v0.4.0)
 
 Mode 5/9 images use the same host layer, queue and timing configuration,
 but replace the AFSK/HDLC modem with IL2P+CRC and fixed-point QPSK.
@@ -258,7 +283,8 @@ engines; the firmware integration is:
 
 TX:
 
-1. `tx_kickoff()` encodes the AX.25 datagram with
+1. `tx_kickoff()` takes the host datagram (with the 2-byte profile protocol
+   wrapper when `protocol != 0`) and encodes it with
    `il2p_encode_frame()` (Type 0 header, RESERVED/max-FEC bit set, RS
    parity blocks, Hamming-encoded CRC-16/X.25 trailer).
 2. `qpsk_tx_pack_frame_bits()` builds the bit stream: all-zero preamble
@@ -267,8 +293,10 @@ TX:
    default a 512-byte mode 5 frame needs 605 bytes (586 bytes mode 9).
    The buffer is fixed, so a sufficiently large `tx_preamble_ms` makes
    packing fail at kickoff for a long datagram and the datagram is
-   dropped with `NoLongerFits` (for a full 512-byte frame the first
-   failing settings are 414 ms mode 5 and 2482 ms mode 9).
+   dropped with `NoLongerFits` (for a full 512-byte protocol-0 frame the
+   first failing settings are 414 ms mode 5 and 2482 ms mode 9; a
+   non-zero protocol adds the 2-byte profile wrapper, first failing at
+   410 ms mode 5 and 2455 ms mode 9).
 3. `qpsk_tx_init()` loads the modulator state and maps its int16 output
    to PWM with `BOARD_PWM_MID + (sample * 125 >> 15)`. After the
    configured silent `tx_keyup_ms` lead, the Timer3 ISR calls
@@ -287,9 +315,11 @@ RX:
    shared streaming deframer and calls back with whole AX.25 frames
    without FCS.
 3. The callback copies each frame into a free RX slot. `service_rx_frames()`
-   emits `RECEIVED` with the whole frame; event-ring backpressure retains
-   slots. RS/CRC/format failure counters pulse the CRC LED and increment
-   the error counter.
+   unwraps a non-zero-protocol profile header when present and emits
+   `RECEIVED` with the protocol byte and opaque payload (or the stock
+   protocol-0 AX.25-shaped frame); event-ring backpressure retains slots.
+   RS/CRC/format failure counters pulse the CRC LED and increment the
+   error counter.
 4. DCD from the receiver drives the DCD LED and `CHANNEL_BUSY`; DCD or
    in-band energy drives occupancy `unreadable`. This avoids energy
    detector chatter on idle noise producing busy-edge floods.

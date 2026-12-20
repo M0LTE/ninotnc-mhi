@@ -29,7 +29,7 @@
 
 #if APP_MODE == 0
 /* v0.2.0 plain-profile mule: 1200 baud Bell 202 AFSK AX.25. */
-#define APP_VERSION "0.2.0"
+#define APP_VERSION "0.4.0"
 #define APP_MODE_NAME "1200 AFSK AX.25 (native mule)"
 #define APP_MODULATION "AFSK Bell 202"
 #define APP_FRAMING "AX.25 HDLC"
@@ -47,7 +47,7 @@
 #include "modem/il2p.h"
 #include "modem/qpsk_tx.h"
 #include "modem/qpsk_rx.h"
-#define APP_VERSION "0.3.0"
+#define APP_VERSION "0.4.0"
 #define APP_MODE_NAME "3600 QPSK IL2P+CRC (NinoTNC mode 5)"
 #define APP_MODULATION "QPSK 1800 Bd"
 #define APP_FRAMING "IL2P+CRC"
@@ -64,7 +64,7 @@
 #include "modem/il2p.h"
 #include "modem/qpsk_tx.h"
 #include "modem/qpsk_rx.h"
-#define APP_VERSION "0.3.0"
+#define APP_VERSION "0.4.0"
 #define APP_MODE_NAME "600 QPSK IL2P+CRC (NinoTNC mode 9)"
 #define APP_MODULATION "QPSK 300 Bd"
 #define APP_FRAMING "IL2P+CRC"
@@ -167,12 +167,14 @@ static qpsk_tx_t g_qpsk_tx;
 static uint8_t g_psk_wire[IL2P_MAX_WIRE_BYTES];
 #endif
 
-/* RX state shared by the AFSK and PSK paths. */
-static uint8_t g_rx_buf[RX_SLOTS][AX25_MAX_FRAME];
+/* RX state shared by the AFSK and PSK paths. The profile protocol wrapper
+ * adds 2 bytes; the mule also carries a 2-byte FCS. */
+#define RX_FRAME_BUF_BYTES (AX25_MAX_FRAME + 2u)
+static uint8_t g_rx_buf[RX_SLOTS][RX_FRAME_BUF_BYTES];
 static volatile uint8_t g_rx_full[RX_SLOTS];
 static volatile uint16_t g_rx_len[RX_SLOTS];
 #if APP_MODE == 0
-static uint8_t g_rx_scratch[AX25_MAX_FRAME];
+static uint8_t g_rx_scratch[RX_FRAME_BUF_BYTES];
 static uint8_t g_rx_active;
 static afsk_demod_t g_demod;
 static hdlc_rx_t g_hdlc;
@@ -221,6 +223,7 @@ static uint16_t g_modem_retry_at_ms;
 static uint16_t g_host_seq_expected;
 static uint16_t g_host_seq_last_acked;
 static uint16_t g_last_host_ms;
+static uint32_t g_protocol_features;
 
 /* Wire RX framing state. */
 static uint8_t g_cobs_rx[WIRE_MAX_ENCODED];
@@ -275,10 +278,11 @@ typedef struct {
     uint8_t used;
     uint8_t priority;
     uint8_t addr_idx;      /* 0..7 table, ADDR_IDX_EVERYONE */
+    uint8_t protocol;
     uint32_t tag;
     uint32_t order;
     uint16_t len;
-    uint8_t data[AX25_MAX_PAYLOAD + 2u]; /* FCS appended at kickoff */
+    uint8_t data[AX25_MAX_PAYLOAD + 4u]; /* wrapper and FCS at kickoff */
 } txq_entry_t;
 
 typedef struct {
@@ -933,6 +937,7 @@ static void session_deactivate(void)
     g_session_active = 0u;
     g_closing = 0u;
     g_close_queued = 0u;
+    g_protocol_features = 0u;
     g_modem_waiting_ack = 0u;
     g_modem_out_len = 0u;
     for (i = 0u; i < RX_SLOTS; i++) {
@@ -990,14 +995,14 @@ static void send_hello_ack(void)
     uint8_t name_len = (uint8_t)(sizeof(APP_MODEM_NAME) - 1u);
     uint8_t ver_len = (uint8_t)(sizeof(APP_VERSION) - 1u);
     uint32_t caps = CAP_EXACT_TRANSMITTED | CAP_CANCEL | CAP_CHANNEL_BUSY |
-                    CAP_CONGESTION | CAP_OCCUPANCY | CAP_EXPEDITED_SLOT |
-                    CAP_CLOSED | CAP_METADATA;
+                    CAP_CONGESTION | CAP_OCCUPANCY | CAP_EXPEDITED_SLOT;
 
     put8(pl, &p, WIRE_VERSION);
     put16(pl, &p, WIRE_MAX_DECODED);
     put16(pl, &p, APP_MAX_DATAGRAM);
     put32(pl, &p, BOARD_T3_TICK_HZ);
     put32(pl, &p, caps);
+    put32(pl, &p, g_protocol_features);
     put16(pl, &p, LEASE_TIMEOUT_MS);
     put32(pl, &p, ACK_TIMEOUT_MS);
     put8(pl, &p, name_len);
@@ -1012,23 +1017,26 @@ static uint8_t host_start_session(const uint8_t *payload, uint16_t len)
     uint8_t min_v;
     uint8_t max_v;
     uint16_t host_max;
+    uint32_t host_features;
     uint8_t name_len;
     uint8_t i;
 
-    if (len < 5u) {
+    if (len < 9u) {
         return 0u;
     }
     min_v = payload[0];
     max_v = payload[1];
     host_max = rd_u16(payload + 2);
-    name_len = payload[4];
-    if ((uint16_t)(5u + name_len) != len || name_len > 31u) {
+    host_features = rd_u32(payload + 4);
+    name_len = payload[8];
+    if ((uint16_t)(9u + name_len) != len || name_len > 31u) {
         return 0u;
     }
     if (min_v > WIRE_VERSION || max_v < WIRE_VERSION ||
         host_max < MIN_HOST_MAX_FRAME) {
         return 0u;
     }
+    g_protocol_features = host_features & FEAT_SUPPORTED;
 
     tx_abort_now();
     utx_flush();
@@ -1260,14 +1268,12 @@ static void handle_send(const wire_msg_t *msg)
     uint8_t found = 0u;
     uint8_t resp;
 
-    (void)protocol;
     if (msg->len < 6u) {
         return;
     }
     tag = rd_u32(msg->payload);
     flags = msg->payload[4];
     protocol = msg->payload[5];
-    (void)protocol;
     pos = 6u;
     if (!addr_parse(msg->payload, msg->len, &pos, &to)) {
         return;
@@ -1344,6 +1350,7 @@ static void handle_send(const wire_msg_t *msg)
         g_txq[slot].priority = (uint8_t)((flags & 0x01u) ? 1u : 0u);
         g_txq[slot].addr_idx = (uint8_t)addr_idx;
         g_txq[slot].tag = tag;
+        g_txq[slot].protocol = protocol;
         g_queue_order++;
         if (g_queue_order == 0ul || g_queue_order == 0xFFFFFFFFul) {
             g_queue_order = 1ul;
@@ -1663,16 +1670,22 @@ static void host_handle_reliable(const wire_msg_t *msg)
         }
         break;
     case MSG_META_GET:
-        handle_meta_get(msg);
+        if ((g_protocol_features & FEAT_METADATA) != 0ul) {
+            handle_meta_get(msg);
+        }
         break;
     case MSG_SET_CONFIG:
-        handle_set_config(msg);
+        if ((g_protocol_features & FEAT_MANAGEMENT_CONFIG) != 0ul) {
+            handle_set_config(msg);
+        }
         break;
     case MSG_CLOSE:
         handle_close(msg);
         break;
     case MSG_ENTER_BOOTLOADER:
-        handle_enter_bootloader(msg);
+        if ((g_protocol_features & FEAT_PROFILE_EXTENSIONS) != 0ul) {
+            handle_enter_bootloader(msg);
+        }
         break;
     default:
         break;
@@ -1896,6 +1909,8 @@ static void tx_kickoff(void)
     uint8_t i;
     uint8_t want_priority;
     uint16_t flen;
+    uint16_t work_len;
+    uint16_t j;
     int16_t nbits;
     uint8_t addr_idx;
     uint32_t tag;
@@ -1926,8 +1941,19 @@ static void tx_kickoff(void)
     addr_idx = g_txq[slot].addr_idx;
     tag = g_txq[slot].tag;
     priority = g_txq[slot].priority;
+    work_len = g_txq[slot].len;
+    if (g_txq[slot].protocol != 0u) {
+        /* Profile encapsulation for non-AX.25 host protocols: a leading
+         * 0xFF cannot be the first byte of an AX.25 address field. */
+        for (j = work_len; j > 0u; j--) {
+            g_txq[slot].data[j + 1u] = g_txq[slot].data[j - 1u];
+        }
+        g_txq[slot].data[0] = HOST_PROTO_MAGIC;
+        g_txq[slot].data[1] = g_txq[slot].protocol;
+        work_len = (uint16_t)(work_len + 2u);
+    }
 #if APP_MODE == 0
-    flen = ax25_append_fcs(g_txq[slot].data, g_txq[slot].len,
+    flen = ax25_append_fcs(g_txq[slot].data, work_len,
                            sizeof(g_txq[slot].data));
     nbits = (flen == 0u) ? -1 :
             hdlc_encode(g_txq[slot].data, flen, g_tx_bits, sizeof(g_tx_bits),
@@ -1941,7 +1967,7 @@ static void tx_kickoff(void)
         uint16_t wire_len = 0u;
         uint32_t pbits;
 
-        if (il2p_encode_frame(g_txq[slot].data, g_txq[slot].len,
+        if (il2p_encode_frame(g_txq[slot].data, work_len,
                               g_psk_wire, sizeof(g_psk_wire),
                               &wire_len) != IL2P_OK) {
             (void)queue_remove(slot, 1u, DROP_NO_LONGER_FITS);
@@ -2146,11 +2172,12 @@ static void pulse_crc_led(void)
     g_crc_led_until = (uint16_t)(g_ms_ticks + CRC_LED_MS);
 }
 
-static uint8_t emit_received(const uint8_t *datagram, uint16_t len)
+static uint8_t emit_received(const uint8_t *datagram, uint16_t len,
+                             uint8_t protocol)
 {
     uint16_t p = 0u;
     put8(g_event_payload, &p, 0u); /* no from, no for, no quality */
-    put8(g_event_payload, &p, 0x00u); /* protocol AX.25 frame */
+    put8(g_event_payload, &p, protocol);
     put8(g_event_payload, &p, 3u); /* Addressing.Unknown */
     put16(g_event_payload, &p, len);
     put_bytes(g_event_payload, &p, datagram, len);
@@ -2164,20 +2191,36 @@ static void service_rx_frames(void)
     for (i = 0u; i < RX_SLOTS; i++) {
         if (g_rx_full[i]) {
             uint16_t len = g_rx_len[i];
+            uint16_t raw_len;
+            uint16_t out_len;
+            uint8_t protocol = 0u;
+            const uint8_t *payload = g_rx_buf[i];
 #if APP_MODE == 0
-            uint8_t valid = (uint8_t)(len >= 3u && len <= AX25_MAX_FRAME &&
+            uint8_t valid = (uint8_t)(len >= 3u && len <= RX_FRAME_BUF_BYTES &&
                                       ax25_check_frame(g_rx_buf[i], len));
-            uint16_t out_len = (uint16_t)(len - 2u);
+            raw_len = (uint16_t)(len - 2u);
 #else
-            uint8_t valid = (uint8_t)(len >= 1u && len <= AX25_MAX_FRAME);
-            uint16_t out_len = len;
+            uint8_t valid = (uint8_t)(len >= 1u && len <= IL2P_MAX_FRAME_BYTES);
+            raw_len = len;
 #endif
+            out_len = raw_len;
+            if (valid && raw_len >= 2u && payload[0] == HOST_PROTO_MAGIC) {
+                protocol = payload[1];
+                payload += 2;
+                out_len = (uint16_t)(raw_len - 2u);
+                if (out_len == 0u) {
+                    valid = 0u;
+                }
+            }
+            if (out_len > APP_MAX_DATAGRAM) {
+                valid = 0u;
+            }
             if (!g_session_active || g_closing) {
                 g_rx_full[i] = 0u;
             } else if (valid) {
                 if ((uint32_t)evt_free() >=
-                    (uint32_t)3u + 10u + len + g_outcome_reserve) {
-                    if (emit_received(g_rx_buf[i], out_len)) {
+                    (uint32_t)3u + 10u + out_len + g_outcome_reserve) {
+                    if (emit_received(payload, out_len, protocol)) {
                         g_rx_packets++;
                         pulse_pkt_led();
                     }
@@ -2199,7 +2242,7 @@ static void psk_rx_frame_cb(void *user, const uint8_t *frame, uint16_t len)
     uint8_t i;
 
     (void)user;
-    if (len == 0u || len > AX25_MAX_FRAME) {
+    if (len == 0u || len > IL2P_MAX_FRAME_BYTES) {
         return;
     }
     for (i = 0u; i < RX_SLOTS; i++) {
@@ -2300,7 +2343,7 @@ void app_init(void)
 #if APP_MODE == 0
     g_rx_active = 0u;
     afsk_demod_init(&g_demod);
-    hdlc_rx_init(&g_hdlc, g_rx_buf[0], AX25_MAX_FRAME);
+    hdlc_rx_init(&g_hdlc, g_rx_buf[0], RX_FRAME_BUF_BYTES);
     g_demod_energy = 0;
 #else
     g_psk_adc_head = 0u;
@@ -2316,6 +2359,7 @@ void app_init(void)
     g_session_active = 0u;
     g_closing = 0u;
     g_close_queued = 0u;
+    g_protocol_features = 0u;
     g_modem_waiting_ack = 0u;
     g_modem_out_len = 0u;
     g_modem_seq_next = 1u;
@@ -2552,9 +2596,9 @@ void __attribute__((interrupt, no_auto_psv)) _AD1Interrupt(void)
             }
             g_rx_active = next;
             if (next < RX_SLOTS) {
-                hdlc_rx_rebind(&g_hdlc, g_rx_buf[next], AX25_MAX_FRAME);
+                hdlc_rx_rebind(&g_hdlc, g_rx_buf[next], RX_FRAME_BUF_BYTES);
             } else {
-                hdlc_rx_rebind(&g_hdlc, g_rx_scratch, AX25_MAX_FRAME);
+                hdlc_rx_rebind(&g_hdlc, g_rx_scratch, RX_FRAME_BUF_BYTES);
             }
         }
     }

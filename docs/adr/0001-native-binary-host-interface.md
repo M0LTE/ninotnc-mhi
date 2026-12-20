@@ -43,7 +43,7 @@ NinoTNC host protocol. It is not the intended host interface for further work.
   API; see ADR 0002 for how stock flashing compatibility is handled.
 - The wire format is not specified by `Packet.ModemHost`; we must define it
   and test it. The proposed prototype is specified in
-  `docs/host-wire-format.md`, implemented by firmware v0.2.0/v0.3.0 and
+  `docs/host-wire-format.md`, implemented by firmware v0.4.0 and
   the Python host tools, and remains open to revision.
 - Eliminating KISS lets the protocol stay binary and compact at 57600 baud,
   which matters for event bursts and future higher-rate modes.

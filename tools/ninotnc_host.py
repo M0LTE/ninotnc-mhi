@@ -39,7 +39,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Optional
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 MAX_FRAME = 640
 MIN_FRAME = 11
 HEADER_SIZE = 9
@@ -132,8 +132,19 @@ CAPABILITY_BITS = (
     ("expedited_first_slot", 10),
     ("sender_address", 11),
     ("quality", 12),
-    ("closed", 13),
-    ("metadata", 14),
+)
+
+# Protocol feature bits negotiated in HELLO/HELLO_ACK, separate from
+# Packet.ModemHost capabilities.
+FEAT_METADATA = 1 << 0
+FEAT_MANAGEMENT_CONFIG = 1 << 1
+FEAT_PROFILE_EXTENSIONS = 1 << 2
+SUPPORTED_FEATURES = (FEAT_METADATA | FEAT_MANAGEMENT_CONFIG |
+                      FEAT_PROFILE_EXTENSIONS)
+FEATURE_BITS = (
+    ("metadata", 0),
+    ("management_config", 1),
+    ("profile_extensions", 2),
 )
 
 IDENTITY_RESULT_NAMES = {
@@ -674,8 +685,6 @@ class Capabilities:
     expedited_first_slot: bool
     sender_address: bool
     quality: bool
-    closed: bool
-    metadata: bool
 
     @classmethod
     def from_raw(cls, raw: int) -> "Capabilities":
@@ -695,12 +704,34 @@ class Capabilities:
             expedited_first_slot=bool(raw & (1 << 10)),
             sender_address=bool(raw & (1 << 11)),
             quality=bool(raw & (1 << 12)),
-            closed=bool(raw & (1 << 13)),
-            metadata=bool(raw & (1 << 14)),
         )
 
     def names(self) -> list[str]:
         return [name for name, bit in CAPABILITY_BITS if self.raw & (1 << bit)]
+
+
+@dataclass(frozen=True)
+class ProtocolFeatures:
+    raw: int
+
+    @classmethod
+    def from_raw(cls, raw: int) -> "ProtocolFeatures":
+        return cls(raw=raw & 0xFFFFFFFF)
+
+    @property
+    def metadata(self) -> bool:
+        return bool(self.raw & FEAT_METADATA)
+
+    @property
+    def management_config(self) -> bool:
+        return bool(self.raw & FEAT_MANAGEMENT_CONFIG)
+
+    @property
+    def profile_extensions(self) -> bool:
+        return bool(self.raw & FEAT_PROFILE_EXTENSIONS)
+
+    def names(self) -> list[str]:
+        return [name for name, bit in FEATURE_BITS if self.raw & (1 << bit)]
 
 
 @dataclass(frozen=True)
@@ -710,6 +741,7 @@ class HelloAck:
     max_datagram: int
     clock_hz: int
     capabilities: Capabilities
+    protocol_features: ProtocolFeatures
     lease_ms: int
     ack_timeout_ms: int
     modem_name: str
@@ -967,11 +999,14 @@ class UnknownMessage:
 
 
 def encode_hello(client_name: str = "ninotnc_host",
-                 host_max_frame: int = DEFAULT_HOST_MAX_FRAME) -> bytes:
+                 host_max_frame: int = DEFAULT_HOST_MAX_FRAME,
+                 host_features: int = SUPPORTED_FEATURES) -> bytes:
     name = client_name.encode("utf-8") if isinstance(client_name, str) else bytes(client_name)
     if len(name) > 31:
         raise ValueError("client name must be at most 31 bytes")
-    return struct.pack("<BBHB", 1, 1, host_max_frame & 0xFFFF, len(name)) + name
+    return (struct.pack("<BBHIB", PROTOCOL_VERSION, PROTOCOL_VERSION,
+                        host_max_frame & 0xFFFF,
+                        host_features & 0xFFFFFFFF, len(name)) + name)
 
 
 def parse_hello_ack(payload: bytes) -> HelloAck:
@@ -981,6 +1016,7 @@ def parse_hello_ack(payload: bytes) -> HelloAck:
     max_datagram = reader.u16()
     clock_hz = reader.u32()
     cap_raw = reader.u32()
+    feature_raw = reader.u32()
     lease_ms = reader.u16()
     ack_timeout_ms = reader.u32()
     name_len = reader.u8()
@@ -994,6 +1030,7 @@ def parse_hello_ack(payload: bytes) -> HelloAck:
         max_datagram=max_datagram,
         clock_hz=clock_hz,
         capabilities=Capabilities.from_raw(cap_raw),
+        protocol_features=ProtocolFeatures.from_raw(feature_raw),
         lease_ms=lease_ms,
         ack_timeout_ms=ack_timeout_ms,
         modem_name=modem_name,
@@ -1630,6 +1667,7 @@ class HostSession:
         heartbeat_interval: float = DEFAULT_HEARTBEAT_INTERVAL,
         client_name: str = "ninotnc_host",
         host_max_frame: int = DEFAULT_HOST_MAX_FRAME,
+        host_features: int = SUPPORTED_FEATURES,
         max_frame: int = MAX_FRAME,
     ) -> None:
         self.transport = coerce_transport(transport)
@@ -1637,6 +1675,8 @@ class HostSession:
         self.heartbeat_interval = float(heartbeat_interval)
         self.client_name = client_name
         self.host_max_frame = int(host_max_frame)
+        self.host_features = int(host_features) & 0xFFFFFFFF
+        self._outstanding: dict[int, LinkAddress] = {}
         self._decoder = FrameDecoder(max_decoded=max_frame)
         self.event_queue: "queue.Queue[Any]" = queue.Queue()
         self._callbacks: list[Callable[[Any], Any]] = []
@@ -1884,8 +1924,11 @@ class HostSession:
                 self.last_parse_error = str(exc)
                 self.malformed_messages += 1
                 return
+            if isinstance(event, (Transmitted, Dropped)):
+                self._outstanding.pop(event.tag, None)
             if isinstance(event, Closed):
                 self.closed = True
+                self._outstanding.clear()
             self._dispatch(event)
             return
         if self.last_acked_modem_seq != 0 and msg.seq == self.last_acked_modem_seq:
@@ -1929,13 +1972,40 @@ class HostSession:
 
     # -- session operations --------------------------------------------------
 
+    def _synthesize_link_closed(self) -> None:
+        """Close the active local session with LinkClosed drops and Closed.
+
+        Used when the host adapter starts a new session or disconnects
+        without the modem having emitted a close (transport loss, reconnect
+        or lease expiry). Every accepted datagram still awaiting an outcome
+        ends with Dropped(LinkClosed) before Closed is raised.
+        """
+        if not self.handshaken or self.closed:
+            return
+        tags = list(self._outstanding.keys())
+        for tag in tags:
+            self._dispatch(Dropped(tag=tag, reason=3))
+        self._outstanding.clear()
+        self.closed = True
+        self._dispatch(Closed())
+
+    def _require_feature(self, bit: int, name: str) -> None:
+        self._require_session()
+        features = (self.hello_ack.protocol_features
+                    if self.hello_ack is not None else None)
+        if features is None or not (features.raw & bit):
+            raise RuntimeError(f"modem did not negotiate the {name} extension")
+
     def handshake(self, timeout: float = 2.0,
                   retry_interval: Optional[float] = None,
                   client_name: Optional[str] = None) -> HelloAck:
         """Send HELLO and wait for HELLO_ACK, starting a new session."""
         name = self.client_name if client_name is None else client_name
         retry = self.ack_timeout if retry_interval is None else float(retry_interval)
+        if self.handshaken and not self.closed and not self.bootloader_mode:
+            self._synthesize_link_closed()
         self._reset_session_state()
+        self._outstanding.clear()
         self.closed = False
         self.bootloader_mode = False
         self.handshaken = False
@@ -1943,7 +2013,8 @@ class HostSession:
         self._decoder.reset()
         waiter = self._add_waiter(HelloAck)
         hello_frame = encode_frame(
-            MSG_HELLO, encode_hello(name, self.host_max_frame))
+            MSG_HELLO, encode_hello(name, self.host_max_frame,
+                                    self.host_features))
         deadline = time.monotonic() + timeout
         next_send = time.monotonic()
         try:
@@ -2030,13 +2101,23 @@ class HostSession:
         payload = encode_send(
             datagram, to, from_, tag=tag, protocol=protocol,
             expedited=expedited, report_wanted=report_wanted)
-        return self._reliable_request(
-            MSG_SEND, payload, SendResponse, timeout=timeout)
+        key = tag & 0xFFFFFFFF
+        self._outstanding[key] = to
+        try:
+            response = self._reliable_request(
+                MSG_SEND, payload, SendResponse, timeout=timeout)
+        except Exception:
+            self._outstanding.pop(key, None)
+            raise
+        if response.result != 0:
+            self._outstanding.pop(key, None)
+        return response
 
     def set_config(self, *, keyup_ms: Optional[int] = None,
                    preamble_ms: Optional[int] = None,
                    tail_ms: Optional[int] = None,
                    timeout: float = 2.0) -> ConfigResponse:
+        self._require_feature(FEAT_MANAGEMENT_CONFIG, "management/config")
         payload = encode_set_config(
             keyup_ms=keyup_ms, preamble_ms=preamble_ms, tail_ms=tail_ms)
         return self._reliable_request(
@@ -2059,6 +2140,7 @@ class HostSession:
 
     def meta_get(self, keys: Optional[Iterable[int]] = None,
                  timeout: float = 2.0) -> MetaList:
+        self._require_feature(FEAT_METADATA, "metadata")
         key_list = [] if keys is None else [int(k) & 0xFFFF for k in keys]
         if len(key_list) > 0xFFFF:
             raise ValueError("too many metadata keys")
@@ -2109,7 +2191,7 @@ class HostSession:
         the raw 'K' if it arrived in the same serial read as the ACK. No more
         native frames are sent or processed after this call returns.
         """
-        self._require_session()
+        self._require_feature(FEAT_PROFILE_EXTENSIONS, "profile extensions")
         deadline = time.monotonic() + timeout
         if self._pending is not None:
             self._wait_until(lambda: self._pending is None, deadline, "pending ACK")
@@ -2138,6 +2220,7 @@ class HostSession:
             self._pending = None
             self.bootloader_mode = True
             self._decoder.reset()
+            self._synthesize_link_closed()
             return leftover
         except TimeoutError:
             leftover = self._decoder.take_buffered()
@@ -2145,10 +2228,13 @@ class HostSession:
                 self._pending = None
                 self.bootloader_mode = True
                 self._decoder.reset()
+                self._synthesize_link_closed()
                 return leftover
             raise
 
     def disconnect(self) -> None:
+        if not self.bootloader_mode:
+            self._synthesize_link_closed()
         close = getattr(self.transport, "close", None)
         if callable(close):
             close()
@@ -2198,12 +2284,14 @@ def _format_meta_value(item: MetaItem) -> str:
 def format_event(obj: Any) -> str:
     if isinstance(obj, HelloAck):
         caps = ", ".join(obj.capabilities.names()) or "none"
+        feats = ", ".join(obj.protocol_features.names()) or "none"
         return (
             f"HELLO_ACK protocol={obj.selected_version} modem={obj.modem_name!r} "
             f"firmware={obj.fw_version!r} max_frame={obj.modem_max_frame} "
             f"max_datagram={obj.max_datagram} clock_hz={obj.clock_hz} "
             f"lease_ms={obj.lease_ms} ack_timeout_ms={obj.ack_timeout_ms} "
-            f"capabilities=0x{obj.capabilities.raw:08x} [{caps}]"
+            f"capabilities=0x{obj.capabilities.raw:08x} [{caps}] "
+            f"features=0x{obj.protocol_features.raw:08x} [{feats}]"
         )
     if isinstance(obj, Transmitted):
         fmt = "none" if obj.format is None else str(obj.format)
@@ -2344,6 +2432,8 @@ def _print_hello_ack(ack: HelloAck) -> None:
     print(f"ack timeout: {ack.ack_timeout_ms} ms")
     names = ", ".join(ack.capabilities.names()) or "none"
     print(f"capabilities: 0x{ack.capabilities.raw:08x} ({names})")
+    feats = ", ".join(ack.protocol_features.names()) or "none"
+    print(f"protocol features: 0x{ack.protocol_features.raw:08x} ({feats})")
 
 
 def _drain_and_print(session: HostSession, *, show_pong: bool = False) -> None:
@@ -2381,6 +2471,8 @@ def _cmd_status(session: HostSession, args: argparse.Namespace) -> int:
     print(f"clock: {ack.clock_hz} Hz")
     names = ", ".join(ack.capabilities.names()) or "none"
     print(f"capabilities: 0x{ack.capabilities.raw:08x} ({names})")
+    feats = ", ".join(ack.protocol_features.names()) or "none"
+    print(f"protocol features: 0x{ack.protocol_features.raw:08x} ({feats})")
     result = session.meta_get(None, timeout=args.timeout)
     print(f"metadata: {len(result.items)} items")
     for item in result.items:

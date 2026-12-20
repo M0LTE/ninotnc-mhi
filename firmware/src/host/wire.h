@@ -10,7 +10,7 @@
 
 #include <stdint.h>
 
-#define WIRE_VERSION 1u
+#define WIRE_VERSION 2u
 #define WIRE_HEADER_LEN 9u
 #define WIRE_CRC_LEN 2u
 #define WIRE_MAX_DECODED 640u
@@ -64,8 +64,17 @@
 #define CAP_EXPEDITED_SLOT    (1ul << 10)
 #define CAP_SENDER_ADDRESS    (1ul << 11)
 #define CAP_QUALITY           (1ul << 12)
-#define CAP_CLOSED            (1ul << 13)
-#define CAP_METADATA          (1ul << 14)
+
+/* Protocol feature bits negotiated in HELLO/HELLO_ACK. These are separate
+ * from Packet.ModemHost ModemCapabilities. */
+#define FEAT_METADATA          (1ul << 0)
+#define FEAT_MANAGEMENT_CONFIG (1ul << 1)
+#define FEAT_PROFILE_EXTENSIONS (1ul << 2)
+#define FEAT_SUPPORTED (FEAT_METADATA | FEAT_MANAGEMENT_CONFIG | FEAT_PROFILE_EXTENSIONS)
+
+/* NinoTNC profile encapsulation for non-AX.25 host protocols. The first
+ * byte 0xFF cannot begin an AX.25 address field. */
+#define HOST_PROTO_MAGIC 0xFFu
 
 /* Address encoding tags. */
 #define ADDR_KIND_EVERYONE 0xFFu
