@@ -163,7 +163,8 @@ troubleshooting and recovery are in
 | [docs/hardware.md](docs/hardware.md) | N9600A4r2 schematic analysis, pin map and signal paths |
 | [docs/bootloader.md](docs/bootloader.md) | stock bootloader layout, entry paths, flasher and recovery |
 | [docs/bringup.md](docs/bringup.md) | build, flash, smoke test, receive test, timing config and troubleshooting checklist |
-| [docs/adr/](docs/adr/README.md) | architecture decision records 0001 to 0005 |
+| [docs/ofdm-fm-subset-plan.md](docs/ofdm-fm-subset-plan.md) | proposed staged plan, gates and host mode boundary for a reduced OFDM-FM subset (ADR 0006) |
+| [docs/adr/](docs/adr/README.md) | architecture decision records 0001 to 0006 |
 
 ## Repository layout
 

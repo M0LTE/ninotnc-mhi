@@ -171,6 +171,22 @@ large `tx_preamble_ms` can still later fail bit-buffer packing at
 kickoff for a long datagram and be dropped with `NoLongerFits`; see the
 mode 5/9 section.
 
+### Host payload boundary and OFDM-FM direction
+
+The host-facing interface is intended to be payload-agnostic: host
+datagrams are opaque bytes, `LinkAddress` values are opaque, and the
+`LinkProtocol`/protocol byte is carried unchanged without modem parsing
+or filtering. The delivered v0.2.0/v0.3.0 profiles are stock-compatible
+NinoTNC modes whose mode layers happen to expect AX.25-shaped payloads
+(AX.25 HDLC/FCS for the mule, IL2P+CRC carrying a whole AX.25 frame for
+modes 5 and 9); in this prototype plain profile `SEND` ignores the
+protocol byte and `RECEIVED` reports 0, which is a known prototype gap.
+A future OFDM-FM mode must not inherit that AX.25 coupling: its host
+interface accepts opaque datagrams and carries the protocol byte
+end-to-end, with OFDM framing/coding owned by the mode layer. ADR 0006
+and `docs/ofdm-fm-subset-plan.md` define the reduced-subset plan and
+gates; see also the timing mapping below.
+
 ### OFDM-FM timing mapping
 
 For a future adaptive OFDM-FM image, `tx_keyup_ms` and `tx_tail_ms` stay

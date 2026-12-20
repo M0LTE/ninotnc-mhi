@@ -185,6 +185,22 @@ is active and the PING payload is 4 bytes.
 2 bad request, 3 unsupported. The host parser accepts it, but the current
 firmware never emits `ERROR`.
 
+## 4a. Payload and protocol-byte model
+
+The intended host interface is payload-agnostic. A host datagram is an
+opaque byte string, a link address is opaque, and the `protocol` byte is
+datagram metadata: the modem should carry it unchanged from `SEND` into
+the transmitted mode payload and from a received payload into
+`RECEIVED`, without filtering or interpreting it. Mode-specific framing
+(HDLC/AX.25 FCS for the mule, IL2P+CRC for modes 5/9, OFDM coding for
+future OFDM-FM) belongs below that boundary.
+
+The current v0.2.0/v0.3.0 prototype does not yet meet this: their mode
+profiles are stock-compatible AX.25-shaped modes, `SEND` accepts and
+discards `protocol`, and `RECEIVED` always reports 0. That is a prototype
+gap to fix before non-AX.25 or OFDM-FM use (ADR 0006). The OFDM-FM mode
+interface must not require AX.25 frames, callsigns, PID/FCS or HDLC.
+
 ## 5. Link address encoding
 
 An address in a payload is:
@@ -561,6 +577,16 @@ choices are explicitly provisional:
   not settled.
 - Bootloader escape: retaining the idle `C0 0D 37 C0` bytes is a
   maintenance compromise and may be revisited.
+- Payload and protocol-byte boundary: carry `protocol` unchanged through
+  TX/RX and keep mode framing out of the host layer; the current plain
+  profile discards it and reports 0 (see section 4a and ADR 0006).
+- Extension capability bits 13 (`Closed/Lifetime`) and 14 (`Metadata`):
+  decide whether they stay local serial-protocol extension bits, move to
+  a separate feature/extension word distinct from `ModemCapabilities`, or
+  are promoted as optional host-contract interfaces (`IModemLifetime`
+  already exists in the contract; metadata could become an optional
+  metadata/descriptor interface). They should not be confused with core
+  modem capabilities that drive packet delivery.
 - Accepted-datagram outcomes on reset: within a stable session accepted
   datagrams end in `TRANSMITTED` or `DROPPED` and `CLOSE` emits
   `DROPPED(LinkClosed)` before `CLOSED`, but new `HELLO` and lease expiry

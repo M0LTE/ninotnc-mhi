@@ -49,6 +49,8 @@ anti-alias filter.
   `Adaptive = false`, no path reports or failed-burst hints unless a real
   adaptive engine exists.
 - No OFDM code or OFDM-sized buffers are added to the stock firmware now.
+- A staged reduced-subset plan and host mode boundary are recorded in
+  ADR 0006 and `docs/ofdm-fm-subset-plan.md`.
 - When OFDM-FM is revisited, `tx_keyup_ms` and `tx_tail_ms` remain common
   radio settings, while each OFDM-FM format owns its acquisition preamble
   and sync structure; see `docs/design.md`.
