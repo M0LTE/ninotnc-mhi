@@ -71,6 +71,8 @@ MSG_SNAPSHOT = 0x28
 MSG_SNAPSHOT_RESPONSE = 0x29
 MSG_CLOSE = 0x2A
 MSG_ENTER_BOOTLOADER = 0x2B
+MSG_SET_CONFIG = 0x2C
+MSG_CONFIG_RESPONSE = 0x2D
 MSG_TRANSMITTED = 0x80
 MSG_DROPPED = 0x81
 MSG_RECEIVED = 0x82
@@ -104,6 +106,8 @@ MSG_NAMES = {
     MSG_SNAPSHOT_RESPONSE: "SNAPSHOT_RESPONSE",
     MSG_CLOSE: "CLOSE",
     MSG_ENTER_BOOTLOADER: "ENTER_BOOTLOADER",
+    MSG_SET_CONFIG: "SET_CONFIG",
+    MSG_CONFIG_RESPONSE: "CONFIG_RESPONSE",
     MSG_TRANSMITTED: "TRANSMITTED",
     MSG_DROPPED: "DROPPED",
     MSG_RECEIVED: "RECEIVED",
@@ -144,6 +148,16 @@ SEND_RESULT_NAMES = {
     2: "QueueFull",
     3: "NoIdentity",
 }
+
+CONFIG_RESULT_NAMES = {
+    0: "Accepted",
+    1: "Invalid",
+    2: "Unsupported",
+}
+
+CONFIG_KEY_KEYUP_MS = 0x0300
+CONFIG_KEY_PREAMBLE_MS = 0x0301
+CONFIG_KEY_TAIL_MS = 0x0302
 
 DROP_REASON_NAMES = {
     0: "Cancelled",
@@ -192,6 +206,10 @@ META_KEY_NAMES = {
     0x0202: "dip_switches",
     0x0203: "ptt_state",
     0x0204: "modem_clock",
+    0x0300: "tx_keyup_ms",
+    0x0301: "tx_preamble_ms",
+    0x0302: "tx_tail_ms",
+    0x0303: "tx_preamble_bits",
 }
 
 META_TYPE_NAMES = {
@@ -741,6 +759,16 @@ class MetaItem:
 
 
 @dataclass(frozen=True)
+class ConfigResponse:
+    corr_seq: int
+    result: int
+
+    @property
+    def result_name(self) -> str:
+        return CONFIG_RESULT_NAMES.get(self.result, f"Unknown({self.result})")
+
+
+@dataclass(frozen=True)
 class MetaList:
     corr_seq: int
     items: tuple[MetaItem, ...]
@@ -1043,6 +1071,34 @@ def encode_cancel_tag(tag: int) -> bytes:
 
 def encode_cancel_address(address: LinkAddress) -> bytes:
     return encode_address(address)
+
+
+def encode_set_config(*, keyup_ms: Optional[int] = None,
+                      preamble_ms: Optional[int] = None,
+                      tail_ms: Optional[int] = None) -> bytes:
+    items: list[tuple[int, int]] = []
+    if keyup_ms is not None:
+        items.append((CONFIG_KEY_KEYUP_MS, keyup_ms))
+    if preamble_ms is not None:
+        items.append((CONFIG_KEY_PREAMBLE_MS, preamble_ms))
+    if tail_ms is not None:
+        items.append((CONFIG_KEY_TAIL_MS, tail_ms))
+    if not items:
+        raise ValueError("at least one timing setting is required")
+    payload = struct.pack("<H", len(items))
+    for key, value in items:
+        if not (0 <= value <= 0xFFFF):
+            raise ValueError("timing value out of range")
+        payload += struct.pack("<HHH", key, 2, value)
+    return payload
+
+
+def parse_config_response(payload: bytes) -> ConfigResponse:
+    reader = _Reader(payload)
+    corr_seq = reader.u16()
+    result = reader.u8()
+    reader.require_end()
+    return ConfigResponse(corr_seq=corr_seq, result=result)
 
 
 def parse_cancel_response(payload: bytes) -> CancelResponse:
@@ -1847,6 +1903,8 @@ class HostSession:
             return parse_identity_response(payload)
         if msg_type == MSG_SEND_RESPONSE:
             return parse_send_response(payload)
+        if msg_type == MSG_CONFIG_RESPONSE:
+            return parse_config_response(payload)
         if msg_type == MSG_CANCEL_RESPONSE:
             return parse_cancel_response(payload)
         if msg_type == MSG_SNAPSHOT_RESPONSE:
@@ -1974,6 +2032,15 @@ class HostSession:
             expedited=expedited, report_wanted=report_wanted)
         return self._reliable_request(
             MSG_SEND, payload, SendResponse, timeout=timeout)
+
+    def set_config(self, *, keyup_ms: Optional[int] = None,
+                   preamble_ms: Optional[int] = None,
+                   tail_ms: Optional[int] = None,
+                   timeout: float = 2.0) -> ConfigResponse:
+        payload = encode_set_config(
+            keyup_ms=keyup_ms, preamble_ms=preamble_ms, tail_ms=tail_ms)
+        return self._reliable_request(
+            MSG_SET_CONFIG, payload, ConfigResponse, timeout=timeout)
 
     def cancel_tag(self, tag: int, timeout: float = 2.0) -> CancelResponse:
         return self._reliable_request(
@@ -2214,6 +2281,9 @@ def format_event(obj: Any) -> str:
         )
     if isinstance(obj, CancelResponse):
         return f"CANCEL_RESPONSE corr_seq={obj.corr_seq} count={obj.count}"
+    if isinstance(obj, ConfigResponse):
+        return (f"CONFIG_RESPONSE corr_seq={obj.corr_seq} "
+                f"result={obj.result_name} ({obj.result})")
     if isinstance(obj, SnapshotResponse):
         parts = [f"SNAPSHOT_RESPONSE corr_seq={obj.corr_seq} count={len(obj.entries)}"]
         parts.extend(format_event(entry) for entry in obj.entries)
@@ -2373,6 +2443,30 @@ def _cmd_monitor(session: HostSession, args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_config(session: HostSession, args: argparse.Namespace) -> int:
+    session.handshake(timeout=args.timeout)
+    if (args.keyup_ms is None and args.preamble_ms is None and
+            args.tail_ms is None):
+        result = session.meta_get(
+            [CONFIG_KEY_KEYUP_MS, CONFIG_KEY_PREAMBLE_MS,
+             CONFIG_KEY_TAIL_MS, 0x0303], timeout=args.timeout)
+        for item in result.items:
+            print(format_meta_item(item))
+        return 0
+    response = session.set_config(
+        keyup_ms=args.keyup_ms, preamble_ms=args.preamble_ms,
+        tail_ms=args.tail_ms, timeout=args.timeout)
+    print(format_event(response))
+    if response.result != 0:
+        return 1
+    result = session.meta_get(
+        [CONFIG_KEY_KEYUP_MS, CONFIG_KEY_PREAMBLE_MS,
+         CONFIG_KEY_TAIL_MS, 0x0303], timeout=args.timeout)
+    for item in result.items:
+        print(format_meta_item(item))
+    return 0
+
+
 def _cmd_close(session: HostSession, args: argparse.Namespace) -> int:
     session.handshake(timeout=args.timeout)
     session.close_session(timeout=args.timeout, wait_closed=True)
@@ -2416,6 +2510,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
     monitor.add_argument("--identity", default=None,
                          help="optional callsign to set before monitoring")
 
+    cfg = sub.add_parser("config",
+                         help="read or set TX key-up, preamble and tail timing")
+    cfg.add_argument("--keyup-ms", type=int, default=None,
+                     help="silent PTT key-up lead in ms (0..2550)")
+    cfg.add_argument("--preamble-ms", type=int, default=None,
+                     help="NinoTNC PSK preamble TXDELAY in ms (0..2550; mode 5/9 only)")
+    cfg.add_argument("--tail-ms", type=int, default=None,
+                     help="PTT hold after audio end in ms (0..2550)")
+
     sub.add_parser("close", help="send CLOSE and wait for CLOSED")
     return parser
 
@@ -2429,6 +2532,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "status": _cmd_status,
         "send-hello": _cmd_send_hello,
         "monitor": _cmd_monitor,
+        "config": _cmd_config,
         "close": _cmd_close,
     }
     session: Optional[HostSession] = None

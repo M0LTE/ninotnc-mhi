@@ -25,7 +25,6 @@
 
 #define APP_MODEM_NAME "N9600A native modem"
 #define APP_MAX_DATAGRAM 512u
-#define DEFAULT_TXDELAY_MS 300u
 #define DEFAULT_TXTAIL_MS 20u
 
 #if APP_MODE == 0
@@ -40,6 +39,7 @@
 #define APP_SYMBOL_RATE 1200ul
 #define APP_CARRIER_HZ 0ul
 #define APP_OCC_BW_HZ 0ul
+#define DEFAULT_KEYUP_MS 300u
 #define TX_PREAMBLE_FLAGS 16u
 #define TX_TAIL_FLAGS 2u
 #elif APP_MODE == 5
@@ -57,6 +57,8 @@
 #define APP_SYMBOL_RATE 1800ul
 #define APP_CARRIER_HZ 1650ul
 #define APP_OCC_BW_HZ 3000ul
+#define DEFAULT_KEYUP_MS 0u
+#define DEFAULT_PREAMBLE_MS 50u
 #elif APP_MODE == 9
 /* NinoTNC mode 9: 600 bit/s QPSK, 300 baud, 1500 Hz, IL2P+CRC, 500 Hz chunk. */
 #include "modem/il2p.h"
@@ -72,6 +74,8 @@
 #define APP_SYMBOL_RATE 300ul
 #define APP_CARRIER_HZ 1500ul
 #define APP_OCC_BW_HZ 500ul
+#define DEFAULT_KEYUP_MS 0u
+#define DEFAULT_PREAMBLE_MS 50u
 #else
 #error "APP_MODE must be 0 (mule), 5 or 9"
 #endif
@@ -232,6 +236,13 @@ static uint8_t g_evt_ring[EVT_RING_SIZE];
 static uint16_t g_evt_head;
 static uint16_t g_evt_tail;
 static uint16_t g_outcome_reserve;
+
+/* Radio timing configuration (persists across sessions until reboot). */
+static uint16_t g_tx_keyup_ms;
+static uint16_t g_tx_tail_ms;
+#if APP_MODE != 0
+static uint16_t g_tx_preamble_ms;
+#endif
 
 /* Identity (persists across sessions until reboot). */
 static uint8_t g_has_identity;
@@ -1136,7 +1147,21 @@ static uint8_t meta_append_key(uint8_t *b, uint16_t *p, uint16_t cap,
     case META_RX_FREQ_OFFSET:
         return meta_append_i32(b, p, cap, key,
                                qpsk_rx_frequency_offset_centihz(&g_qpsk_rx));
+    case META_TX_PREAMBLE_MS:
+        return meta_append_num(b, p, cap, key, META_TYPE_U16,
+                               g_tx_preamble_ms, 2u);
+    case META_TX_PREAMBLE_BITS:
+        return meta_append_num(b, p, cap, key, META_TYPE_U16,
+                               qpsk_tx_preamble_bits((uint8_t)APP_MODE,
+                                                     g_tx_preamble_ms),
+                               2u);
 #endif
+    case META_TX_KEYUP_MS:
+        return meta_append_num(b, p, cap, key, META_TYPE_U16,
+                               g_tx_keyup_ms, 2u);
+    case META_TX_TAIL_MS:
+        return meta_append_num(b, p, cap, key, META_TYPE_U16,
+                               g_tx_tail_ms, 2u);
     case META_SWITCHES:
         return meta_append_num(b, p, cap, key, META_TYPE_U8, read_mode_switches(), 1u);
     case META_TX_PTT:
@@ -1155,7 +1180,8 @@ static const uint16_t k_all_meta_keys[] = {
     META_MODE_NAME, META_MODULATION, META_FRAMING, META_BIT_RATE,
     META_SYMBOL_RATE, META_CARRIER_HZ, META_OCC_BW_HZ, META_MAX_DATAGRAM,
     META_NINO_MODE, META_SWITCHES, META_TX_PTT, META_UPTIME_TICKS,
-    META_RX_FREQ_OFFSET
+    META_RX_FREQ_OFFSET, META_TX_KEYUP_MS, META_TX_PREAMBLE_MS,
+    META_TX_TAIL_MS, META_TX_PREAMBLE_BITS
 };
 
 /* ------------------------------------------------------------------ */
@@ -1492,6 +1518,81 @@ static void handle_meta_get(const wire_msg_t *msg)
     (void)evt_put(MSG_META_LIST, g_event_payload, p);
 }
 
+static void handle_set_config(const wire_msg_t *msg)
+{
+    uint16_t pos = 0u;
+    uint16_t count;
+    uint16_t i;
+    uint16_t new_keyup = g_tx_keyup_ms;
+    uint16_t new_tail = g_tx_tail_ms;
+#if APP_MODE != 0
+    uint16_t new_preamble = g_tx_preamble_ms;
+#endif
+    uint8_t result = CONFIG_ACCEPTED;
+
+    if (msg->len < 2u) {
+        result = CONFIG_INVALID;
+    } else {
+        count = rd_u16(msg->payload);
+        pos = 2u;
+        for (i = 0u; i < count; i++) {
+            uint16_t key;
+            uint16_t vlen;
+            uint16_t value;
+            if ((uint32_t)pos + 4u > msg->len) {
+                result = CONFIG_INVALID;
+                break;
+            }
+            key = rd_u16(msg->payload + pos);
+            vlen = rd_u16(msg->payload + pos + 2u);
+            pos = (uint16_t)(pos + 4u);
+            if ((uint32_t)pos + vlen > msg->len) {
+                result = CONFIG_INVALID;
+                break;
+            }
+            if (key == META_TX_KEYUP_MS || key == META_TX_TAIL_MS ||
+                key == META_TX_PREAMBLE_MS) {
+                if (vlen != 2u) {
+                    result = CONFIG_INVALID;
+                    break;
+                }
+                value = rd_u16(msg->payload + pos);
+                if (value > TX_TIMING_MAX_MS) {
+                    result = CONFIG_INVALID;
+                    break;
+                }
+                if (key == META_TX_KEYUP_MS) {
+                    new_keyup = value;
+                } else if (key == META_TX_TAIL_MS) {
+                    new_tail = value;
+                } else {
+#if APP_MODE != 0
+                    new_preamble = value;
+#else
+                    result = CONFIG_UNSUPPORTED;
+                    break;
+#endif
+                }
+            } else {
+                result = CONFIG_UNSUPPORTED;
+                break;
+            }
+            pos = (uint16_t)(pos + vlen);
+        }
+        if (result == CONFIG_ACCEPTED && pos != msg->len) {
+            result = CONFIG_INVALID;
+        }
+    }
+    if (result == CONFIG_ACCEPTED) {
+        g_tx_keyup_ms = new_keyup;
+        g_tx_tail_ms = new_tail;
+#if APP_MODE != 0
+        g_tx_preamble_ms = new_preamble;
+#endif
+    }
+    enqueue_response(MSG_CONFIG_RESPONSE, msg->seq, &result, 1u);
+}
+
 static void drop_all_queued(uint8_t reason)
 {
     for (;;) {
@@ -1563,6 +1664,9 @@ static void host_handle_reliable(const wire_msg_t *msg)
         break;
     case MSG_META_GET:
         handle_meta_get(msg);
+        break;
+    case MSG_SET_CONFIG:
+        handle_set_config(msg);
         break;
     case MSG_CLOSE:
         handle_close(msg);
@@ -1846,7 +1950,7 @@ static void tx_kickoff(void)
         pbits = qpsk_tx_pack_frame_bits(g_tx_bits,
                                         (uint32_t)sizeof(g_tx_bits) * 8ul,
                                         (uint8_t)APP_MODE,
-                                        DEFAULT_TXDELAY_MS,
+                                        g_tx_preamble_ms,
                                         g_psk_wire, wire_len);
         if (pbits == 0ul ||
             qpsk_tx_init(&g_qpsk_tx, (uint8_t)APP_MODE, g_tx_bits,
@@ -1866,11 +1970,9 @@ static void tx_kickoff(void)
     g_tx_bit_phase = 0u;
     g_tx_tone = 1u;
     afsk_mod_init(&g_tx_mod);
-    g_tx_count = ms_to_samples(DEFAULT_TXDELAY_MS);
-#else
-    g_tx_count = 0ul; /* preamble bits carry TXDELAY */
 #endif
-    g_tx_tail_samples = ms_to_samples(DEFAULT_TXTAIL_MS);
+    g_tx_count = ms_to_samples(g_tx_keyup_ms);
+    g_tx_tail_samples = ms_to_samples(g_tx_tail_ms);
     g_tx_audio_start_tick = 0ul;
     g_tx_audio_end_tick = 0ul;
     g_tx_active.active = 1u;
@@ -2223,6 +2325,12 @@ void app_init(void)
     g_last_host_ms = 0u;
     g_has_identity = 0u;
     g_identity_len = 0u;
+
+    g_tx_keyup_ms = DEFAULT_KEYUP_MS;
+    g_tx_tail_ms = DEFAULT_TXTAIL_MS;
+#if APP_MODE != 0
+    g_tx_preamble_ms = DEFAULT_PREAMBLE_MS;
+#endif
 
     g_cobs_len = 0u;
     g_cobs_overflow = 0u;

@@ -175,6 +175,10 @@ Keys in v0.2.0:
 | 0x0202 | u8 | DIP switch nibble as wired |
 | 0x0203 | u8 | PTT state 0/1 |
 | 0x0204 | u64 | modem clock ticks (uptime) |
+| 0x0300 | u16 | configured PTT key-up lead, ms (0..2550) |
+| 0x0301 | u16 | configured NinoTNC PSK preamble TXDELAY, ms (0..2550; mode 5/9 images only) |
+| 0x0302 | u16 | configured PTT tail hold after audio, ms (0..2550) |
+| 0x0303 | u16 | effective preamble bits in the current PSK mode (read-only; mode 5/9 images only) |
 
 ## 7. Requests and responses
 
@@ -223,6 +227,25 @@ processed after that. The host waits for the bootloader's raw `K` and then
 speaks the stock bootloader ASCII/Intel HEX protocol. This is the primary
 flashing path; the idle-state `c0 0d 37 c0` escape remains as a recovery
 path for stock `flashtnc.py`.
+
+### 0x2c SET_CONFIG (request), 0x2d CONFIG_RESPONSE
+Request:
+```
+u16 item_count
+repeat item_count:
+  u16 key
+  u16 len
+  u8  value[len]
+```
+Known settable keys are `0x0300` (tx key-up ms), `0x0301` (NinoTNC PSK
+preamble TXDELAY ms, mode 5/9 images only) and `0x0302` (tx tail ms), each
+with `len = 2` and an unsigned value 0..2550. A request is atomic: validate
+all items before applying any. Response: `u16 corr_seq`, `u8 result`
+(0 Accepted, 1 Invalid malformed/out-of-range, 2 Unsupported unknown key or
+key not applicable to this image). Values persist across sessions until
+reboot, apply from the next burst, and are reflected by metadata
+`0x0300..0x0303`. The host should not put TX timing in `SEND`; it stays
+modem configuration.
 
 ### Link state entry encoding (used by LINK_STATE and SNAPSHOT)
 ```
@@ -353,11 +376,48 @@ capability mask. Mode metadata and link/transmitted values change:
 The host datagram is a whole AX.25 frame without FCS; the modem applies
 IL2P+CRC framing (Type 0 with the RESERVED bit set, RS parity and
 Hamming-encoded CRC-16/X.25 trailer) instead of AX.25 HDLC/FCS. Airtime in
-`TRANSMITTED` covers the preamble, sync, IL2P bits and the flushed RRC
-tail; TXDELAY is carried as all-zero preamble bits rather than silent
-keyed lead. RX uses the fixed-point QPSK demodulator plus the same IL2P+CRC
-deframer; valid frames raise `RECEIVED` with addressing Unknown and no
+`TRANSMITTED` covers the audio from the start of the preamble through the
+flushed RRC tail; key-up lead before audio and PTT tail after audio are
+not part of audio airtime but do count as own channel busy/occupancy.
+
+TX timing in v0.3.0:
+
+| Setting | Mode 5/9 default | Mule default | Meaning |
+|---|---|---|---|
+| `tx_keyup_ms` | 0 ms | 300 ms | silent keyed PTT lead before audio |
+| `tx_preamble_ms` | 50 ms | unsupported (fixed 16 HDLC flags) | PSK all-zero preamble duration; effective bits = max(32, ms * bit_rate / 1000) rounded even |
+| `tx_tail_ms` | 20 ms | 20 ms | PTT hold after the last audio sample |
+
+At the 50 ms default the effective preamble is 32 bits (53.3 ms minimum)
+in mode 9 and 180 bits (50 ms) in mode 5. Key-up, preamble and tail are
+settable with `SET_CONFIG` (0..2550 ms); `tx_preamble_bits` metadata gives
+the resulting bit count.
+
+RX uses the fixed-point QPSK demodulator plus the same IL2P+CRC deframer;
+valid frames raise `RECEIVED` with addressing Unknown and no
 from/for/quality fields, like the mule. Metadata key `0x0200` reports the
 last tracked RX carrier offset in 0.01 Hz units (i32) and is omitted by
 the mule. The capability mask stays unchanged unless a receiver-specific
 capability is genuinely added.
+
+## 11. Timing settings and future OFDM-FM
+
+The native interface separates three timings that KISS historically
+conflated:
+
+1. `tx_keyup_ms`: physical radio/audio-chain key-up lead before any
+   symbol. Applies to every mode.
+2. Preamble/acquisition: for NinoTNC PSK modes this is `tx_preamble_ms`
+   converted to all-zero symbols. For an adaptive OFDM-FM burst it belongs
+   to the selected format's burst structure (openings, header and sync),
+   not to a host-chosen millisecond value. Key-up and tail remain common
+   radio settings; an OFDM-FM implementation should report its actual
+   burst preamble/header length through metadata or link state rather than
+   applying the PSK preamble formula. A future minimum key-up extension
+   can be added without touching `SEND`.
+3. `tx_tail_ms`: PTT hold after audio ends for radios with digital audio
+   chains or slow unkey. Applies to every mode and shows up in
+   `CHANNEL_BUSY`/occupancy, not in audio airtime.
+
+The host never sends PTT timing in `SEND`; retry/reply timers use
+`TRANSMITTED` and modem events, not a host-known lead-in value.

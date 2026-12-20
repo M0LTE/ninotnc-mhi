@@ -195,8 +195,14 @@ native flasher. `status` should report firmware 0.3.0, framing `IL2P+CRC`,
 the mode's bit/symbol rates, carrier and occupied bandwidth, an 18th
 metadata item `0x0200 rx_freq_offset`, and mode number 5 or 9.
 `send-hello` should raise `TRANSMITTED` with format 5/9, rate 3600/600,
-and airtime_ticks 26081 for mode 5 or 70081 for mode 9 (the 27-byte hello
-frame with 300 ms preamble and flushed RRC tail).
+and default airtime_ticks 14881 for mode 5 or 55873 for mode 9 (the
+27-byte hello frame with 50 ms preamble and flushed RRC tail). TX timing
+is read and set with `ninotnc_host.py config` (`--keyup-ms`,
+`--preamble-ms`, `--tail-ms`, each 0..2550 ms); metadata reports the
+effective `tx_preamble_bits`, and settings persist until reboot. Changing
+the mode 9 preamble from 50 ms to 100 ms changes `tx_preamble_bits` from
+32 to 60 and hello airtime ticks to 58561. Key-up and tail show up in
+`CHANNEL_BUSY` timing, not in airtime.
 
 The QPSK receiver is integrated and validated on host WAV fixtures (pdn,
 stock NinoTNC, QtSoundModem and demo recordings). A hardware RX audio test

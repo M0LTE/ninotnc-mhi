@@ -155,6 +155,7 @@ class FakeNativeModem:
         self.links: list[dict] = []
         self.link_room = 256
         self.identity: str | None = None
+        self.tx_config = {"keyup_ms": 0, "preamble_ms": 50, "tail_ms": 20}
         self.metadata: list[tuple[int, int, object]] = [
             (0x0001, 6, "N9600A native modem"),
             (0x0002, 6, "0.2.0"),
@@ -471,6 +472,53 @@ class FakeNativeModem:
                 self._queue_outcome(item)
             else:
                 self.tx_queue.append(item)
+            return
+        if msg.type == host.MSG_SET_CONFIG:
+            result = 0
+            updates = {}
+            try:
+                count = struct.unpack_from("<H", payload, 0)[0]
+                pos = 2
+                for _ in range(count):
+                    key, vlen = struct.unpack_from("<HH", payload, pos)
+                    pos += 4
+                    if pos + vlen > len(payload):
+                        result = 1
+                        break
+                    if key not in (host.CONFIG_KEY_KEYUP_MS,
+                                   host.CONFIG_KEY_PREAMBLE_MS,
+                                   host.CONFIG_KEY_TAIL_MS):
+                        result = 2
+                        break
+                    if vlen != 2:
+                        result = 1
+                        break
+                    value = struct.unpack_from("<H", payload, pos)[0]
+                    pos += vlen
+                    if value > 2550:
+                        result = 1
+                        break
+                    if key == host.CONFIG_KEY_KEYUP_MS:
+                        updates["keyup_ms"] = value
+                    elif key == host.CONFIG_KEY_PREAMBLE_MS:
+                        updates["preamble_ms"] = value
+                    else:
+                        updates["tail_ms"] = value
+                if result == 0 and pos != len(payload):
+                    result = 1
+            except struct.error:
+                result = 1
+            if result == 0:
+                self.tx_config.update(updates)
+            if result == 0:
+                for key, name in ((host.CONFIG_KEY_KEYUP_MS, "keyup_ms"),
+                                  (host.CONFIG_KEY_PREAMBLE_MS, "preamble_ms"),
+                                  (host.CONFIG_KEY_TAIL_MS, "tail_ms")):
+                    for idx, (mkey, _typ, _val) in enumerate(self.metadata):
+                        if mkey == key:
+                            self.metadata[idx] = (mkey, 2, self.tx_config[name])
+            self.outbox.append((host.MSG_CONFIG_RESPONSE,
+                                struct.pack("<HB", msg.seq, result)))
             return
         if msg.type == host.MSG_CANCEL_TAG:
             tag = struct.unpack_from("<I", payload, 0)[0]
@@ -896,6 +944,27 @@ class HostSessionTests(unittest.TestCase):
         self.assertGreater(pong.modem_tick, 1000)
         queued = session.drain_events()
         self.assertTrue(any(isinstance(e, host.Pong) for e in queued))
+
+    def test_set_config_updates_timing_and_validation(self) -> None:
+        transport, modem, session, ack = make_session()
+        response = session.set_config(
+            keyup_ms=10, preamble_ms=20, tail_ms=150, timeout=0.5)
+        self.assertEqual(response.result, 0)
+        self.assertEqual(response.result_name, "Accepted")
+        self.assertEqual(modem.tx_config,
+                         {"keyup_ms": 10, "preamble_ms": 20, "tail_ms": 150})
+        response = session.set_config(tail_ms=3000, timeout=0.5)
+        self.assertEqual(response.result, 1)
+        self.assertEqual(response.result_name, "Invalid")
+        self.assertEqual(modem.tx_config["tail_ms"], 150)
+        payload = host.encode_set_config(keyup_ms=1, tail_ms=2)
+        self.assertEqual(payload[:2], b"\x02\x00")
+        self.assertEqual(host.parse_config_response(
+            struct.pack("<HB", 7, 2)).result_name, "Unsupported")
+        with self.assertRaises(ValueError):
+            host.encode_set_config()
+        with self.assertRaises(ValueError):
+            host.encode_set_config(tail_ms=70000)
 
     def test_set_identity_send_transmitted_dropped_link_state(self) -> None:
         transport, modem, session, ack = make_session()

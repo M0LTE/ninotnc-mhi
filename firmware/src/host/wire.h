@@ -38,6 +38,8 @@
 #define MSG_SNAPSHOT_RESPONSE 0x29u
 #define MSG_CLOSE             0x2Au
 #define MSG_ENTER_BOOTLOADER  0x2Bu
+#define MSG_SET_CONFIG        0x2Cu
+#define MSG_CONFIG_RESPONSE   0x2Du
 
 #define MSG_TRANSMITTED       0x80u
 #define MSG_DROPPED           0x81u
@@ -98,6 +100,16 @@
 #define META_SWITCHES       0x0202u
 #define META_TX_PTT         0x0203u
 #define META_UPTIME_TICKS   0x0204u
+#define META_TX_KEYUP_MS    0x0300u
+#define META_TX_PREAMBLE_MS 0x0301u
+#define META_TX_TAIL_MS     0x0302u
+#define META_TX_PREAMBLE_BITS 0x0303u
+
+/* Configuration result codes. */
+#define CONFIG_ACCEPTED    0u
+#define CONFIG_INVALID     1u
+#define CONFIG_UNSUPPORTED 2u
+#define TX_TIMING_MAX_MS   2550u
 
 /* Result codes. */
 #define SEND_ACCEPTED   0u

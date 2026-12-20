@@ -216,3 +216,31 @@ false `CHANNEL_BUSY` events, one occupancy report (idle unreadable about
 (`format=9 rate_bps=600 airtime_ticks=70081`). The bench board is left
 running that final mode 9 image. Prebuilt hex files and hashes were
 refreshed for mule v0.2.0 and mode 5/9 v0.3.0.
+
+
+## 2026-12-20: settable NinoTNC TX timing (preamble, key-up, tail)
+
+Added native `SET_CONFIG` (0x2c/0x2d) and metadata keys 0x0300..0x0303.
+NinoTNC mode 5/9 defaults changed from a 300 ms preamble to 50 ms (32
+effective bits / 53.3 ms in mode 9, 180 bits / 50 ms in mode 5), with
+0 ms silent key-up and 20 ms tail. Key-up and tail apply to all images;
+the mule keeps its 300 ms key-up and 20 ms tail and reports the preamble
+setting as Unsupported.
+
+Hardware check on the mode 9 v0.3.0 image (5737 hex lines after rebuild):
+
+- Default `config` readback: keyup 0 ms, preamble 50 ms, tail 20 ms,
+  effective preamble bits 32. `send-hello` airtime ticks 55873, matching
+  (276 symbols + 15) * 192 + 1; this is 0.970 s at 57604 Hz versus 1.217 s
+  at the old 300 ms default.
+- `config --preamble-ms 100 --keyup-ms 100 --tail-ms 250` returned
+  `CONFIG_RESPONSE ... Accepted`, metadata reported 100/100/250 ms and
+  60 preamble bits, and the next CLI process (new session) still saw the
+  settings: `send-hello` airtime ticks 58561.
+- Timing probe: key-up 0 -> 100 ms moved `TRANSMITTED` from about 1.023 s
+  to 1.121 s after SEND acceptance (about +98 ms); tail 20 -> 250 ms moved
+  `CHANNEL_BUSY(false)` from about 95 ms to about 245 ms after
+  `TRANSMITTED`. Settings were restored to defaults (0/50/20 ms)
+  afterwards.
+- The board is left running this final mode 9 image. Host tools fake-modem
+  tests cover config accept, Invalid range and Unsupported responses.

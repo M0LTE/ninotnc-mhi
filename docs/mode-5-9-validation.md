@@ -13,13 +13,14 @@ Table size on XC16: `.const` 9576 bytes, `.text` 1848 bytes, no RAM.
 Host tests: `tests/test_qpsk_tx.c`, 138623 checks, 0 failures.
 
 Generated WAVs (57600 Hz, 16-bit mono, 500 ms lead-in, 20 ms post-burst
-silence, default TXDELAY 300 ms = 180 preamble bits mode 9 / 1080 bits
-mode 5):
+silence, default TXDELAY 50 ms = 32 preamble bits mode 9 / 180 bits mode
+5; an earlier 300 ms run produced 70081 / 29281 samples and the same pdn
+decode results):
 
 | Mode | Frame | AX.25 bytes | IL2P wire | Bits / symbols | Audio samples / airtime | Peak |
 |---|---|---|---|---|---|---|
-| 9 | `HELLO>CQ: hello world` | 27 | 62 | 700 / 350 | 70081 / 1.217 s | 0.732 FS |
-| 5 | `Q0AAA>TEST: NinoTNC QPSK mode 5/9 fixed-point TX` | 52 | 87 | 1800 / 900 | 29281 / 0.508 s | 0.723 FS |
+| 9 | `HELLO>CQ: hello world` | 27 | 62 | 552 / 276 | 55873 / 0.970 s | 0.732 FS |
+| 5 | `Q0AAA>TEST: NinoTNC QPSK mode 5/9 fixed-point TX` | 52 | 87 | 900 / 450 | 14881 / 0.258 s | 0.723 FS |
 
 pdn-soundmodem decode of the generated 57600 Hz WAVs
 (`tools/Packet.SoundModem.MultiDecode/bin/Release/net10.0/pdn-decode
@@ -46,14 +47,15 @@ overlap, first burst excluding lead/tail):
 
 | Mode | Sample rate | Bin | 99% OBW | Edges | RMS | Crest |
 |---|---|---|---|---|---|---|
-| 9 | 57600 Hz | 14.0625 Hz | 351.56 Hz | 1321.88 to 1673.44 Hz | 0.342 FS | 6.61 dB |
-| 9 (resampled) | 48000 Hz | 11.71875 Hz | 351.56 Hz | 1324.22 to 1675.78 Hz | 0.341 FS | 6.63 dB |
-| 5 | 57600 Hz | 14.0625 Hz | 1870.31 Hz | 717.19 to 2587.50 Hz | 0.307 FS | 7.43 dB |
-| 5 (resampled) | 48000 Hz | 11.71875 Hz | 1886.72 Hz | 714.84 to 2601.56 Hz | 0.306 FS | 7.40 dB |
+| 9 (50 ms default) | 57600 Hz | 14.0625 Hz | 351.56 Hz | 1321.88 to 1673.44 Hz | 0.340 FS | 6.66 dB |
+| 5 (50 ms default) | 57600 Hz | 14.0625 Hz | 1968.75 Hz | 675.00 to 2643.75 Hz | 0.305 FS | 7.51 dB |
+| 5 (300 ms run, earlier) | 57600 Hz | 14.0625 Hz | 1870.31 Hz | 717.19 to 2587.50 Hz | 0.307 FS | 7.43 dB |
 
 Mode 9 matches pdn's 351.6 Hz reference and is 148 Hz inside the 500 Hz
-chunk limit. Mode 5 is 1.87 to 1.89 kHz, inside the 1.8 to 2.0 kHz target
-and far inside a 12.5 kHz FM channel.
+chunk limit. Mode 5 measures about 1.87 to 1.97 kHz depending on preamble
+length and frame; it is inside the 1.8 to 2.0 kHz target and far inside a
+12.5 kHz FM channel. Both 50 ms default WAVs decode in pdn with
+IL2P+CRC.
 
 Waveform residual against pdn's float modulator for the same bit streams:
 -52.3 dB RMS mode 9, -48.0 dB RMS mode 5 after optimal gain alignment,
@@ -67,7 +69,8 @@ make qpsk-wav
 ```
 
 `make qpsk-wav` writes `firmware/build/mode9-hello.wav` and
-`firmware/build/mode5-q0aaa.wav`.
+`firmware/build/mode5-q0aaa.wav` using the 50 ms default preamble (use
+`--txdelay-ms N` on `gen_qpsk_wav` for other lengths).
 
 ## 2026-12-20: fixed-point QPSK RX against pdn, stock, QtSM and off-air WAVs
 

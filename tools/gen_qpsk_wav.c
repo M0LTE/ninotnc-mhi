@@ -161,7 +161,7 @@ int main(int argc, char **argv)
     uint8_t mode;
     const char *src;
     const char *out_path;
-    uint32_t txdelay_ms = 300ul;
+    uint32_t txdelay_ms = 50ul;
     uint32_t rate = 57600ul;
     uint32_t lead_ms = 500ul;
     uint32_t tail_ms = 20ul;

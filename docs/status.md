@@ -14,16 +14,23 @@ Updated: 2026-12-20.
   their native protocol, metadata and transmit timing verified.
 - Tests: `make test` passes: 1047 AFSK/modem checks, C wire tests, 5336
   IL2P+CRC checks, 138623 QPSK TX checks, 614 QPSK RX checks, image
-  contract checks and 33 Python host/flasher tests. `make qpsk-rx-oracle`
+  contract checks and 34 Python host/flasher tests. `make qpsk-rx-oracle`
   passes the pdn, stock NinoTNC, QtSoundModem and demo fixtures (off-air
   fixture XFAIL as documented).
 - Build commands: `make XC16_BIN=/opt/microchip/xc16/v2.10/bin firmware`
   (mule v0.2.0), `MODE=mode5 firmware`, `MODE=mode9 firmware` (v0.3.0).
 - Prebuilt images: `prebuilt/N9600A-native-v0.2.0.hex` (SHA-256
-  `b506e688...7a`), `prebuilt/N9600A-mode5-v0.3.0.hex`
-  (`945ca5ee...5e`), `prebuilt/N9600A-mode9-v0.3.0.hex`
-  (`f07869ea...3e`), each byte-identical to its `make` output and carrying
+  `0aca41d1...73`), `prebuilt/N9600A-mode5-v0.3.0.hex`
+  (`e68feae6...ac`), `prebuilt/N9600A-mode9-v0.3.0.hex`
+  (`5f5eae71...da`), each byte-identical to its `make` output and carrying
   the stock bootloader and config.
+- TX timing configuration: `SET_CONFIG` (0x2c) sets `tx_keyup_ms`,
+  `tx_preamble_ms` (PSK images only) and `tx_tail_ms`, each 0..2550 ms,
+  persisted across sessions until reboot. Defaults: mule key-up 300 ms,
+  tail 20 ms; mode 5/9 key-up 0 ms, preamble 50 ms (effective 180 bits
+  mode 5, 32 bits mode 9 minimum), tail 20 ms. Metadata 0x0300..0x0303
+  exposes the settings and effective preamble bits. `SEND` has no timing
+  fields; host timers stay driven by `TRANSMITTED` and channel events.
 - ADRs 0001 to 0005 are recorded in `docs/adr/`. ADR 0001, 0002 and 0003
   are accepted; 0004 and 0005 are proposed.
 
@@ -44,15 +51,20 @@ Updated: 2026-12-20.
 ## Hardware bench
 
 - Attached NinoTNC on `pi@radio3` at `/dev/ttyACM0` (MCP2221A) is left
-  running the final mode 9 v0.3.0 image. `/dev/ttyUSB0` is an unrelated
+  running the final mode 9 v0.3.0 image with default TX timing (0 ms
+  key-up, 50 ms preamble, 20 ms tail). `/dev/ttyUSB0` is an unrelated
   CP2102; do not touch it.
 - Verified on hardware: legacy flash from stock v3.44, native
   `ENTER_BOOTLOADER` reflash (with automatic V-probe fallback when the
   bootloader ready K is missed), legacy `C0 0D 37 C0` recovery reflash,
   mule protocol suite, identity/snapshot/key-only/Everyone/TooLarge/
-  queue/congestion/cancel/close invariants, and mode 5/9 metadata plus
-  `TRANSMITTED` timing (mode 9 hello 70081 ticks, 512-byte frame 467137
-  ticks; mode 5 hello 26081 ticks).
+  queue/congestion/cancel/close invariants, mode 5/9 metadata and
+  `TRANSMITTED` timing, and TX timing configuration. With the 50 ms
+  default preamble mode 9 hello is 55873 ticks (was 70081 at 300 ms) and
+  mode 9 512-byte frames are 467137 ticks at 300 ms preamble; setting
+  100 ms preamble gave 60 bits and 58561 ticks. Key-up 100 ms added about
+  98 ms before `TRANSMITTED`; tail 250 ms delayed `CHANNEL_BUSY(false)` to
+  about 245 ms after `TRANSMITTED` (versus about 95 ms at 20 ms tail).
 - Not verified on hardware: ADC RX audio path, over-the-air AFSK or QPSK
   decode, stock NinoTNC interoperability, PTT/audio spectrum, and a full
   stock restore flash. A stock v3.44 restore hex is cached at
@@ -81,6 +93,18 @@ Updated: 2026-12-20.
   (small idle-noise figure of about 1% on the bench); `CHANNEL_BUSY` and
   the DCD LED use DCD only so idle noise does not flood the host with
   busy edges.
+
+## OFDM-FM mapping note
+
+`tx_keyup_ms` and `tx_tail_ms` are radio/audio-chain settings common to
+all modes. The NinoTNC PSK `tx_preamble_ms` does not map directly to
+OFDM-FM: adaptive OFDM-FM bursts carry their own format-dependent
+openings, header and sync structure, so that acquisition preamble should
+stay format-owned and be reported as an actual burst duration through
+metadata or link state. If extra guard time is needed for a radio, use the
+common key-up/tail settings or a future separate minimum-lead extension,
+not a host-selected fixed millisecond preamble substituted for the
+format's own header.
 
 ## Next steps
 

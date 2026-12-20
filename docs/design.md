@@ -84,8 +84,9 @@ oldest slot within a priority class:
    consecutive 1 bits), and two closing flags. Buffer 768 bytes; worst
    case for a 514-byte frame is about 5200 bits.
 3. Release the queue slot, reset the DDS, set `g_tx_tone = 1` (mark),
-   sample count for TXDELAY (fixed 300 ms), set state `TX_DELAY` and
-   assert PTT (RB0).
+   sample count for the configured key-up lead (`tx_keyup_ms`, default
+   300 ms for the mule, 0 for PSK images), set state `TX_DELAY` and assert
+   PTT (RB0).
 
 Timer3 ISR (`_T3Interrupt`, 57.6 kHz):
 
@@ -99,7 +100,8 @@ Timer3 ISR (`_T3Interrupt`, 57.6 kHz):
 
 When `TX_BITS` ends, the ISR records the last audio sample tick as the end
 tick and enters `TX_TAIL`. The main loop queues one `TRANSMITTED` event at
-that point while the 20 ms PTT tail is still running; airtime is the exact
+that point while the configured PTT tail (default 20 ms) is still running;
+airtime is the exact
 number of packed bit samples (48 per HDLC bit). The event ring reserves
 66 bytes per accepted datagram for its outcome, so the event cannot be
 lost; the completed burst is held and retried if needed. There is no CSMA:
@@ -265,20 +267,39 @@ PSK transmit path in the current images:
    datagram with `il2p_encode_frame()` (Type 0 header with the
    RESERVED/max-FEC bit set, RS parity blocks and Hamming-encoded
    CRC-16/X.25 trailer).
-2. `qpsk_tx_pack_frame_bits()` packs the all-zero preamble (300 ms of
-   TXDELAY: 1080 bits mode 5, 180 bits mode 9), the 24-bit sync word
-   `0xF15E48` and the IL2P wire bytes MSB first into `g_tx_bits`.
-   Worst-case mode 5 size is 717 bytes, inside the 768-byte buffer.
+2. `qpsk_tx_pack_frame_bits()` packs the all-zero preamble from the
+   configured `tx_preamble_ms` (default 50 ms: mode 5 180 bits, mode 9
+   effective 32-bit minimum), the 24-bit sync word `0xF15E48` and the IL2P
+   wire bytes MSB first into `g_tx_bits`. Worst-case mode 5 size is 717
+   bytes, inside the 768-byte buffer.
 3. `qpsk_tx_init()` loads the fixed-point modulator state (IL2P
    differential map, RRC +/-16 symbols with Q14 tables in flash, 32-bit
-   carrier NCO). PTT is asserted and the Timer3 ISR calls
+   carrier NCO). PTT is asserted, the configured silent key-up lead
+   (`tx_keyup_ms`, default 0) runs in `TX_DELAY`, then the Timer3 ISR calls
    `qpsk_tx_next()` once per 57.604 kHz tick, mapping the int16 sample to
    PWM with `BOARD_PWM_MID + (sample * 125 >> 15)`.
 4. When the engine returns its flushed RRC tail, the ISR records the last
-   audio tick, enters `TX_TAIL` for 20 ms of silence, and the main loop
-   raises `TRANSMITTED` while the tail is still held. Airtime ticks equal
-   the sample count exactly; the board's +72 ppm sample clock is not
-   compensated and is well inside mode 9/5 symbol tolerances.
+   audio tick, enters `TX_TAIL` for the configured `tx_tail_ms` (default
+   20 ms) of silence, and the main loop raises `TRANSMITTED` while the tail
+   is still held. Airtime ticks equal the audio sample count exactly; the
+   board's +72 ppm sample clock is not compensated and is well inside mode
+   9/5 symbol tolerances. Key-up and tail are not audio airtime but count
+   as own channel-busy and occupancy time.
+
+Host timing configuration (`SET_CONFIG`, 0x2c) sets `tx_keyup_ms` (all
+images), `tx_tail_ms` (all images) and `tx_preamble_ms` (PSK images only;
+returned Unsupported by the mule). Values 0..2550 ms persist across
+sessions until reboot, apply atomically from the next burst and are
+reported by metadata keys 0x0300..0x0303 (the last is the effective
+preamble bits). `SEND` carries no timing fields.
+
+For OFDM-FM, key-up and tail remain the same common radio settings, but
+the acquisition preamble and sync structure belong to each adaptive burst
+format (openings, header and carrier layout), so the NinoTNC PSK
+millisecond-to-all-zero-bits formula should not be imposed on it. Report
+the actual format preamble/header length through metadata or link state;
+if a minimum on-air lead-in extension is later wanted, make it a separate
+key-up/lead guard rather than changing the burst format itself.
 
 PSK receive path in v0.3.0:
 

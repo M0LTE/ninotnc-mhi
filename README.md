@@ -25,12 +25,12 @@ Current work and continuation notes are in [docs/status.md](docs/status.md).
 | Item | Result |
 |---|---|
 | Schematic pin/peripheral analysis | done, cross-checked against stock v3.44 PPS and GPIO setup |
-| Firmware builds with XC16 v2.10 | yes, -O2; mule 22668 bytes, mode 5/9 images about 76.5 KB of application code and tables |
+| Firmware builds with XC16 v2.10 | yes, -O2; mule 23256 bytes, mode 5/9 images about 77.4 KB of application code and tables |
 | Host modem simulation (`make host-test`) | 1047 AFSK checks, wire codec tests, 5336 IL2P checks, 138623 QPSK TX checks and 614 QPSK RX checks pass |
 | pdn-soundmodem QPSK oracle | mode 9/5 TX WAVs decode with IL2P+CRC; mode 9 99% OBW 351.6 Hz, mode 5 1.87 kHz; RX decodes pdn 10/10, QtSM 10/10, stock NinoTNC 6/6 and 3/3, demo 1/1 |
-| Flashable images | mule v0.2.0 (2317 hex lines) and mode 5/9 v0.3.0 (5681/5680 lines); prebuilt copies committed |
+| Flashable images | mule v0.2.0 (2354 hex lines) and mode 5/9 v0.3.0 (5739/5737 lines); prebuilt copies committed |
 | Bootloader compatibility checks | exact `flashtnc.py` 256GP fingerprint line, stock bootloader bytes, config words, IVT/reset checks pass |
-| Host library and flasher | `tools/ninotnc_host.py`, `tools/ninotnc_flash.py`; 33 Python tests pass |
+| Host library and flasher | `tools/ninotnc_host.py`, `tools/ninotnc_flash.py`; 34 Python tests pass |
 | Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; mule protocol suite, mode 5/9 metadata and transmit timing, native and legacy reflash verified; audio RX/closed loop awaits a sound card or radio; see [docs/bench-log.md](docs/bench-log.md) |
 
 ## What it does
@@ -55,7 +55,13 @@ Current work and continuation notes are in [docs/status.md](docs/status.md).
   the stock bootloader at PC `0x029400`; the idle-state `C0 0D 37 C0`
   scanner remains so stock `flashtnc.py` still works as a recovery path.
 - **Metadata**: firmware name/version, board/MCU, mode description, DIP
-  switch nibble, PTT state and uptime.
+  switch nibble, PTT state, uptime, RX frequency offset, and TX timing
+  settings (`tx_keyup_ms`, `tx_preamble_ms`, `tx_tail_ms`,
+  `tx_preamble_bits`).
+- **TX timing configuration**: `SET_CONFIG` sets PTT key-up lead
+  (0..2550 ms), NinoTNC PSK preamble TXDELAY (0..2550 ms, default 50 ms)
+  and PTT tail after audio (0..2550 ms, default 20 ms). Settings persist
+  until reboot and appear in metadata. `SEND` carries no timing fields.
 - **Mode 5 and mode 9 images (v0.3.0)**: host datagrams are whole AX.25
   frames without FCS; the modem applies IL2P+CRC framing and fixed-point
   QPSK modulation (mode 9: 300 baud, 1500 Hz carrier, roll-off 0.35,
@@ -101,7 +107,9 @@ They produce `firmware/build/N9600A-mode9-v0.3.0.hex` and
 the same native host protocol. QPSK transmit and receive are integrated
 and host-validated against pdn-soundmodem, stock NinoTNC, QtSoundModem and
 demo WAV fixtures (`make qpsk-rx-oracle`); the hardware audio path and
-closed-loop interoperability still await a sound card or radio.
+closed-loop interoperability still await a sound card or radio. Mode 9/5
+images default to a 50 ms preamble (32 bits effective in mode 9, 180 bits
+in mode 5), 0 ms key-up lead and 20 ms tail; adjust with `config`.
 
 `direwolf-test` decodes the generated `hello-world.wav` as
 `HELLO>CQ: hello world`; this independently checks the AFSK modulation,
@@ -137,6 +145,8 @@ python3 tools/ninotnc_host.py --port /dev/ttyACM0 info
 python3 tools/ninotnc_host.py --port /dev/ttyACM0 meta
 python3 tools/ninotnc_host.py --port /dev/ttyACM0 send-hello --identity M0LTE
 python3 tools/ninotnc_host.py --port /dev/ttyACM0 monitor --seconds 30
+python3 tools/ninotnc_host.py --port /dev/ttyACM0 config
+python3 tools/ninotnc_host.py --port /dev/ttyACM0 config --preamble-ms 50 --tail-ms 100
 ```
 
 Set **SW3 TDC open** (AC coupling) before transmitting. SW1 is ignored by
