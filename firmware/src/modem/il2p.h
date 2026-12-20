@@ -12,7 +12,11 @@
 
 #include <stdint.h>
 
+#ifndef IL2P_SYNC_WORD
+/* Build-time override is used by the single-mode C4FSK images (0x57DF7F);
+ * PSK modes keep the IL2P default. */
 #define IL2P_SYNC_WORD 0xF15E48UL
+#endif
 #define IL2P_SYNC_BITS 24u
 
 /* Maximum AX.25 frame accepted by the encoder and produced by the decoder.

@@ -1,6 +1,7 @@
 # Prebuilt artefacts
 
 Built from the commits in this repository with XC16 v2.10 (`make firmware`,
+`make MODE=mode1 firmware`, `make MODE=mode3 firmware`,
 `make MODE=mode5 firmware`, `make MODE=mode8 firmware`,
 `make MODE=mode9 firmware`, `make MODE=mode10 firmware`,
 `make MODE=mode11 firmware`, `make MODE=ofdm firmware`, `make wav`).
@@ -8,6 +9,14 @@ Built from the commits in this repository with XC16 v2.10 (`make firmware`,
 - `N9600A-native-v0.4.0.hex`: v0.4.0 1200 baud AFSK AX.25 protocol mule
   behind the version 2 standard-track draft host protocol. SHA-256
   `df102e5962b7f46ca7f1a6b3b9a781afee24eed8ed94e0785a24aa1a51a38b8b`.
+- `N9600A-mode1-v0.4.0.hex`: v0.4.0 NinoTNC mode 1 single-mode image
+  (19200 bit/s C4FSK, 9600 baud, baseband, IL2P+CRC, fixed-point TX and
+  RX, 3532 hex lines, 42104 application bytes). SHA-256
+  `063c881697d082f8f092548dfa7ab4c3fbd2daa18a00bd1aa27d0cd28cd5ac62`.
+- `N9600A-mode3-v0.4.0.hex`: v0.4.0 NinoTNC mode 3 single-mode image
+  (9600 bit/s C4FSK, 4800 baud, baseband, IL2P+CRC, fixed-point TX and
+  RX, 3532 hex lines, 42104 application bytes). SHA-256
+  `93da1ff5996a77ad99e64c008ea3345e28049fa7db5554a884994663f013e693`.
 - `N9600A-mode5-v0.4.0.hex`: v0.4.0 NinoTNC mode 5 single-mode image
   (3600 bit/s QPSK, 1800 baud, 1650 Hz carrier, IL2P+CRC, fixed-point TX
   and RX). SHA-256
@@ -38,13 +47,14 @@ Built from the commits in this repository with XC16 v2.10 (`make firmware`,
   the same portable modem code. Dire Wolf's `atest -B 1200 hello-world.wav`
   decodes it.
 
-All seven images use the common 125-count peak PWM deviation (see
+All nine images use the common 125-count peak PWM deviation (see
 `docs/validation.md`).
 
-All seven hex images contain the stock v3.44 bootloader and config words,
+All nine hex images contain the stock v3.44 bootloader and config words,
 so they can be reflashed with `tools/ninotnc_flash.py` (native or
 `--legacy`) or with the stock `flashtnc.py` recovery path. Verify with
 `tools/verify_image.py`. Rebuild and compare with `make firmware`,
+`make MODE=mode1 firmware`, `make MODE=mode3 firmware`,
 `make MODE=mode5 firmware`, `make MODE=mode8 firmware`,
 `make MODE=mode9 firmware`, `make MODE=mode10 firmware`,
 `make MODE=mode11 firmware`, `make MODE=ofdm firmware` and `make wav`.

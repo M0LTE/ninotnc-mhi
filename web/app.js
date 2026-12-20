@@ -11,6 +11,16 @@ const IMAGES = {
     name: "NinoTNC stock v3.44",
     note: "Original NinoTNC N9600A v3.44 firmware for the 256GP board.",
   },
+  mode1: {
+    url: "firmware/N9600A-mode1-v0.4.0.hex",
+    name: "NinoTNC mode 1, MHI v0.4.0",
+    note: "19200 bit/s C4FSK, 9600 baud, baseband, IL2P+CRC.",
+  },
+  mode3: {
+    url: "firmware/N9600A-mode3-v0.4.0.hex",
+    name: "NinoTNC mode 3, MHI v0.4.0",
+    note: "9600 bit/s C4FSK, 4800 baud, baseband, IL2P+CRC.",
+  },
   mode9: {
     url: "firmware/N9600A-mode9-v0.4.0.hex",
     name: "NinoTNC mode 9, MHI v0.4.0",

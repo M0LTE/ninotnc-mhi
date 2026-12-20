@@ -30,7 +30,7 @@ convention.
 |---|---|---|
 | `0x000000..0x000003` | `0x00000..0x00007` | reset: `GOTO 0x000200` |
 | `0x000004..0x0001ff` | `0x00008..0x003ff` | interrupt vector table (T3, AD1, U1RX, U1TX populated) |
-| `0x000200..0x00a5c7` | `0x00400..0x14b8f` | application region: v0.4.0 mode 5 reaches about `0x00a5c8` (hex `0x14b8f`), mode 11 `0x00a5b4` (hex `0x14b67`), mode 9 `0x00a5be` (hex `0x14b7b`); modes 8/10 reach about `0x008dd4` (hex `0x11ba7`) and `0x008dd8` (hex `0x11baf`); the v0.4.0 mule ends at `0x002f70` (hex `0x05ee0`) and the v0.6.0 OFDM image at `0x00ca96` (hex `0x1952c`) |
+| `0x000200..0x00a5c7` | `0x00400..0x14b8f` | application region: v0.4.0 mode 5 reaches about `0x00a5c8` (hex `0x14b8f`), mode 11 `0x00a5b4` (hex `0x14b67`), mode 9 `0x00a5be` (hex `0x14b7b`); modes 1/3 reach `0x0052f9` (hex `0x00a5f3`, next free PC `0x0052fa`); modes 8/10 reach about `0x008dd4` (hex `0x11ba7`) and `0x008dd8` (hex `0x11baf`); the v0.4.0 mule ends at `0x002f70` (hex `0x05ee0`) and the v0.6.0 OFDM image at `0x00ca96` (hex `0x1952c`) |
 | after application end to `0x0293ff` | not in image | unused application flash, left as-is |
 | `0x029400..0x02afeb` | `0x52800..0x55fd7` | stock bootloader |
 | `0x02afec..0x02afef` | `0x55fd8..0x55fdf` | erased gap (stock hex omits these bytes; written as `0xff`) |

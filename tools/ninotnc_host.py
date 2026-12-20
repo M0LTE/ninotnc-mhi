@@ -2607,7 +2607,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     cfg.add_argument("--keyup-ms", type=int, default=None,
                      help="silent PTT key-up lead in ms (0..2550)")
     cfg.add_argument("--preamble-ms", type=int, default=None,
-                     help="NinoTNC PSK preamble TXDELAY in ms (0..2550; mode 5/9 only)")
+                     help="NinoTNC preamble TXDELAY in ms (0..2550; PSK and C4FSK images)")
     cfg.add_argument("--tail-ms", type=int, default=None,
                      help="PTT hold after audio end in ms (0..2550)")
 

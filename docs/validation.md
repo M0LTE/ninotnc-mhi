@@ -1,8 +1,8 @@
 # Validation and bench evidence
 
 This records the test coverage and measured results for the firmware, the
-version 2 standard-track draft host protocol, the fixed-point PSK engines and the
-single-mode images. Technical details are in `docs/design.md`,
+version 2 standard-track draft host protocol, the fixed-point C4FSK and
+PSK engines and the single-mode images. Technical details are in `docs/design.md`,
 `docs/mode-5-9.md`, `docs/mode-8-10-11.md` and the MHI wire protocol
 (`packet-net/modem-host`, `docs/wire-format.md`).
 
@@ -12,7 +12,10 @@ single-mode images. Technical details are in `docs/design.md`,
 
 - `make host-test`: `tests/test_modem.c` (1047 checks covering AFSK,
   HDLC, AX.25, KISS, shared-flag HDLC rebind and AFSK loopback),
-  `tests/test_wire.c` (COBS and wire framing), `tests/test_il2p.c` (5336
+  `tests/test_wire.c` (COBS and wire framing), `tests/test_c4fsk.c` (250
+  checks covering C4FSK TX stream/reference waveform, loopback, gains, DC,
+  +/-1000 and +/-500 ppm clock error, noise, long frames, two-burst reset,
+  pdn-generated 57.6 kHz fixtures and state size), `tests/test_il2p.c` (5336
   checks against IL2P v0.6/M0LTE vectors and error cases),
   `tests/test_ofdm.c` (624 checks for the M0LTE format 192 codec,
   variable 4-32 symbol bursts, 5 Hz carrier-offset fixture, reference bit
@@ -30,7 +33,9 @@ single-mode images. Technical details are in `docs/design.md`,
   protocol against in-process fakes).
 
 `make qpsk-rx-oracle` runs the fixed-point PSK receiver against WAV
-fixtures from a pdn-soundmodem `samples` directory (see below).
+fixtures from a pdn-soundmodem `samples` directory (see below). `make
+c4fsk-wav` generates the mode 3/1 WAV samples and `make
+c4fsk-rx-decode` builds the standalone host C4FSK receiver.
 
 ## QPSK TX host validation
 
@@ -84,6 +89,41 @@ length and frame, inside the 1.8 to 2.0 kHz target and far inside a
 12.5 kHz FM channel. Residual against pdn's float modulator for the same
 bit streams is -52.3 dB RMS (mode 9) and -48.0 dB (mode 5) after optimal
 gain alignment, mostly from the 10-bit carrier sine table.
+
+## C4FSK host validation
+
+Generated with `make c4fsk-wav` (57600 Hz, 16-bit mono, 500 ms lead-in,
+20 ms post-burst silence, default 50 ms TXDELAY, 57-tap Hann-windowed
+sinc pulse shaping with 57-zero flush):
+
+| Mode | Frame | Stream bytes | Symbols | Preamble | Audio samples / airtime | Peak | Host 99% OBW (edges) | RMS / crest |
+|---|---|---:|---:|---:|---:|---:|---|---|
+| 3 | `HELLO>CQ: hello world` | 126 | 504 | 60 bytes / 480 bits | 6105 / 0.106 s | 0.979 FS | 2840.62 Hz (196.88..3037.50 Hz) | 0.612 FS / 4.12 dB |
+| 1 | `HELLO>CQ: hello world` | 186 | 744 | 120 bytes / 960 bits | 4521 / 0.078 s | 0.974 FS | 5498.44 Hz (450.00..5948.44 Hz) | 0.638 FS / 3.69 dB |
+
+`pdn-decode --modes c4fsk9600,c4fsk19200` on these 57600 Hz WAVs:
+
+```
+  frame 1  27 bytes  via c4fsk9600  (il2p+crc ok, il2p Type0)
+    HELLO>CQ  UI  pid=F0
+    text  hello world
+
+  frame 1  27 bytes  via c4fsk19200  (il2p+crc ok, il2p Type0)
+    HELLO>CQ  UI  pid=F0
+    text  hello world
+```
+
+The fixed-point C4FSK receiver decoded pdn-generated 48 kHz WAVs after
+Kaiser-sinc resampling to 57600 Hz (one 27-byte `hello world` frame,
+mode 3 and mode 1, 0 RS/CRC/format failures), the committed 57.6 kHz
+raw fixtures (`tests/fixtures/c4fsk_mode3_pdn_57k6.raw` 19161 samples
+and `c4fsk_mode1_pdn_57k6.raw` 17961 samples), and pdn's
+`samples/demo/04-c4fsk9600-ax25-ui.wav` (one 75-byte frame, 0
+failures). Ad-hoc host sweeps on the pdn 57.6 kHz recordings decoded
++/-2000 ppm sample-clock error for both modes, and amplitude 0.2 FS
+with sigma 1000 counts noise 5/5 seeds for mode 3 and 3/5 for mode 1
+(1.0 FS with sigma 2000 counts 5/5 both). These sweeps are indicative,
+not committed CI tests; the committed test uses conservative ranges.
 
 ## PSK RX host validation
 
@@ -156,12 +196,20 @@ Prebuilt images (byte-identical to the `make` outputs):
 | Image | Hex lines | Application bytes | SHA-256 |
 |---|---:|---:|---|
 | `prebuilt/N9600A-native-v0.4.0.hex` | 2394 | 23908 | `df102e5962b7f46ca7f1a6b3b9a781afee24eed8ed94e0785a24aa1a51a38b8b` |
+| `prebuilt/N9600A-mode1-v0.4.0.hex` | 3532 | 42104 | `063c881697d082f8f092548dfa7ab4c3fbd2daa18a00bd1aa27d0cd28cd5ac62` |
+| `prebuilt/N9600A-mode3-v0.4.0.hex` | 3532 | 42104 | `93da1ff5996a77ad99e64c008ea3345e28049fa7db5554a884994663f013e693` |
 | `prebuilt/N9600A-mode5-v0.4.0.hex` | 6182 | 84500 | `4d4d71c18b9f8421f49ee35bd0197094473247afeedd24cc36b5f3e87c2f7668` |
 | `prebuilt/N9600A-mode8-v0.4.0.hex` | 5416 | 72236 | `9f09da8f10b9675086e8522f271a3f841cc251d68e4088e83c61e31f30aaff4a` |
 | `prebuilt/N9600A-mode9-v0.4.0.hex` | 6181 | 84480 | `ef8dbf82254091bbb6ece13013e29863b8e0a7764d8bc8082fffdab20a10e594` |
 | `prebuilt/N9600A-mode10-v0.4.0.hex` | 5416 | 72244 | `1cb950d3fdadd68a37751771a18b2bf91cc7e1cd15995ea92017f59df29f1525` |
 | `prebuilt/N9600A-mode11-v0.4.0.hex` | 6180 | 84460 | `f326aea828b779613fb20a394e9671728f83d42be67bd16aad12a98f32c1ad2c` |
 | `prebuilt/N9600A-ofdm-v0.6.0.hex` | 7360 | 103344 | `186f227cfdca4babee47bb2f48233b625d0094055ec639b43566d3dddb1317bf` |
+
+The C4FSK images are 42104 application bytes, XC16 reports 31095 bytes
+program memory, 19694 bytes static data and 8978 bytes stack headroom.
+The PSK and OFDM image hashes are unchanged from the earlier bench
+session; the C4FSK sync word is a build-time IL2P override, leaving the
+PSK images byte-identical to their earlier builds.
 
 ### Flashing
 
@@ -213,6 +261,40 @@ On the mode 9 v0.4.0 image on `pi@radio3`:
 - The mode 5 and mule images were built and host-tested but not
   separately re-flashed on hardware; they share the host layer exercised
   on mode 9.
+
+### C4FSK mode 3 and 1 hardware checks
+
+The final mode 3 and mode 1 v0.4.0 images were built, verified and
+flashed on `pi@radio3` through the native bootloader path (3532 lines
+each, final hashes above):
+
+- `status` reported 21 metadata items on both images: mode name
+  `9600 C4FSK IL2P+CRC (NinoTNC mode 3)` / `19200 C4FSK IL2P+CRC
+  (NinoTNC mode 1)`, modulation `C4FSK 4800 Bd` / `C4FSK 9600 Bd`,
+  framing `IL2P+CRC`, rates 9600/4800 and 19200/9600, carrier 0,
+  occupied bandwidth 10000 / 20000 Hz, mode number 3 / 1, max datagram
+  512, and timing keys `tx_keyup_ms` 0, `tx_preamble_ms` 50,
+  `tx_tail_ms` 20, `tx_preamble_bits` 480 / 960. `0x0200` was absent.
+- `send-hello` (`HELLO>CQ: hello world`, 27-byte AX.25 UI frame,
+  protocol 0) reported `TRANSMITTED` airtime 6105 ticks (mode 3) and
+  4521 ticks (mode 1), matching the host engine sample counts. Earlier
+  unoptimised C4FSK TX builds overran the Timer3 ISR (the hardware
+  capture preamble tone came out near 1830/3690 Hz instead of
+  2400/4800 Hz); moving the FIR to 16x16 products and removing division
+  from the sample path restored exact burst timing and frequencies.
+- Capture-only USB microphone recordings (48 kHz, uncalibrated) of the
+  final bursts decoded with `pdn-decode` as `c4fsk9600` and
+  `c4fsk19200` (IL2P+CRC ok, `hello world`) and with the fixed-point
+  firmware receiver after Kaiser-sinc resampling to 57600 Hz (one
+  27-byte frame, 0 failures). Active captured burst lengths were
+  0.1125 s and 0.0856 s including analog/filter tails; dominant
+  preamble tones measured 2400 Hz and 4800 Hz. Active-segment levels
+  through the microphone path were RMS 1490 LSB (-26.8 dBFS) / peak
+  2789 LSB / crest 5.4 dB for mode 3 and 1401 LSB (-27.4 dBFS) / peak
+  2358 LSB / crest 4.5 dB for mode 1; active-segment 99% OBW measured
+  3129 Hz (140.6..3269.5 Hz) for mode 3 and 6316 Hz (187.5..6503.9 Hz)
+  for mode 1. The capture path is uncalibrated and not a substitute for
+  ADC audio injection or calibrated deviation measurements.
 
 ### Not yet verified on hardware
 
@@ -374,16 +456,18 @@ NinoTNC ADC, host-to-modem audio receive testing and calibrated
 voltage/deviation/spectrum measurements still need a bidirectional audio
 interface.
 
-### Earlier mule, mode 5/9 and OFDM hardware captures (2026-12-20)
+### Mule, C4FSK, mode 5/9 and OFDM hardware captures (2026-12-20)
 
 Each prebuilt single-mode image was flashed onto the same N9600A4r2 and
 its standard `HELLO>CQ: hello world` burst (27-byte AX.25 UI frame, MHI
 protocol byte 0) was captured through the same capture-only USB
-microphone rig at 48 kHz while the board transmitted through MHI. Those
-four images decoded their captured burst: `pdn-decode` read `afsk1200`
-(FCS ok) from the mule, `qpsk600` and `qpsk3600` (IL2P+CRC ok) from modes
-9 and 5, and the firmware OFDM receiver read the v0.6.0 format 192
-bursts.
+microphone rig at 48 kHz while the board transmitted through MHI. The
+mule, modes 9 and 5 and OFDM images decoded their captured burst:
+`pdn-decode` read `afsk1200` (FCS ok) from the mule, `qpsk600` and
+`qpsk3600` (IL2P+CRC ok) from modes 9 and 5, and the firmware OFDM
+receiver read the v0.6.0 format 192 bursts. The final C4FSK mode 3 and
+mode 1 captures described above are included in the table below and
+decoded with both `pdn-decode` and the firmware C4FSK receiver.
 
 Levels are relative to the uncalibrated microphone path. Noise floor AC
 RMS was about 17 LSB (-65.7 dBFS) after removing the -131 LSB DC offset.
@@ -395,6 +479,8 @@ used for the 57.6 kHz host WAVs above.
 | Image / mode | MHI format | Decode | Burst AC RMS (dBFS) | Peak (LSB) | Crest | 99% OBW (edges) |
 |---|---:|---|---:|---:|---:|---|
 | Mule, 1200 AFSK | 6 | `afsk1200`, FCS ok | 1741 (-25.5) | 2562 | 3.4 dB | 2332 Hz (562.5..2894.5 Hz) |
+| Mode 3, 9600 bit/s C4FSK | 3 | `c4fsk9600` + firmware RX, IL2P+CRC ok | 1490 (-26.8) | 2789 | 5.4 dB | 3129 Hz (140.6..3269.5 Hz) |
+| Mode 1, 19200 bit/s C4FSK | 1 | `c4fsk19200` + firmware RX, IL2P+CRC ok | 1401 (-27.4) | 2358 | 4.5 dB | 6316 Hz (187.5..6503.9 Hz) |
 | Mode 9, 600 bit/s QPSK | 9 | `qpsk600`, IL2P+CRC ok | 1086 (-29.6) | 2288 | 6.5 dB | 351.6 Hz (1324.2..1675.8 Hz) |
 | Mode 5, 3600 bit/s QPSK | 5 | `qpsk3600`, IL2P+CRC ok | 950 (-30.8) | 2152 | 7.1 dB | 1980 Hz (644.5..2625.0 Hz) |
 | OFDM-FM v0.6.0, format 192 | 192 | firmware OFDM receiver | 1156 (-29.1) | 2752 | 7.5 dB | 1394 Hz (199.2..1593.8 Hz) |
@@ -428,9 +514,8 @@ used for the 57.6 kHz host WAVs above.
   receiver decoded the captured frames with IL2P+CRC ok and `hello
   world`; mode 8/10 native-level microphone captures also exposed and now
   regress the weak-tone-lead burst-reset fix described in
-  `docs/mode-8-10-11.md`. The board was left running the mode 11 v0.4.0
-  image. Receiver audio injection and closed-loop RX remain unverified
-  because the microphone has no playback endpoint.
+  `docs/mode-8-10-11.md`. Receiver audio injection and closed-loop RX
+  remain unverified because the microphone has no playback endpoint.
 - **PWM transmit gain normalisation.** The earlier captures showed
   OFDM-FM about 15 dB below mode 9 and using only about 1.7% of the PWM
   range (peak deviation 33 counts). All modes now go through one
@@ -449,9 +534,10 @@ used for the 57.6 kHz host WAVs above.
   2038 to 2562. The prebuilt images and the bench-capture fixture were
   rebuilt from this source.
 - The board was restored to `N9600A-ofdm-v0.6.0.hex` after the earlier
-  mode 5/9 captures and answered `info` as firmware 0.6.0; it was later
-  left on the new mode 11 v0.4.0 image after the mode 8/10/11 captures
-  above.
+  mode 5/9 captures and answered `info` as firmware 0.6.0; it ran the
+  mode 8/10/11 v0.4.0 images for their captures, then the final C4FSK
+  mode 1 and mode 3 v0.4.0 images, and was left running mode 3 v0.4.0
+  after the final checks.
 
 ## Web flasher validation
 
@@ -467,5 +553,5 @@ The static flasher in `web/` was exercised on 2026-12-20:
   stock firmware, and later flashed the OFDM v0.6.0 format 192 image from
   v0.5.0 (4728 lines, bootloader `d`).
 - The Pages workflow deploys the site with stock and all prebuilt images
-  (mule, PSK modes 5/8/9/10/11 and OFDM) at
+  (mule, C4FSK modes 1/3, PSK modes 5/8/9/10/11 and OFDM) at
   <https://m0lte.github.io/ninotnc-mhi/>.

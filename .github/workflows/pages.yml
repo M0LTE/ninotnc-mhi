@@ -29,6 +29,8 @@ jobs:
           mkdir -p _site/firmware
           cp -r web/. _site/
           cp prebuilt/N9600A-native-v0.4.0.hex _site/firmware/
+          cp prebuilt/N9600A-mode1-v0.4.0.hex _site/firmware/
+          cp prebuilt/N9600A-mode3-v0.4.0.hex _site/firmware/
           cp prebuilt/N9600A-mode5-v0.4.0.hex _site/firmware/
           cp prebuilt/N9600A-mode8-v0.4.0.hex _site/firmware/
           cp prebuilt/N9600A-mode9-v0.4.0.hex _site/firmware/
@@ -36,6 +38,8 @@ jobs:
           cp prebuilt/N9600A-mode11-v0.4.0.hex _site/firmware/
           cp prebuilt/N9600A-ofdm-v0.6.0.hex _site/firmware/
           test -f _site/stock/N9600A-v3-44.hex
+          test -f _site/firmware/N9600A-mode1-v0.4.0.hex
+          test -f _site/firmware/N9600A-mode3-v0.4.0.hex
           test -f _site/firmware/N9600A-mode8-v0.4.0.hex
           test -f _site/firmware/N9600A-mode10-v0.4.0.hex
           test -f _site/firmware/N9600A-mode11-v0.4.0.hex

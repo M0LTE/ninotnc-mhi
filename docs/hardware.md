@@ -120,6 +120,10 @@ The single-mode image families exercise the same board hardware:
 
 - v0.4.0 mule: 1200 baud Bell 202 AFSK AX.25 with HDLC framing, 48
   samples per bit at the 57.6 kHz ADC/PWM rate.
+- v0.4.0 C4FSK modes 3 and 1: fixed-point 4-level FSK at 4800 and 9600
+  baud (9600 and 19200 bit/s) with IL2P+CRC framing. The waveform is
+  baseband (0 Hz carrier), so it relies on the PWM TX filter and ADC RX
+  path passing the low-frequency baseband.
 - v0.4.0 PSK modes 5, 8, 9, 10 and 11: fixed-point QPSK/BPSK with
   IL2P+CRC framing at 1800, 300, 300, 1200 and 1200 baud, using the same
   PWM TX filter and ADC RX path.
@@ -127,9 +131,9 @@ The single-mode image families exercise the same board hardware:
 
 The host interface is the native binary protocol, not KISS;
 see `docs/design.md`, the MHI wire protocol in `packet-net/modem-host`
-(`docs/wire-format.md`), `docs/mode-5-9.md` and `docs/mode-8-10-11.md`.
-The analog chain was analysed from the schematic and stock firmware.
-Capture-only TX audio measurements (levels, crest and 99% OBW for all
-seven images through the microphone rig) are in `docs/validation.md`; calibrated
-voltage/deviation, PWM spurs and the Bessel filter response still need a
-calibrated audio interface.
+(`docs/wire-format.md`), `docs/mode-1-3.md`, `docs/mode-5-9.md` and
+`docs/mode-8-10-11.md`. The analog chain was analysed from the schematic
+and stock firmware. Capture-only TX audio measurements (levels, crest and
+99% OBW for all nine images through the microphone rig) are in
+`docs/validation.md`; calibrated voltage/deviation, PWM spurs and the
+Bessel filter response still need a calibrated audio interface.

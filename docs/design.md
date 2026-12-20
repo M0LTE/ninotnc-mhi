@@ -12,12 +12,15 @@ ADR 0007.
 ## Image families
 
 One mode is compiled per image with `APP_MODE` (set by `MODE=mule`,
-`MODE=mode5`, `MODE=mode8`, `MODE=mode9`, `MODE=mode10`, `MODE=mode11` or
-`MODE=ofdm` on the `make` command line):
+`MODE=mode1`, `MODE=mode3`, `MODE=mode5`, `MODE=mode8`, `MODE=mode9`,
+`MODE=mode10`, `MODE=mode11` or `MODE=ofdm` on the `make` command line;
+internal `APP_MODE` 1 and 3 are the C4FSK modes, and OFDM uses 192):
 
 | Image | Version | Mode | Host datagram | On-air framing |
 |---|---|---|---|---|
 | mule (default) | 0.4.0 | 1200 baud Bell 202 AFSK AX.25 | opaque datagram; protocol 0 AX.25 frame, non-zero wrapped | AX.25 HDLC + FCS |
+| mode 1 | 0.4.0 | 19200 bit/s C4FSK, 9600 baud, baseband | opaque datagram; protocol 0 AX.25 frame, non-zero wrapped | IL2P+CRC, C4FSK |
+| mode 3 | 0.4.0 | 9600 bit/s C4FSK, 4800 baud, baseband | opaque datagram; protocol 0 AX.25 frame, non-zero wrapped | IL2P+CRC, C4FSK |
 | mode 5 | 0.4.0 | 3600 bit/s QPSK, 1800 baud, 1650 Hz | opaque datagram; protocol 0 AX.25 frame, non-zero wrapped | IL2P+CRC, QPSK |
 | mode 8 | 0.4.0 | 300 bit/s BPSK, 300 baud, 1500 Hz | opaque datagram; protocol 0 AX.25 frame, non-zero wrapped | IL2P+CRC, BPSK |
 | mode 9 | 0.4.0 | 600 bit/s QPSK, 300 baud, 1500 Hz | opaque datagram; protocol 0 AX.25 frame, non-zero wrapped | IL2P+CRC, QPSK |
@@ -25,9 +28,10 @@ One mode is compiled per image with `APP_MODE` (set by `MODE=mule`,
 | mode 11 | 0.4.0 | 2400 bit/s QPSK, 1200 baud, 1500 Hz | opaque datagram; protocol 0 AX.25 frame, non-zero wrapped | IL2P+CRC, QPSK |
 | OFDM (experimental) | 0.6.0 | format 192, 56 BPSK carriers, 4-32 symbol payloads | opaque datagram and protocol carried natively | M0LTE.OfdmFm format 192 |
 
-Mode 5/9 waveform, IL2P+CRC and fixed-point QPSK details are in
-`docs/mode-5-9.md`; modes 8, 10 and 11 are in `docs/mode-8-10-11.md`.
-Validation results are in `docs/validation.md`.
+Modes 1/3 C4FSK waveform and fixed-point engines are in
+`docs/mode-1-3.md`; mode 5/9 waveform, IL2P+CRC and fixed-point QPSK
+details are in `docs/mode-5-9.md`; modes 8, 10 and 11 are in
+`docs/mode-8-10-11.md`. Validation results are in `docs/validation.md`.
 
 All images carry the same native host layer, four-slot queue, event
 reservation, congestion, cancel, snapshot, close, metadata and bootloader
@@ -58,8 +62,8 @@ WAV generators, not by the running application.
 
 1. `ClrWdt()`
 2. drain up to 128 bytes from the UART RX ring through the wire parser
-3. (PSK images) feed up to 256 ADC samples from the RX ring to the
-   demodulator
+3. (PSK and C4FSK images) feed up to 256 ADC samples from the RX ring to
+   the active demodulator
 4. complete a transmitted burst / queue the `TRANSMITTED` event
 5. start the next queued burst
 6. emit ready `RECEIVED` events from RX slots
@@ -70,9 +74,9 @@ WAV generators, not by the running application.
 
 The Timer3 ISR runs at 57.6 kHz. It increments the 64-bit modem clock and
 the approximate millisecond tick, advances the transmitter sample state
-(AFSK, QPSK or BPSK), and its period match triggers the ADC conversion.
-The ADC ISR runs the AFSK demodulator in the mule, or pushes a converted
-sample into a 1024-entry ring in the PSK images.
+(AFSK, C4FSK, QPSK or BPSK), and its period match triggers the ADC
+conversion. The ADC ISR runs the AFSK demodulator in the mule, or pushes a
+converted sample into a 1024-entry ring in the PSK and C4FSK images.
 
 ## Native host layer
 
@@ -177,20 +181,24 @@ host-adapter obligation).
 Three settings are stored in RAM across sessions until reboot, set by the
 reliable `SET_CONFIG` request and readable in metadata:
 
-| Setting | Metadata | Mule default | PSK default | Meaning |
+| Setting | Metadata | Mule default | PSK/C4FSK default | Meaning |
 |---|---|---|---|---|
 | `tx_keyup_ms` | 0x0300 | 300 ms | 0 ms | silent keyed PTT lead before audio |
-| `tx_preamble_ms` | 0x0301 | unsupported | 50 ms | NinoTNC PSK all-zero preamble TXDELAY |
+| `tx_preamble_ms` | 0x0301 | unsupported | 50 ms | NinoTNC preamble TXDELAY (PSK bits or C4FSK 0x77 bytes) |
 | `tx_tail_ms` | 0x0302 | 20 ms | 20 ms | PTT hold after audio ends |
 
 For QPSK PSK modes (5, 9, 11) the effective preamble bits are computed
 with integer division: `bits = floor(tx_preamble_ms * bit_rate / 1000)`;
 if `bits` is below 32 it is set to 32; if odd it is incremented by one.
 For BPSK modes (8, 10) `bits = max(24, floor(tx_preamble_ms * bit_rate /
-1000))` with no parity rounding, matching pdn's BPSK framing. The result
-is reported read-only at `0x0303` (default 50 ms gives 32 bits / 53.3 ms
-mode 9, 180 bits / 50 ms mode 5, 120 bits / 50 ms mode 11, 24 bits /
-80 ms mode 8, 60 bits / 50 ms mode 10). Values are 0..2550 ms. A `SET_CONFIG` request is atomic:
+1000))` with no parity rounding, matching pdn's BPSK framing. For C4FSK
+modes (3, 1), `bytes = max(symbol_rate / 50 / 4, floor(tx_preamble_ms *
+bit_rate / 1000 / 8))` and `bits = bytes * 8`, matching pdn's
+`C4fskModem`. The result is reported read-only at `0x0303` (default
+50 ms gives 32 bits / 53.3 ms mode 9, 180 bits / 50 ms mode 5, 120 bits
+/ 50 ms mode 11, 24 bits / 80 ms mode 8, 60 bits / 50 ms mode 10, 480
+bits / 50 ms mode 3 and 960 bits / 50 ms mode 1). Values are 0..2550 ms.
+A `SET_CONFIG` request is atomic:
 all items are validated before any are applied. `SEND` deliberately has
 no timing fields, and host retry/reply timing stays driven by
 `TRANSMITTED` and channel events, not by a host-known lead-in.
@@ -206,7 +214,7 @@ raised at the last audio sample; the PTT tail runs afterwards before
 `TX_IDLE` and the next burst can key. A `SEND` accepted under a very
 large `tx_preamble_ms` can still later fail bit-buffer packing at
 kickoff for a long datagram and be dropped with `NoLongerFits`; see the
-PSK mode sections.
+C4FSK and PSK mode sections.
 
 ### Host payload boundary and OFDM-FM direction
 
@@ -216,7 +224,8 @@ opaque bytes, `LinkAddress` values are opaque, and the
 or filtering. v0.4.0 implements this through the host queue and mode
 boundary. The NinoTNC stock-compatible mode profiles still carry
 AX.25-shaped payloads for protocol 0 (`Ax25Frame`: AX.25 HDLC/FCS for the
-mule, IL2P+CRC carrying a whole AX.25 frame for modes 5, 8, 9, 10 and 11); non-zero
+mule, IL2P+CRC carrying a whole AX.25 frame for modes 1, 3, 5, 8, 9, 10
+and 11); non-zero
 protocols use the NinoTNC profile's `0xFF`, protocol, datagram wrapper
 and are unwrapped on receive. That wrapper is a mode-profile detail, not
 a host-layer AX.25 assumption. A future OFDM-FM mode must not inherit
@@ -284,6 +293,60 @@ pulses CRC. Host simulation (`make host-test`) runs the identical C code
 with random frames, 6 dB SNR, +/-500 ppm clock error, +/-50 Hz tone offset
 and +/-300 count DC offset; `make wav direwolf-test` independently
 decodes the generated AFSK hello WAV with Dire Wolf.
+
+## C4FSK images: modes 3 and 1 (v0.4.0)
+
+C4FSK images use the same host layer, queue, IL2P+CRC and timing
+configuration, with fixed-point 4-level FSK instead of PSK.
+`docs/mode-1-3.md` defines the waveform, preamble, sync, receiver and
+limits; the firmware integration is:
+
+TX:
+
+1. `tx_kickoff()` takes the host datagram (with the 2-byte profile protocol
+   wrapper when `protocol != 0`) and encodes it with
+   `il2p_encode_frame()`, as for PSK.
+2. `c4fsk_tx_pack_stream()` fills the 768-byte `g_tx_bits` buffer with
+   `0x77` preamble bytes for `tx_preamble_ms`, the 4-byte sync
+   `5D 57 DF 7F`, and IL2P wire bytes. `c4fsk_tx_init()` initialises the
+   sample and symbol counters. At the 50 ms default the hello stream is
+   126 bytes / 504 symbols in mode 3 and 186 bytes / 744 symbols in mode 1.
+   The shared buffer makes long full-size frames fail packing at large
+   preambles (first failing settings: 155 ms mode 3 and 78 ms mode 1 for
+   protocol 0; 154 ms and 77 ms with the profile wrapper), dropped with
+   `NoLongerFits` at kickoff.
+3. The Timer3 ISR calls `c4fsk_tx_next()` each tick. It uses a
+   division-free sample/byte counter, a symmetric 57-tap FIR with 16x16
+   products and the pulse-shaping table for the selected mode, then maps
+   the sample through `pwm_duty_scaled(sample, 128)`. The engine emits
+   `symbols * samples_per_symbol + 57` samples (57-zero FIR flush);
+   `TRANSMITTED` airtime is that sample count (6105 ticks mode 3, 4521
+   ticks mode 1 for the hello burst).
+4. `TX_TAIL` holds PTT for `tx_tail_ms` after the last sample.
+
+RX:
+
+1. The ADC ISR pushes converted samples into the same 1024-entry ring used
+   by PSK. `service_c4fsk_rx()` feeds up to 256 samples per pass to
+   `c4fsk_rx_push_sample()`.
+2. `c4fsk_rx.c` runs the 57-tap receive low-pass, 20 ms energy gate, single
+   timing-phase interpolator, peak/decision-directed envelope tracker,
+   5-tap decision-directed NLMS equaliser and shared IL2P deframer. C4FSK
+   images compile `il2p.c` with `-DIL2P_SYNC_WORD=0x57DF7FUL`; PSK images
+   keep the IL2P default sync and byte-identical builds.
+3. The shared `psk_rx_frame_cb()` copies decoded whole AX.25 frames into RX
+   slots; `service_rx_frames()` unwraps non-zero-protocol profiles and
+   emits `RECEIVED`. RS/CRC/format failures increment the error counter and
+   pulse the CRC LED.
+4. The energy gate's `energy_busy` drives DCD, `CHANNEL_BUSY`, occupancy
+   and the DCD LED; the receiver has no carrier-offset tracker, so C4FSK
+   metadata omits `0x0200 rx_freq_offset`.
+5. Metadata reports mode parameters (format/mode 3 or 1, rates, carrier 0,
+   bandwidth limit 10000 or 20000 Hz), timing settings at
+   `0x0300..0x0303`, and 21 items total (the shared set plus
+   `tx_preamble_ms` and `tx_preamble_bits`). Tests, host WAV generation and
+   pdn fixtures are covered by `tests/test_c4fsk.c`, `tools/gen_c4fsk_wav.c`
+   and `tools/c4fsk_rx_decode.c`.
 
 ## PSK images: modes 5, 8, 9, 10 and 11 (v0.4.0)
 
@@ -375,9 +438,9 @@ ready `K` is missed. See `docs/bootloader.md`.
 | LED | Pin | Behaviour |
 |---|---|---|
 | D1 TX | PTT net (RB0) | on whenever PTT is keyed |
-| D3 DCD | RB14 | on for receiver carrier detect (AFSK tone energy or PSK DCD) |
+| D3 DCD | RB14 | on for receiver carrier detect (AFSK tone energy, PSK DCD or C4FSK energy gate) |
 | D4 PKT | RB12 | 80 ms pulse on each valid received frame emitted to the host; 250 ms blink at boot |
-| D5 CRC | RB13 | 120 ms pulse on AFSK FCS failure or PSK IL2P RS/CRC/format failure |
+| D5 CRC | RB13 | 120 ms pulse on AFSK FCS failure or PSK/C4FSK IL2P RS/CRC/format failure |
 | D6 TX QUEUE | RB7 | on while a frame is active or queued |
 
 SW1 MODE is read only for metadata `0x0202`; SW2 TEST TX is unused; the
@@ -412,9 +475,11 @@ and airtime use it.
 | `firmware/src/modem/kiss.c/.h` | legacy KISS codec retained for host tests only |
 | `firmware/src/modem/il2p.c/.h` | portable IL2P+CRC encoder/decoder, RS, scrambler, Hamming trailer, streaming deframer |
 | `firmware/src/modem/ofdm.c/.h`, `ofdm_tables.inc`, `m0_ofdm.c/.h`, `m0_*.inc` | fixed-point 512-point Q15 FFT plus M0LTE.OfdmFm format 192 OFDM-FM codec (56 BPSK carriers, 4-32 symbol payloads, header and payload LDPC, interleaver, scrambler, CRC, carrier-offset tracking, streaming variable-length transmitter and receiver); integrated in the experimental `MODE=ofdm` v0.6.0 image |
+| `firmware/src/modem/c4fsk_tx.c/.h`, `c4fsk_tables.inc` | fixed-point C4FSK TX modulator for modes 3 and 1, 57-tap shaping tables |
+| `firmware/src/modem/c4fsk_rx.c/.h` | fixed-point C4FSK RX for modes 3 and 1, energy gate, envelope tracker, NLMS equaliser and IL2P integration |
 | `firmware/src/modem/qpsk_tx.c/.h`, `qpsk_tx_tables.inc` | fixed-point QPSK TX modulator for modes 5, 9 and 11, RRC and carrier tables |
 | `firmware/src/modem/bpsk_tx.c/.h`, `bpsk_tx_tables.inc` | fixed-point BPSK TX modulator for modes 8 and 10, RRC and carrier tables |
 | `firmware/src/modem/qpsk_rx.c/.h`, `qpsk_rx_tables.inc` | shared fixed-point PSK RX demodulator for modes 5, 8, 9, 10 and 11, filters and IL2P integration |
 | `firmware/linker/p33EP256GP502_app.gld` | application region capped below PC 0x029400 |
-| `tools/` | image build/verify, native host library/CLI, native/legacy flasher, bench exercise, WAV generators, PSK RX decoder and fixture runner |
-| `tests/` | C tests for modem, wire, IL2P, QPSK/BPSK TX and PSK RX; image/tools tests; Python host/flasher tests |
+| `tools/` | image build/verify, native host library/CLI, native/legacy flasher, bench exercise, WAV generators, C4FSK/PSK RX decoders and fixture runner |
+| `tests/` | C tests for modem, wire, IL2P, C4FSK TX/RX, QPSK/BPSK TX and PSK RX; image/tools tests; Python host/flasher tests |

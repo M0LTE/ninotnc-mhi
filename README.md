@@ -6,6 +6,10 @@ the host interface and modem application.
 
 - **v0.4.0 mule**: a 1200 baud Bell 202 AFSK AX.25 plain-profile modem
   behind the version 2 standard-track draft MHI (Modem Host Interface) protocol.
+- **v0.4.0 modes 1 and 3**: single-mode NinoTNC C4FSK images covering
+  **mode 3** (9600 bit/s, 4800 baud) and **mode 1** (19200 bit/s, 9600
+  baud), IL2P+CRC with fixed-point transmit and receive, matching
+  pdn-soundmodem's `C4fskModem` and MMDVM-TNC Mode 2.
 - **v0.4.0 modes 5, 8, 9, 10 and 11**: single-mode NinoTNC PSK images
   covering **mode 5** (3600 bit/s QPSK for FM), **mode 8** (300 bit/s
   BPSK for 40 m NVIS SSB inside a 500 Hz chunk), **mode 9** (600 bit/s
@@ -24,7 +28,8 @@ standard**; its current definition is in
 the modem-host repository ([docs/wire-format.md](https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md)), with NinoTNC device
 details in [docs/ninotnc-profile.md](docs/ninotnc-profile.md) and
 standard-track direction in ADR 0007. Architecture is in
-[docs/design.md](docs/design.md), mode 5/9 waveform and framing in
+[docs/design.md](docs/design.md), modes 1/3 C4FSK in
+[docs/mode-1-3.md](docs/mode-1-3.md), mode 5/9 waveform and framing in
 [docs/mode-5-9.md](docs/mode-5-9.md), modes 8/10/11 in
 [docs/mode-8-10-11.md](docs/mode-8-10-11.md), and test/bench evidence in
 [docs/validation.md](docs/validation.md). Decisions are recorded in
@@ -51,13 +56,14 @@ Pin map, signal paths and bootloader details are in
 | Item | Result |
 |---|---|
 | Schematic pin/peripheral analysis | done, cross-checked against stock v3.44 PPS and GPIO setup |
-| Firmware builds with XC16 v2.10 | yes, -O2; mule 23908 bytes application, mode 5/11 62892/62862 bytes program memory (20784 static data, 7888 stack headroom), modes 8/10 53694/53700 bytes program memory (20572 static data, 8100 stack headroom), mode 9 62877 bytes program memory, OFDM v0.6.0 77025 bytes program memory (23642 bytes static data, 5030 bytes stack headroom) |
-| Host tests (`make host-test`) | 1047 AFSK/modem checks, wire codec tests, 5336 IL2P checks, 624 M0LTE format 192 OFDM checks, 168204 QPSK TX checks, 288685 BPSK TX checks, 1662 PSK RX checks pass |
+| Firmware builds with XC16 v2.10 | yes, -O2; mule 23908 bytes application, modes 1/3 31095 bytes program memory (19694 static data, 8978 stack headroom), mode 5/11 62892/62862 bytes program memory (20784 static data, 7888 stack headroom), modes 8/10 53694/53700 bytes program memory (20572 static data, 8100 stack headroom), mode 9 62877 bytes program memory, OFDM v0.6.0 77025 bytes program memory (23642 bytes static data, 5030 stack headroom) |
+| Host tests (`make host-test`) | 1047 AFSK/modem checks, wire codec tests, 250 C4FSK checks, 5336 IL2P checks, 624 M0LTE format 192 OFDM checks, 168204 QPSK TX checks, 288685 BPSK TX checks, 1662 PSK RX checks pass |
+| pdn-soundmodem C4FSK oracle | mode 3/1 TX WAVs and hardware captures decode as `c4fsk9600`/`c4fsk19200` with IL2P+CRC ok; firmware C4FSK RX decodes pdn-generated 57.6 kHz recordings and both hardware captures; host 99% OBW: mode 3 2.84 kHz, mode 1 5.50 kHz; hardware captures through the capture-only rig measure 3.13 kHz and 6.32 kHz |
 | pdn-soundmodem PSK oracle | mode 5/8/9/10/11 TX WAVs decode with IL2P+CRC; 99% OBW: mode 8 351.6 Hz, mode 5 1.87 to 1.97 kHz, mode 10 1392 Hz, mode 9 351.6 Hz, mode 11 1378 Hz; RX decodes pdn 10/10 all five, QtSoundModem 10/10 (qpsk2400 8/8), stock NinoTNC bpsk300 6/6, bpsk1200 6/6, qpsk600 6/6, qpsk2400 8/8, qpsk3600 3/3, demo 1/1; off-air beacon XFAIL |
-| Flashable images | mule v0.4.0 (2394 hex lines), modes 5/8/9/10/11 v0.4.0 (6182/5416/6181/5416/6180 lines) and OFDM v0.6.0 (7360 lines); prebuilt copies in `prebuilt/` |
+| Flashable images | mule v0.4.0 (2394 hex lines), modes 1/3 v0.4.0 (3532/3532 lines), modes 5/8/9/10/11 v0.4.0 (6182/5416/6181/5416/6180 lines) and OFDM v0.6.0 (7360 lines); prebuilt copies in `prebuilt/` |
 | Bootloader checks | exact `flashtnc.py` 256GP signature line, stock bootloader bytes, config words, reset/vector checks pass |
 | Host library and flasher | `tools/ninotnc_host.py`, `tools/ninotnc_flash.py`; 38 host/flasher tests pass |
-| Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; v0.4.0 modes 5/8/9/10/11 and experimental OFDM v0.5.0/v0.6.0 images verified for protocol 2 handshake/features/capabilities, metadata, transmit timing, TX config, protocol-byte send and native/legacy reflash; web flasher core restored stock v3.44 and flashed custom images back through the stock bootloader; hardware audio captures of all seven implemented images decoded and measured (OBW, levels, crest; common 125-count peak PWM deviation) with a capture-only rig; audio RX/loopback and stock interoperability still pending; see [docs/validation.md](docs/validation.md) |
+| Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; v0.4.0 modes 1/3/5/8/9/10/11 and experimental OFDM v0.5.0/v0.6.0 images verified for protocol 2 handshake/features/capabilities, metadata, transmit timing, TX config, protocol-byte send and native/legacy reflash; web flasher core restored stock v3.44 and flashed custom images back through the stock bootloader; hardware audio captures of all nine implemented images decoded and measured (OBW, levels, crest; common 125-count peak PWM deviation) with a capture-only rig; audio RX/loopback and stock interoperability still pending; see [docs/validation.md](docs/validation.md) |
 
 ## What it does
 
@@ -82,6 +88,14 @@ Pin map, signal paths and bootloader details are in
 - **Mule over the air**: AX.25 frames in HDLC with CRC-16/X.25 FCS, Bell
   202 AFSK at 1200 baud, 48 samples per bit, 16 opening flags, 300 ms
   default key-up lead and 20 ms default PTT tail.
+- **Mode 1/3 over the air**: host datagrams are whole AX.25 frames
+  without FCS; the modem applies IL2P+CRC Type 0 framing (C4FSK sync
+  `5D 57 DF 7F`, deframer word `0x57DF7F`) and fixed-point 4-level FSK
+  (mode 3: 9600 bit/s, 4800 baud, 12 samples/symbol; mode 1: 19200
+  bit/s, 9600 baud, 6 samples/symbol) with 57-tap Hann low-pass pulse
+  shaping. TX and RX are fixed point and host-validated against pdn
+  fixtures; RX has a 5-tap decision-directed NLMS equaliser, single
+  timing phase and 20 ms energy gate.
 - **Mode 5/8/9/10/11 over the air**: host datagrams are whole AX.25
   frames without FCS; the modem applies IL2P+CRC Type 0 framing and
   fixed-point PSK (mode 5: 1800 baud QPSK, 1650 Hz, roll-off 0.25; mode
@@ -91,20 +105,23 @@ Pin map, signal paths and bootloader details are in
   point and host-validated; RX is differential with frequency-offset
   tracking and weak-tone burst reset.
 - **TX timing configuration**: `SET_CONFIG` sets silent PTT key-up lead
-  (`tx_keyup_ms`, default 0 ms PSK / 300 ms mule), NinoTNC PSK preamble
-  TXDELAY (PSK images only; default 50 ms = 32 bits mode 9, 180 bits
-  mode 5, 120 bits mode 11, 24 bits mode 8, 60 bits mode 10) and PTT
-  tail after audio (`tx_tail_ms`, default 20 ms), each 0..2550 ms.
-  Settings persist across sessions until reboot, apply from the next
-  burst and appear in metadata. `SEND` carries no timing fields.
+  (`tx_keyup_ms`, default 0 ms PSK/C4FSK / 300 ms mule), NinoTNC
+  preamble TXDELAY (PSK and C4FSK images; default 50 ms = 32 bits mode 9,
+  180 bits mode 5, 120 bits mode 11, 24 bits mode 8, 60 bits mode 10,
+  480 bits mode 3, 960 bits mode 1) and PTT tail after audio
+  (`tx_tail_ms`, default 20 ms), each 0..2550 ms. Settings persist
+  across sessions until reboot, apply from the next burst and appear in
+  metadata. `SEND` carries no timing fields.
 - **Bootloader**: native `ENTER_BOOTLOADER` request ACKs and hands over
   to the stock bootloader at PC `0x029400`; the idle-state `C0 0D 37 C0`
   scanner keeps stock `flashtnc.py` and `ninotnc_flash.py --legacy`
   working as recovery paths.
 - **Metadata**: firmware name/version, board/MCU, mode details, DIP switch
-  nibble, PTT state, uptime, RX carrier offset (all PSK modes) and TX
-  timing settings.
+  nibble, PTT state, uptime, RX carrier offset (PSK modes only) and TX
+  timing settings (21 items on C4FSK, 22 on PSK, 19 on mule and OFDM).
 - **Prebuilt**: `prebuilt/N9600A-native-v0.4.0.hex`,
+  `prebuilt/N9600A-mode1-v0.4.0.hex`,
+  `prebuilt/N9600A-mode3-v0.4.0.hex`,
   `prebuilt/N9600A-mode5-v0.4.0.hex`,
   `prebuilt/N9600A-mode8-v0.4.0.hex`,
   `prebuilt/N9600A-mode9-v0.4.0.hex`,
@@ -117,8 +134,9 @@ Pin map, signal paths and bootloader details are in
 Not implemented: KISS on the host port, CSMA, multi-mode operation in one
 image, digipeating, connected-mode AX.25 (host side), sampling TX delay
 pot RV2, SW2 TEST TX, an equaliser/timing diversity/soft-erasure RS in
-the PSK receiver, persistent configuration across reboot, RX quality
-metadata, and hardware audio/RF measurement.
+the PSK receiver, timing diversity or frequency bank in the C4FSK
+receiver, persistent configuration across reboot, RX quality metadata,
+and calibrated hardware audio/RF measurement.
 
 ## Quick start
 
@@ -134,12 +152,15 @@ make MODE=ofdm XC16_BIN=/opt/microchip/xc16/v2.10/bin firmware   # experimental 
 make test
 make wav direwolf-test   # optional Dire Wolf atest decode of AFSK hello WAV
 make qpsk-wav            # PSK WAV samples at 50 ms default preamble
+make c4fsk-wav           # C4FSK mode 3/1 WAV samples
 make qpsk-rx-oracle      # host PSK RX against pdn fixtures
 ```
 
-Single-mode PSK images are selected at build time:
+Single-mode C4FSK and PSK images are selected at build time:
 
 ```sh
+make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode1 firmware
+make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode3 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode5 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode8 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode9 firmware
@@ -147,12 +168,13 @@ make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode10 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode11 firmware
 ```
 
-They produce `firmware/build/N9600A-mode5-v0.4.0.hex` through
-`mode11-v0.4.0.hex` with the stock bootloader overlay and native host
-protocol. PSK TX and RX are integrated and host-validated; hardware
-audio RX and closed-loop interoperability await a sound card or radio.
-All PSK modes default to 0 ms key-up, 50 ms preamble and 20 ms tail;
-adjust with the `config` command.
+They produce `firmware/build/N9600A-mode1-v0.4.0.hex`,
+`mode3-v0.4.0.hex` and `mode5-v0.4.0.hex` through `mode11-v0.4.0.hex`
+with the stock bootloader overlay and native host protocol. C4FSK and
+PSK TX and RX are integrated and host-validated; hardware audio RX and
+closed-loop interoperability await a sound card or radio. All C4FSK and
+PSK modes default to 0 ms key-up, 50 ms preamble and 20 ms tail; adjust
+with the `config` command.
 
 ### Flashing
 
@@ -199,9 +221,10 @@ troubleshooting and recovery are in
 
 | Document | Contents |
 |---|---|
-| [docs/design.md](docs/design.md) | firmware architecture, host layer, mule, PSK mode integration, timing and OFDM-FM mapping, bootloader, LEDs, file map |
+| [docs/design.md](docs/design.md) | firmware architecture, host layer, mule, C4FSK/PSK mode integration, timing and OFDM-FM mapping, bootloader, LEDs, file map |
 | MHI wire protocol in [packet-net/modem-host](https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md) | standard-track target requirements and exact version 2 draft wire encoding, session, messages, extensions, events, open questions |
 | [docs/ninotnc-profile.md](docs/ninotnc-profile.md) | NinoTNC device profile: metadata/config keys, protocol wrapper, mode payload profiles, bootloader escape and remaining standard gaps |
+| [docs/mode-1-3.md](docs/mode-1-3.md) | mode 1/3 C4FSK parameters, waveform, fixed-point TX/RX engines and host limits |
 | [docs/mode-5-9.md](docs/mode-5-9.md) | mode 5/9 QPSK waveform, IL2P+CRC framing, fixed-point TX/RX engines and limits |
 | [docs/mode-8-10-11.md](docs/mode-8-10-11.md) | mode 8/10 BPSK and mode 11 QPSK parameters, waveform, RX additions and host limits |
 | [docs/validation.md](docs/validation.md) | automated test coverage, pdn oracle results, OBW measurements, hardware bench record and unverified items |
@@ -218,7 +241,7 @@ troubleshooting and recovery are in
 firmware/
   src/main.c, board.c/h, app.c/h     application, peripherals and mode integration
   src/host/                          native wire framing codec and constants
-  src/modem/                         AX.25, HDLC, AFSK, KISS (host tests only), IL2P+CRC, QPSK/BPSK TX, PSK RX
+  src/modem/                         AX.25, HDLC, AFSK, KISS (host tests only), IL2P+CRC, C4FSK TX/RX, QPSK/BPSK TX, PSK RX
   linker/p33EP256GP502_app.gld       application capped below PC 0x029400
 bootloader/
   bootloader_256gp_v3.44.bin         stock v3.44 bootloader + config region
@@ -231,12 +254,13 @@ tools/
   ninotnc_flash.py                   native/legacy flasher over the stock bootloader
   bench_exercise.py                  live protocol exercise against a real modem
   gen_hello_wav.c                    builds the hello-world AFSK WAV
+  gen_c4fsk_wav.c, c4fsk_rx_decode.c builds and decodes mode 1/3 C4FSK WAV samples
   gen_qpsk_wav.c                     builds mode 5/8/9/10/11 PSK WAV samples
   qpsk_rx_decode.c, qpsk_rx_fixtures.py  PSK RX decoder and oracle fixture runner
   kiss_demo.py                       KISS helper for stock firmware
 prebuilt/                            prebuilt hex images and hello-world.wav
 tests/
-  test_modem.c, test_wire.c, test_il2p.c, test_qpsk_tx.c, test_bpsk_tx.c, test_qpsk_rx.c
+  test_modem.c, test_wire.c, test_c4fsk.c, test_il2p.c, test_qpsk_tx.c, test_bpsk_tx.c, test_qpsk_rx.c
   test_image.py, test_tools.py, test_ninotnc_host.py
 docs/                                design, protocol, modes, validation, hardware, bootloader, bringup, ADRs
 ```
