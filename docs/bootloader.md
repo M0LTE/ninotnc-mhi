@@ -71,8 +71,9 @@ There are two host-visible entry paths. Both call
 
 ### Native entry (primary)
 
-`docs/host-wire-format.md` defines the reliable request `ENTER_BOOTLOADER`
-(type `0x2b`, empty payload). The firmware sends the transport `MSG_ACK`,
+`docs/ninotnc-profile.md` and `docs/host-wire-format.md` define the
+NinoTNC profile extension reliable request `ENTER_BOOTLOADER` (type
+`0x2b`, empty payload). The firmware sends the transport `MSG_ACK`,
 drains the UART TX ring and shift register while clearing the watchdog,
 and jumps to the stock bootloader. `tools/ninotnc_flash.py` uses this path
 by default once custom firmware is running, then speaks the stock

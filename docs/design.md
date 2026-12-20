@@ -2,10 +2,12 @@
 
 The firmware is bare-metal XC16 C for the NinoTNC N9600A4r2
 (dsPIC33EP256GP502), with a portable C99 modem core shared with host
-tests. It replaces the stock host interface with a prototype native binary
-protocol while keeping the stock bootloader intact. The host protocol is
-**proposed and not yet settled**; its complete current definition is in
-`docs/host-wire-format.md`.
+tests. It replaces the stock host interface with a native binary protocol
+while keeping the stock bootloader intact. The host protocol is a
+**standard-track draft with an experimental v1 baseline, not yet
+settled**; its definition is in `docs/host-wire-format.md`, its NinoTNC
+profile in `docs/ninotnc-profile.md`, and standard-track direction in
+ADR 0007.
 
 ## Image families
 
@@ -136,7 +138,9 @@ Capability bits set are `ExactTransmitted`, `Cancel`, `ChannelBusy`,
 (wire bit 13) and `Metadata` (wire bit 14). `Adaptive`, `ReplyWait`,
 `PathReport`, `BurstNotDecoded`, `SenderAddress`, `Quality` and
 `ReceivingBracket` are clear. The wire format defines these extension
-bits and all payload layouts in `docs/host-wire-format.md`.
+bits and all generic payload layouts in `docs/host-wire-format.md`;
+NinoTNC-specific keys and profile values are in
+`docs/ninotnc-profile.md`.
 
 ### TX timing configuration
 

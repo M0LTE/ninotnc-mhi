@@ -11,9 +11,12 @@ the host interface and modem application.
   SSB inside a 500 Hz chunk), both IL2P+CRC with fixed-point QPSK
   transmit and receive.
 
-KISS is not part of the host API. The native wire format is a **proposed
-prototype and not settled**; its complete current definition is in
-[docs/host-wire-format.md](docs/host-wire-format.md). Architecture is in
+KISS is not part of the host API. The native wire format is an
+**experimental v1 baseline and a standard-track draft, not yet a
+standard**; its current definition is in
+[docs/host-wire-format.md](docs/host-wire-format.md), with NinoTNC device
+details in [docs/ninotnc-profile.md](docs/ninotnc-profile.md) and
+standard-track direction in ADR 0007. Architecture is in
 [docs/design.md](docs/design.md), mode 5/9 waveform and framing in
 [docs/mode-5-9.md](docs/mode-5-9.md), and test/bench evidence in
 [docs/validation.md](docs/validation.md). Decisions are recorded in
@@ -157,14 +160,15 @@ troubleshooting and recovery are in
 | Document | Contents |
 |---|---|
 | [docs/design.md](docs/design.md) | firmware architecture, host layer, mule, mode 5/9 integration, timing and OFDM-FM mapping, bootloader, LEDs, file map |
-| [docs/host-wire-format.md](docs/host-wire-format.md) | complete proposed prototype wire protocol, framing, session, messages, metadata, events, config, open questions |
+| [docs/host-wire-format.md](docs/host-wire-format.md) | standard-track target requirements and exact experimental v1 wire encoding, session, messages, extensions, events, open questions |
+| [docs/ninotnc-profile.md](docs/ninotnc-profile.md) | NinoTNC device profile: metadata/config keys, mode payload profiles, bootloader escape and v1 gaps versus standard target |
 | [docs/mode-5-9.md](docs/mode-5-9.md) | mode 5/9 QPSK waveform, IL2P+CRC framing, fixed-point TX/RX engines and limits |
 | [docs/validation.md](docs/validation.md) | automated test coverage, pdn oracle results, OBW measurements, hardware bench record and unverified items |
 | [docs/hardware.md](docs/hardware.md) | N9600A4r2 schematic analysis, pin map and signal paths |
 | [docs/bootloader.md](docs/bootloader.md) | stock bootloader layout, entry paths, flasher and recovery |
 | [docs/bringup.md](docs/bringup.md) | build, flash, smoke test, receive test, timing config and troubleshooting checklist |
 | [docs/ofdm-fm-subset-plan.md](docs/ofdm-fm-subset-plan.md) | proposed staged plan, gates and host mode boundary for a reduced OFDM-FM subset (ADR 0006) |
-| [docs/adr/](docs/adr/README.md) | architecture decision records 0001 to 0006 |
+| [docs/adr/](docs/adr/README.md) | architecture decision records 0001 to 0007 |
 
 ## Repository layout
 

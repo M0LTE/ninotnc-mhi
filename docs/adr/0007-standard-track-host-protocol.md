@@ -1,0 +1,134 @@
+# ADR 0007: Standard-track host wire protocol to replace KISS
+
+- Date: 2026-12-20
+- Status: Proposed (standard-track direction; firmware v0.2.0/v0.3.0
+  remain an experimental NinoTNC profile, not a standard)
+
+## Context
+
+The goal is for the native host wire protocol to become a global
+replacement for KISS, carrying the Packet.ModemHost contract over
+serial, USB and potentially network transports. The current version 1
+wire format is a working prototype implemented by the NinoTNC firmware
+and Python tools. It has NinoTNC-specific choices mixed into the core
+(bootloader recovery bytes, fixed baud/frame limits, NinoTNC metadata
+keys and mode tables, AX.25-shaped payloads) and two gaps against a
+general standard: accepted datagrams can be dropped without outcomes on
+session reset, and the protocol byte is not carried end to end.
+
+## Decision
+
+### 1. Layering
+
+The standard-track protocol is split into independent layers:
+
+1. **Transport profile.** How frames are delimited, resynchronised and
+   checked on a carrier (for example a serial UART profile, TCP stream
+   profile or USB profile). The default may be 57600 8N1 serial, but the
+   protocol is not tied to it.
+2. **Session and lifecycle.** Version and feature negotiation, reliable
+   request/response delivery, flow control, heartbeat/lease, close,
+   transport loss and reconnect.
+3. **Packet.ModemHost operations and events.** Identity, send, cancel,
+   snapshot, close, transmitted/dropped/received/link-state/channel-busy/
+   congestion/occupancy events. Datagrams, link addresses and the
+   protocol byte are opaque at this boundary.
+4. **Optional extension framework.** Metadata, management/configuration
+   and other optional capabilities, negotiated separately from
+   `ModemCapabilities`.
+5. **Device and mode profiles.** NinoTNC bootloader escape, stock mode
+   numbering, AX.25-shaped payload rules, timing defaults and device
+   metadata keys belong here, not in the core standard.
+
+### 2. Mandatory lifetime and outcome semantics
+
+- Lifetime/close is a mandatory part of the core protocol, not an
+  optional `ModemCapabilities` bit. Every accepted datagram ends in
+  exactly one `Transmitted` or `Dropped`; close and link loss emit
+  `Dropped(LinkClosed)` for pending work, then `Closed`, with nothing
+  after it. Host adapters expose this as `IModemLifetime`.
+- A host-initiated new session must account for old-session accepted
+  work (drain with `LinkClosed`/`Closed`, or an explicit acknowledged
+  reset transaction), not silently discard it while the host is still
+  connected.
+- On transport loss/lease expiry the host-side adapter marks pending
+  work `Dropped(LinkClosed)` and raises `Closed`; the modem clears stale
+  session state so a reconnect starts clean. Exact wire exchange is a
+  core specification item.
+
+### 3. Separate capability, feature and extension negotiation
+
+- `ModemCapabilities` bits describe only Packet.ModemHost behaviour
+  (Adaptive, Cancel, Quality, PathReport, and so on). They must not be
+  overloaded with transport features or optional interfaces.
+- A separate protocol feature/extension negotiation reports optional
+  protocol services such as metadata, management/config, authentication
+  and profile extensions. Unknown extensions are ignored unless required
+  for the core session.
+- The prototype's bits 13 (`Closed/Lifetime`) and 14 (`Metadata`) are
+  legacy local extension bits. Under the standard, lifetime is core and
+  metadata is an optional separate interface/extension (for example an
+  optional `IModemMetadata` host interface if Packet.ModemHost adopts
+  one). Metadata never gates packet delivery or contract guarantees.
+
+### 4. Payload neutrality, not AX.25
+
+- Host datagrams are opaque byte strings, addresses are opaque, and the
+  `protocol` byte is carried unchanged end to end without modem
+  filtering or interpretation.
+- AX.25, HDLC, IL2P, OFDM framing and stock-compatible callsign/PID
+  rules are properties of specific mode profiles, not the host protocol
+  or standard core. Future modes such as OFDM-FM must not be coupled to
+  AX.25 (ADR 0006).
+
+### 5. Device-specific quarantine
+
+- The idle `C0 0D 37 C0` stock bootloader escape, NinoTNC mode numbers
+  and timing defaults, NinoTNC metadata/config keys and `ENTER_BOOTLOADER`
+  handoff belong in the NinoTNC profile. The core standard must not
+  reserve or scan KISS bytes.
+- Fixed frame/datagram limits, fixed queue sizes and fixed baud must be
+  negotiated or profile-specified, with a minimal baseline every device
+  can implement.
+
+### 6. Standardization requirements
+
+- Publish a normative document with clear MUST/SHOULD/MAY rules, stable
+  registries for message types, features/extensions, metadata keys and
+  mode/format identifiers, and explicit version negotiation.
+- Keep the mandatory baseline small enough for constrained MCUs; keep
+  metadata, configuration, authentication and advanced modes optional.
+- Provide golden vectors, negative/fuzz tests, conformance tests and at
+  least two independent implementations before calling the protocol
+  settled, and coordinate extension interfaces with Packet.ModemHost
+  maintainers.
+- Define security expectations per transport; configuration and
+  bootloader entry over non-local transports need authorization.
+- Until these steps complete, the protocol remains experimental and the
+  existing NinoTNC v1 implementation is a profile, not a standard.
+
+## Open decisions before a standard version 1 freeze
+
+- Framing and error detection: COBS + CRC-16 is the v1 baseline; compare
+  against CRC-32 and other framing options and choose with measured
+  false-accept and overhead analysis.
+- Size negotiation and flow control: replace fixed 640-byte frames,
+  512-byte datagrams, four-slot queues and stop-and-wait-only reliability
+  with negotiated limits and optional windowed/credit flow control for
+  higher-rate or network transports.
+- Error responses: define normative `ERROR` behaviour for malformed,
+  unsupported and unauthorized requests (the prototype never emits one).
+- Lifetime/reset wire behaviour and host adapter obligations.
+- Extension encoding and registries, metadata/config permission model,
+  and authentication for non-local transports.
+
+## Consequences
+
+- `docs/host-wire-format.md` documents both the standard-track target
+  requirements and the implemented experimental v1 baseline.
+- NinoTNC-specific wire details move to `docs/ninotnc-profile.md`.
+- The existing firmware and tools keep working as an experimental
+  profile; fixing the protocol-byte and silent-reset gaps and separating
+  feature negotiation are required before claiming standard compliance.
+- ADR 0006's OFDM-FM subset uses a payload-agnostic host mode boundary
+  built on this direction.

@@ -2,7 +2,8 @@
 
 - Date: 2026-12-20
 - Status: Accepted (direction). The wire encoding is a proposed prototype
-documented in `docs/host-wire-format.md`; it is not settled.
+documented in `docs/host-wire-format.md`; it is not settled. ADR 0007
+records the standard-track direction for a global KISS replacement.
 
 ## Context
 

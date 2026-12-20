@@ -2,9 +2,11 @@
 
 These record the direction agreed during the December 2026 design
 discussions. They sit alongside `docs/design.md` (firmware architecture),
-`docs/mode-5-9.md` (mode 5/9 waveform and framing), `docs/host-wire-format.md`
-(proposed prototype host protocol) and `docs/validation.md` (test and bench
-evidence).
+`docs/mode-5-9.md` (mode 5/9 waveform and framing),
+`docs/host-wire-format.md` (standard-track draft and experimental v1
+baseline), `docs/ninotnc-profile.md` (NinoTNC device profile),
+`docs/ofdm-fm-subset-plan.md` (reduced OFDM-FM plan) and
+`docs/validation.md` (test and bench evidence).
 
 | ADR | Status | Subject |
 |---|---|---|
@@ -14,6 +16,7 @@ evidence).
 | [0004](0004-ofdm-fm-scope-on-stock-hardware.md) | Proposed | Full adaptive OFDM-FM is out of scope on the stock 256GP; a reduced subset is exploratory |
 | [0005](0005-validation-oracle-and-closed-loop-bench.md) | Accepted | pdn-soundmodem as primary waveform oracle, stock NinoTNC for interoperability, sound-card closed loop |
 | [0006](0006-reduced-ofdm-fm-subset-and-host-mode-boundary.md) | Proposed | Reduced fixed-format OFDM-FM subset and payload-agnostic, non-AX.25 host mode boundary |
+| [0007](0007-standard-track-host-protocol.md) | Proposed | Standard-track host protocol replacing KISS: layering, mandatory lifetime, separate extensions, payload neutrality, governance |
 
 Status meanings: **Accepted** means the direction is settled and work may
 rely on it. **Proposed** means recorded as the recommended direction and

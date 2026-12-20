@@ -4,7 +4,8 @@ Bench checklist for an N9600A4r2 (dsPIC33EP256GP502 in a 28-pin SPDIP,
 stock bootloader v3.06 or later, ideally v3.44). Current image families
 are the v0.2.0 1200 baud AFSK AX.25 mule and the v0.3.0 mode 5 and mode
 9 IL2P+CRC QPSK images. They keep the stock bootloader and use the
-prototype native host protocol in `docs/host-wire-format.md`. The latest
+native host protocol (experimental v1 NinoTNC profile) in
+`docs/host-wire-format.md` and `docs/ninotnc-profile.md`. The latest
 hardware bench record is in `docs/validation.md`.
 
 ## 1. Build and check locally

@@ -92,7 +92,8 @@ risk list.
 - Host protocol work is needed before OFDM integration: make the protocol
   byte carried end-to-end, keep the mode interface protocol-agnostic, and
   decide how fixed-format OFDM metadata and format identifiers are
-  advertised without claiming adaptive capabilities.
+  advertised without claiming adaptive capabilities. ADR 0007 records
+  the standard-track wire protocol direction for this work.
 - Validation needs M0LTE.OfdmFm vectors/WAV decoding, frequency/timing
   offset and noise sweeps, a measured RAM/CPU budget, and eventually a
   sound card or radio for closed-loop audio. None of the OFDM-FM work is
