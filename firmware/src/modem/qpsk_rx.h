@@ -106,8 +106,13 @@ typedef struct {
     uint8_t mode;
     uint8_t pad0;
     uint16_t baud;
+    uint8_t decim_a;
+    uint8_t shift_a;
+    uint8_t stage_b;
+    uint8_t pad1;
+    int32_t limit_a;
     uint32_t nco_inc;
-    const int16_t *rrc; /* 49 symmetric half coefficients, Q15 */
+    const int16_t *rrc; /* full 97-tap matched filter, oldest to newest */
     qpsk_rx_frame_cb_t callback;
     void *user;
 

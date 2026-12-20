@@ -217,21 +217,26 @@ decoder used by tests.
 `qpsk_rx.c` accepts signed 16-bit PCM at 57600 Hz and emits IL2P wire
 bits, feeding the shared deframer and returning whole AX.25 frames
 without FCS through a callback. It has no allocation, floating point,
-libm or recursion. State is 1968 bytes on the host (832 bytes of that is
-the IL2P deframer); XC16 `.text` is about 7292 bytes, `.const` 778 bytes,
-plus 64-bit integer helper routines. Estimated CPU cost is roughly 4-8%
-of 66.36 MIPS for mode 9 and 10-18% for mode 5, not yet measured on
-target.
+libm or recursion. State is 1976 bytes on the host (832 bytes of that is
+the IL2P deframer). On the dsPIC the 97-tap matched filters and the
+1024-entry sine table live in program flash, the matched-filter products
+run through the integer DSP MAC helper in `firmware/src/modem/dsp_fir.s`,
+and the hot paths use scaled 32/16 hardware divisions instead of
+software 64-bit divides. Measured full-burst deterministic sim30 cost is
+267.6 cycles/sample average and 288.9 worst 1024-sample window for mode
+9, and 544.2 average and 623.2 worst window for mode 5 (see
+`docs/validation.md`).
 
 Signal chain:
 
 1. One-pole audio DC blocker in Q8 (corner about 36 Hz).
-2. Quadrature downconversion with a 32-bit NCO and 257-entry quarter-wave
-   Q15 sine table, yielding Q14 baseband samples.
+2. Quadrature downconversion with a 32-bit NCO and a 1024-entry Q15
+   sine table, yielding Q14 baseband samples.
 3. Order-4 CIC decimation: mode 9 divides by 8 then 3; mode 5 divides by
    4. Gain normalisation is folded into the following RRC taps.
-4. 97-tap (+/-6 symbol) Q15 RRC matched filter at 8 samples/symbol, with
-   symmetric folding and clamping to +/-16384 Q14.
+4. 97-tap (+/-6 symbol) Q15 RRC matched filter at 8 samples/symbol, using
+   the full oldest-to-newest coefficient table, the dsPIC DSP MAC helper
+   on target (portable C fallback on host), and clamping to +/-16384 Q14.
 5. Gardner symbol timing loop with linear interpolation over a 16-sample
    ring; loop gain 0.05 acquiring, 0.01 after DCD.
 6. Fourth-power carrier-offset window and CORDIC atan2 seed

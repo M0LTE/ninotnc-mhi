@@ -58,14 +58,14 @@ Pin map, signal paths and bootloader details are in
 | Item | Result |
 |---|---|
 | Schematic pin/peripheral analysis | done, cross-checked against stock v3.44 PPS and GPIO setup |
-| Firmware builds with XC16 v2.10 | yes, -O2; mule 23908 bytes application, modes 1/3 31095 bytes program memory (19694 static data, 8978 stack headroom), mode 5/11 62892/62862 bytes program memory (20784 static data, 7888 stack headroom), modes 8/10 53694/53700 bytes program memory (20572 static data, 8100 stack headroom), mode 9 62877 bytes program memory, OFDM v0.6.0 50775 bytes program memory (23704 bytes static data, 4968 stack headroom) |
+| Firmware builds with XC16 v2.10 | yes, -O2; mule 23908 bytes application, modes 1/3 31362 bytes program memory (19694 static data, 8978 stack headroom), mode 5/11 65805/65775 bytes program memory (20792 static data, 7880 stack headroom), modes 8/10 56607/56613 bytes program memory (20580 static data, 8092 stack headroom), mode 9 65790 bytes program memory (20792 static data, 7880 stack headroom), OFDM v0.6.0 50775 bytes program memory (23704 bytes static data, 4968 stack headroom) |
 | Host tests (`make host-test`) | 1047 AFSK/modem checks, wire codec tests, 250 C4FSK checks, 5336 IL2P checks, 772 M0LTE bounded formats 192-198 OFDM checks, 168204 QPSK TX checks, 288685 BPSK TX checks, 1662 PSK RX checks pass |
 | pdn-soundmodem C4FSK oracle | mode 3/1 TX WAVs and hardware captures decode as `c4fsk9600`/`c4fsk19200` with IL2P+CRC ok; firmware C4FSK RX decodes pdn-generated 57.6 kHz recordings and both hardware captures; host 99% OBW: mode 3 2.84 kHz, mode 1 5.50 kHz; hardware captures through the capture-only rig measure 3.13 kHz and 6.32 kHz |
 | pdn-soundmodem PSK oracle | mode 5/8/9/10/11 TX WAVs decode with IL2P+CRC; 99% OBW: mode 8 351.6 Hz, mode 5 1.87 to 1.97 kHz, mode 10 1392 Hz, mode 9 351.6 Hz, mode 11 1378 Hz; RX decodes pdn 10/10 all five, QtSoundModem 10/10 (qpsk2400 8/8), stock NinoTNC bpsk300 6/6, bpsk1200 6/6, qpsk600 6/6, qpsk2400 8/8, qpsk3600 3/3, demo 1/1; off-air beacon XFAIL |
-| Flashable images | mule v0.4.0 (2394 hex lines), modes 1/3 v0.4.0 (3532/3532 lines), modes 5/8/9/10/11 v0.4.0 (6182/5416/6181/5416/6180 lines) and OFDM v0.6.0 (5173 lines); prebuilt copies in `prebuilt/` |
+| Flashable images | mule v0.4.0 (2394 hex lines), modes 1/3 v0.4.0 (3554/3554 lines), modes 5/8/9/10/11 v0.4.0 (6425/5659/6424/5659/6423 lines) and OFDM v0.6.0 (5173 lines); prebuilt copies in `prebuilt/` |
 | Bootloader checks | exact `flashtnc.py` 256GP signature line, stock bootloader bytes, config words, reset/vector checks pass |
 | Host library and flasher | `tools/ninotnc_host.py`, `tools/ninotnc_flash.py`; 38 host/flasher tests pass |
-| Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; v0.4.0 modes 1/3/5/8/9/10/11 and experimental OFDM v0.5.0/v0.6.0 images verified for protocol 2 handshake/features/capabilities, metadata, transmit timing, TX config, protocol-byte send and native/legacy reflash; web flasher core restored stock v3.44 and flashed custom images back through the stock bootloader; hardware audio captures of all nine implemented images decoded and measured (OBW, levels, crest; common 125-count peak PWM deviation) with a capture-only rig; bidirectional USB audio interface loopback verified for OFDM RX, TX capture and captured-TX playback decode; stock interoperability and adaptive OFDM-FM still pending; see [docs/validation.md](docs/validation.md) |
+| Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; v0.4.0 modes 1/3/5/8/9/10/11 and experimental OFDM v0.5.0/v0.6.0 images verified for protocol 2 handshake/features/capabilities, metadata, transmit timing, TX config, protocol-byte send and native/legacy reflash; web flasher core restored stock v3.44 and flashed custom images back through the stock bootloader; hardware audio captures of all nine implemented images decoded and measured (OBW, levels, crest; common 125-count peak PWM deviation) with a capture-only rig; all nine final images passed bidirectional USB audio interface TX capture reference decode and live RX injection, including the optimised PSK and C4FSK receivers; stock v3.44 TX/RX decode and LostADCSmp baseline recorded; deterministic sim30 cycle tests run with `make perf-test`; stock over-air interoperability and adaptive OFDM-FM still pending; see [docs/validation.md](docs/validation.md) |
 
 ## What it does
 
@@ -163,7 +163,13 @@ make wav direwolf-test   # optional Dire Wolf atest decode of AFSK hello WAV
 make qpsk-wav            # PSK WAV samples at 50 ms default preamble
 make c4fsk-wav           # C4FSK mode 3/1 WAV samples
 make qpsk-rx-oracle      # host PSK RX against pdn fixtures
+make perf-test           # deterministic XC16 sim30 receiver cycle benchmark
 ```
+
+`make perf-test` builds an XC16 harness for each PSK and C4FSK receiver,
+feeds full 57600 Hz reference bursts through sim30 in 1024-sample chunks,
+checks that each decodes and that every chunk stays below the 1152
+cycles/sample real-time budget, and prints the measured cycles.
 
 Single-mode C4FSK and PSK images are selected at build time:
 
@@ -266,6 +272,7 @@ tools/
   gen_c4fsk_wav.c, c4fsk_rx_decode.c builds and decodes mode 1/3 C4FSK WAV samples
   gen_qpsk_wav.c                     builds mode 5/8/9/10/11 PSK WAV samples
   qpsk_rx_decode.c, qpsk_rx_fixtures.py  PSK RX decoder and oracle fixture runner
+  sim_perf.py                        deterministic XC16 sim30 receiver cycle benchmark
   kiss_demo.py                       KISS helper for stock firmware
 prebuilt/                            prebuilt hex images and hello-world.wav
 tests/

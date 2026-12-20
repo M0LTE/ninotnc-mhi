@@ -134,9 +134,10 @@ in the single-mode XC16 map, dominated by the shared IL2P deframer).
 Signal chain:
 
 1. **Receive low-pass:** 57-tap symmetric Hann-windowed sinc FIR, cutoff
-   1.5 times the symbol rate (7200 Hz mode 3, 14400 Hz mode 1), Q15
-   half-table coefficients. Like the TX FIR it uses 16x16 products into
-   a 32-bit accumulator rather than 64-bit or 32x32 helper calls.
+   1.5 times the symbol rate (7200 Hz mode 3, 14400 Hz mode 1), stored as
+   a full oldest-to-newest Q15 table. On the dsPIC the products run
+   through the integer DSP MAC helper in `firmware/src/modem/dsp_fir.s`;
+   host builds use the portable C loop.
 2. **Energy gate:** 20 ms blocks (1152 samples) compare block energy
    against an adaptive noise floor. The first 8 blocks seed the floor
    with the maximum observed block; thereafter the floor falls with
@@ -173,11 +174,14 @@ Signal chain:
    C4FSK images do not expose metadata `0x0200`.
 
 The hot paths avoid 64-bit arithmetic: 32-bit scaled forms are used for
-envelope and filter arithmetic, and per-symbol divisions are limited to
-normalisation and the NLMS updates. Hardware RX audio injection and CPU
-load measurement still await a bidirectional audio interface; host
-decoding and timing margins are validated against pdn fixtures and the
-hardware TX captures described in `docs/validation.md`.
+envelope and filter arithmetic, and divisions use scaled 32/16 hardware
+divide sequences on XC16 (one normaliser division per symbol plus one
+shared NLMS step base per symbol instead of one division per tap).
+Hardware RX injection through the USB audio interface and deterministic
+sim30 cycle measurements are recorded in `docs/validation.md`; full
+reference bursts decode at 417.3 cycles/sample average (mode 1) and 400.6
+(mode 3), with worst 1024-sample windows at 752.5 and 552.6
+cycles/sample.
 
 ## Host integration and limits
 
@@ -224,8 +228,8 @@ Single-branch, single-timing-phase receive limits apply: there is no
 timing diversity, frequency bank or soft-erasure RS. The 57.6 kHz sample
 rate and the analog Bessel filter shape the 9600/19200 bit/s baseband;
 host tests cover clean loopback, pedestal/DC/gain, sample-clock error,
-noise and two-burst reset paths, and hardware TX captures through the
-capture-only microphone rig decode with both pdn-decode and the firmware
-receiver. Closed-loop hardware RX, calibrated levels/deviation and
-over-air or stock NinoTNC interoperability remain pending a
-bidirectional audio interface.
+noise and two-burst reset paths. Hardware TX captures decode with both
+pdn-decode and the firmware receiver, and live USB audio interface
+injection decodes both modes (with the interface playback polarity
+inverted); stock v3.44 TX captures were also decoded as the baseline.
+Calibrated analog levels/deviation and over-air tests remain open.

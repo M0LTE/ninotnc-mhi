@@ -73,7 +73,8 @@ else ifeq ($(APP_MODE_DEF),192)
 FW_SOURCES += firmware/src/modem/ofdm.c firmware/src/modem/m0_ofdm.c
 else ifeq ($(filter $(APP_MODE_DEF),1 3),)
 FW_SOURCES += firmware/src/modem/hdlc.c firmware/src/modem/afsk.c \
-	firmware/src/modem/il2p.c firmware/src/modem/qpsk_rx.c
+	firmware/src/modem/il2p.c firmware/src/modem/qpsk_rx.c \
+	firmware/src/modem/dsp_fir.s
 ifeq ($(filter $(APP_MODE_DEF),8 10),)
 FW_SOURCES += firmware/src/modem/qpsk_tx.c
 else
@@ -81,7 +82,7 @@ FW_SOURCES += firmware/src/modem/bpsk_tx.c
 endif
 else
 FW_SOURCES += firmware/src/modem/il2p.c firmware/src/modem/c4fsk_tx.c \
-	firmware/src/modem/c4fsk_rx.c
+	firmware/src/modem/c4fsk_rx.c firmware/src/modem/dsp_fir.s
 endif
 
 MODEM_SOURCES := \
@@ -90,7 +91,7 @@ MODEM_SOURCES := \
 	firmware/src/modem/kiss.c \
 	firmware/src/modem/afsk.c
 
-.PHONY: all firmware test host-test image-test python-test wav direwolf-test qpsk-wav c4fsk-wav qpsk-rx-oracle c4fsk-rx-decode clean
+.PHONY: all firmware test host-test image-test python-test perf-test wav direwolf-test qpsk-wav c4fsk-wav qpsk-rx-oracle c4fsk-rx-decode clean
 
 all: firmware
 
@@ -293,6 +294,9 @@ image-test: $(FW_HEX)
 
 python-test:
 	python3 tests/test_ninotnc_host.py
+
+perf-test:
+	python3 tools/sim_perf.py $(if $(XC16_BIN),--xc16-bin $(XC16_BIN),)
 
 test: host-test image-test python-test
 

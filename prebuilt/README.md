@@ -11,32 +11,32 @@ Built from the commits in this repository with XC16 v2.10 (`make firmware`,
   `df102e5962b7f46ca7f1a6b3b9a781afee24eed8ed94e0785a24aa1a51a38b8b`.
 - `N9600A-mode1-v0.4.0.hex`: v0.4.0 NinoTNC mode 1 single-mode image
   (19200 bit/s C4FSK, 9600 baud, baseband, IL2P+CRC, fixed-point TX and
-  RX, 3532 hex lines, 42104 application bytes). SHA-256
-  `063c881697d082f8f092548dfa7ab4c3fbd2daa18a00bd1aa27d0cd28cd5ac62`.
+  RX, 3554 hex lines, 42460 application bytes). SHA-256
+  `dc2f282e700acda20044574c2e87bc141f326ff63c62c50163d71868e205083d`.
 - `N9600A-mode3-v0.4.0.hex`: v0.4.0 NinoTNC mode 3 single-mode image
   (9600 bit/s C4FSK, 4800 baud, baseband, IL2P+CRC, fixed-point TX and
-  RX, 3532 hex lines, 42104 application bytes). SHA-256
-  `93da1ff5996a77ad99e64c008ea3345e28049fa7db5554a884994663f013e693`.
+  RX, 3554 hex lines, 42460 application bytes). SHA-256
+  `83a817c91340f9798a3b36c5372a329203ab499843389eb8b138b4576efe3b67`.
 - `N9600A-mode5-v0.4.0.hex`: v0.4.0 NinoTNC mode 5 single-mode image
   (3600 bit/s QPSK, 1800 baud, 1650 Hz carrier, IL2P+CRC, fixed-point TX
-  and RX). SHA-256
-  `4d4d71c18b9f8421f49ee35bd0197094473247afeedd24cc36b5f3e87c2f7668`.
+  and RX, 6425 hex lines, 88384 application bytes). SHA-256
+  `0a30bd95d7cde851208f02bc1da3d1a6026acd50dcce017142ab89483674dac0`.
 - `N9600A-mode9-v0.4.0.hex`: v0.4.0 NinoTNC mode 9 single-mode image
   (600 bit/s QPSK, 300 baud, 1500 Hz carrier, IL2P+CRC, 500 Hz chunk,
-  fixed-point TX and RX). SHA-256
-  `ef8dbf82254091bbb6ece13013e29863b8e0a7764d8bc8082fffdab20a10e594`.
+  fixed-point TX and RX, 6424 hex lines, 88364 application bytes). SHA-256
+  `d6f656b63f3c9eaf12202826cd99380b648bc3c75ce94f4b8acedb15328d96d9`.
 - `N9600A-mode8-v0.4.0.hex`: v0.4.0 NinoTNC mode 8 single-mode image
   (300 bit/s BPSK, 300 baud, 1500 Hz carrier, IL2P+CRC, 500 Hz chunk,
-  fixed-point TX and RX). SHA-256
-  `9f09da8f10b9675086e8522f271a3f841cc251d68e4088e83c61e31f30aaff4a`.
+  fixed-point TX and RX, 5659 hex lines, 76120 application bytes). SHA-256
+  `e3bee1f00e72bf5570c1da9913c2aca6007125668d304f4ae7be437d2f838677`.
 - `N9600A-mode10-v0.4.0.hex`: v0.4.0 NinoTNC mode 10 single-mode image
   (1200 bit/s BPSK, 1200 baud, 1500 Hz carrier, IL2P+CRC, fixed-point TX
-  and RX). SHA-256
-  `1cb950d3fdadd68a37751771a18b2bf91cc7e1cd15995ea92017f59df29f1525`.
+  and RX, 5659 hex lines, 76128 application bytes). SHA-256
+  `60fdd432045e9f9bf9905a2cc6f83f2f335eb4e3c176e3f0bbec0405c0cd8f57`.
 - `N9600A-mode11-v0.4.0.hex`: v0.4.0 NinoTNC mode 11 single-mode image
   (2400 bit/s QPSK, 1200 baud, 1500 Hz carrier, IL2P+CRC, fixed-point TX
-  and RX). SHA-256
-  `f326aea828b779613fb20a394e9671728f83d42be67bd16aad12a98f32c1ad2c`.
+  and RX, 6423 hex lines, 88344 application bytes). SHA-256
+  `461e60372bc6fc797d261a25eb0df1a3bb56fc0b8c1739914b4f643a8aef718e`.
 - `N9600A-ofdm-v0.6.0.hex`: v0.6.0 experimental M0LTE.OfdmFm OFDM-FM
   single-mode image (fixed format 192 host TX, 56 BPSK carriers at 12 kHz
   baseband, 4-32-symbol bursts selected by length; bounded codec formats

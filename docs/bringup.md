@@ -40,9 +40,9 @@ make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode10 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode11 firmware
 ```
 
-They produce `firmware/build/N9600A-mode1-v0.4.0.hex` (3532 lines),
-`mode3` (3532), `mode5` (6182), `mode8` (5416), `mode9` (6181), `mode10`
-(5416) and `mode11` (6180); prebuilt copies are in `prebuilt/`. The
+They produce `firmware/build/N9600A-mode1-v0.4.0.hex` (3554 lines),
+`mode3` (3554), `mode5` (6425), `mode8` (5659), `mode9` (6424), `mode10`
+(5659) and `mode11` (6423); prebuilt copies are in `prebuilt/`. The
 default `MODE` is `mule`; switching modes forces a rebuild through
 `firmware/build/.mode-*`. `MODE=ofdm` builds the experimental v0.6.0
 OFDM image (5173 lines).
@@ -98,8 +98,8 @@ Expected:
 - bootloader entered and answers `K` (or a `V` probe fallback if `K` is
   missed)
 - bootloader version `d` (v3.44 256GP)
-- expected number of hex lines accepted (2394 mule, 3532 modes 1/3, 6182
-  mode 5, 5416 mode 8, 6181 mode 9, 5416 mode 10, 6180 mode 11, 5173 OFDM)
+- expected number of hex lines accepted (2394 mule, 3554 modes 1/3, 6425
+  mode 5, 5659 mode 8, 6424 mode 9, 5659 mode 10, 6423 mode 11, 5173 OFDM)
 - `Z` / firmware update successful; the TNC resets and the PKT LED (D4)
   blinks once for about 250 ms.
 

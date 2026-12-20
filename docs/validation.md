@@ -197,22 +197,25 @@ Prebuilt images (byte-identical to the `make` outputs):
 | Image | Hex lines | Application bytes | SHA-256 |
 |---|---:|---:|---|
 | `prebuilt/N9600A-native-v0.4.0.hex` | 2394 | 23908 | `df102e5962b7f46ca7f1a6b3b9a781afee24eed8ed94e0785a24aa1a51a38b8b` |
-| `prebuilt/N9600A-mode1-v0.4.0.hex` | 3532 | 42104 | `063c881697d082f8f092548dfa7ab4c3fbd2daa18a00bd1aa27d0cd28cd5ac62` |
-| `prebuilt/N9600A-mode3-v0.4.0.hex` | 3532 | 42104 | `93da1ff5996a77ad99e64c008ea3345e28049fa7db5554a884994663f013e693` |
-| `prebuilt/N9600A-mode5-v0.4.0.hex` | 6182 | 84500 | `4d4d71c18b9f8421f49ee35bd0197094473247afeedd24cc36b5f3e87c2f7668` |
-| `prebuilt/N9600A-mode8-v0.4.0.hex` | 5416 | 72236 | `9f09da8f10b9675086e8522f271a3f841cc251d68e4088e83c61e31f30aaff4a` |
-| `prebuilt/N9600A-mode9-v0.4.0.hex` | 6181 | 84480 | `ef8dbf82254091bbb6ece13013e29863b8e0a7764d8bc8082fffdab20a10e594` |
-| `prebuilt/N9600A-mode10-v0.4.0.hex` | 5416 | 72244 | `1cb950d3fdadd68a37751771a18b2bf91cc7e1cd15995ea92017f59df29f1525` |
-| `prebuilt/N9600A-mode11-v0.4.0.hex` | 6180 | 84460 | `f326aea828b779613fb20a394e9671728f83d42be67bd16aad12a98f32c1ad2c` |
+| `prebuilt/N9600A-mode1-v0.4.0.hex` | 3554 | 42460 | `dc2f282e700acda20044574c2e87bc141f326ff63c62c50163d71868e205083d` |
+| `prebuilt/N9600A-mode3-v0.4.0.hex` | 3554 | 42460 | `83a817c91340f9798a3b36c5372a329203ab499843389eb8b138b4576efe3b67` |
+| `prebuilt/N9600A-mode5-v0.4.0.hex` | 6425 | 88384 | `0a30bd95d7cde851208f02bc1da3d1a6026acd50dcce017142ab89483674dac0` |
+| `prebuilt/N9600A-mode8-v0.4.0.hex` | 5659 | 76120 | `e3bee1f00e72bf5570c1da9913c2aca6007125668d304f4ae7be437d2f838677` |
+| `prebuilt/N9600A-mode9-v0.4.0.hex` | 6424 | 88364 | `d6f656b63f3c9eaf12202826cd99380b648bc3c75ce94f4b8acedb15328d96d9` |
+| `prebuilt/N9600A-mode10-v0.4.0.hex` | 5659 | 76128 | `60fdd432045e9f9bf9905a2cc6f83f2f335eb4e3c176e3f0bbec0405c0cd8f57` |
+| `prebuilt/N9600A-mode11-v0.4.0.hex` | 6423 | 88344 | `461e60372bc6fc797d261a25eb0df1a3bb56fc0b8c1739914b4f643a8aef718e` |
 | `prebuilt/N9600A-ofdm-v0.6.0.hex` | 5173 | 68344 | `3c9aa2fe4b53c78c69344f4854f91a3fc647e38f121635a8db273b9a98cefa0a` |
 
-The C4FSK images are 42104 application bytes, XC16 reports 31095 bytes
+The C4FSK images are 42460 application bytes, XC16 reports 31362 bytes
 program memory, 19694 bytes static data and 8978 bytes stack headroom.
-The PSK image hashes are unchanged from the earlier bench session; the
-C4FSK sync word is a build-time IL2P override, leaving the PSK images
-byte-identical to their earlier builds. The OFDM image was rebuilt for
-the bounded 192-198 codec: 50775 bytes program memory, 23704 bytes static
-data and 4968 bytes stack headroom.
+The PSK images report 65805 bytes program memory for mode 5, 65790 for
+mode 9, 65775 for mode 11, 56607 for mode 8 and 56613 for mode 10, with
+20792 bytes static data and 7880 bytes stack headroom for modes 5/9/11
+and 20580 bytes static data and 8092 bytes stack headroom for modes 8/10.
+The PSK and C4FSK images include the full-width matched-filter tables and
+the dsPIC DSP FIR helper added by the receiver optimisation pass. The
+OFDM image was rebuilt for the bounded 192-198 codec: 50775 bytes program
+memory, 23704 bytes static data and 4968 bytes stack headroom.
 
 ### Flashing
 
@@ -718,6 +721,107 @@ restored 17 (-19.5 dB).
   strategy before live hardware RX works on those five modes.
 - The board was restored to the final OFDM v0.6.0 image with Speaker at
   17 (-19.5 dB) after the pass.
+
+### Stock v3.44 baseline and receiver optimisation (2026-12-20)
+
+The board was flashed with the upstream stock NinoTNC v3.44 image
+(`web/stock/N9600A-v3-44.hex`, SHA-256
+`2df3405029bc349689d6ac91199b5ccc3ba80fca10a3a293f946c726f0fb94a9`) to
+record the TX and RX baseline before the receiver optimisation work. The
+SW1 mode nibble reads 15 (KISS `SETHW` mode), so stock modes were selected
+over KISS with `0x06` command payload `mode + 16` (RAM-only, no flash
+write) and `GETALL` (`0x0B` with payload `0x00`) verified the reported
+mode byte and the `LostADCSmp` counter. Stock mode numbers line up with
+this repository as: mule = 6, mode 1 = 1, mode 3 = 3, mode 5 = 5, mode 8
+= 8, mode 9 = 9, mode 10 = 10, mode 11 = 11.
+
+Stock TX baseline: sending the standard 27-byte `HELLO>CQ: hello world`
+AX.25 UI frame over KISS in each stock mode (6, 1, 3, 5, 8, 9, 10, 11)
+and capturing 48 kHz USB audio produced bursts that all decoded with the
+reference decoders (`pdn-decode` modes `afsk1200`, `c4fsk19200` after
+sign inversion, `c4fsk9600` after sign inversion, `qpsk3600`,
+`bpsk300`, `qpsk600`, `bpsk1200`, `qpsk2400`). `LostADCSmp` stayed zero
+on every stock TX run.
+
+Stock RX baseline: the 48 kHz reference injections were played through
+the USB interface into the TNC ADC with Speaker at 17 (-19.5 dB) and the
+mixer at AGC off, Mic Playback off, Mic Capture 0 dB. Modes 6, 1, 3, 5,
+8 and 10 decoded a single clean burst and reported `LostADCSmp` zero.
+Modes 9 and 11 did not decode a single clean burst in this USB bench
+setup; repeating the same burst decoded mode 9 on the third and fourth
+copies and mode 11 on all four copies at Speaker 17 (and on later copies
+at Speaker 30), still with `LostADCSmp` zero. The stock receiver
+therefore established the baseline that all eight equivalent modes work
+with no dropped ADC samples, while the USB interface bench exposed
+single-burst acquisition sensitivity for modes 9 and 11.
+
+Before optimisation, deterministic sim30 runs on representative
+4000-sample slices at 57600 Hz measured 920 cycles/sample idle and 1437
+active for mode 5, 1252 active for mode 10, 1104 active for mode 11, and
+545 to 549 idle for C4FSK modes 1 and 3, against the 1152 cycles/sample
+real-time budget. These matched the hardware failure pattern: the 300
+baud PSK modes passed live RX, while modes 5, 10 and 11 overran the main
+loop during active symbols and C4FSK modes 1 and 3 dropped samples during
+the burst.
+
+Receiver optimisation changes:
+
+- Replaced the folded 49-tap/29-tap C RRC and C4FSK FIR loops with full
+  97-tap and 57-tap coefficient tables in oldest-to-newest order and a
+  small dsPIC DSP MAC helper (`firmware/src/modem/dsp_fir.s`) called from
+  C through the XC16 build; host builds keep the portable C FIR. The
+  helper sets the integer multiply mode bit in CORCON for the call and
+  restores it on return.
+- Removed the remaining 64-bit divisions from the symbol path. The
+  Gardner timing ratio and the carrier-offset frequency scaling use
+  scaled 32/16 divisions (two 18-cycle hardware divide steps on XC16) or
+  power-of-two shifts; DCD and coherence calculations use shifted Q15
+  normalisation and squared threshold comparisons instead of square
+  roots and divisions.
+- Replaced per-symbol normalisation divisions with scaled 32/16 hardware
+  divisions, and removed the reference-magnitude divisions from the
+  decision-feedback and BPSK carrier trackers by passing raw dot/cross
+  products directly to CORDIC atan2. C4FSK uses one shared scaled divide
+  for the NLMS step base per symbol instead of five per-tap divisions,
+  plus one scaled divide for its envelope normaliser and the energy block
+  average.
+- Replaced the 257-entry quarter-wave sine table and per-sample
+  quadrant switch with a 1024-entry Q15 sine table read directly, and
+  unrolled the order-4 CIC integrator and comb state updates.
+
+`make perf-test` runs the deterministic XC16 sim30 benchmark
+(`tools/sim_perf.py`) that builds a harness for each receiver mode, feeds
+the complete 57600 Hz `hello world` burst through it in 1024-sample
+chunks, checks that the frame decodes, and counts exact dsPIC instruction
+cycles. The simulator is not wall-clock bounded; the cycle counts below
+are deterministic chip cycles. All modes decoded one frame each:
+
+| Mode | Samples | Chunks | Frames | Total cycles | Avg cycles/sample | Worst chunk cycles/sample | Budget used |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 34473 | 34 | 1 | 14384796 | 417.3 | 752.5 | 65.3% |
+| 3 | 36057 | 36 | 1 | 14445171 | 400.6 | 552.6 | 48.0% |
+| 5 | 41633 | 41 | 1 | 22654830 | 544.2 | 623.2 | 54.1% |
+| 8 | 134400 | 132 | 1 | 36829030 | 274.0 | 299.7 | 26.0% |
+| 9 | 85825 | 84 | 1 | 22965104 | 267.6 | 288.9 | 25.1% |
+| 10 | 57792 | 57 | 1 | 25466205 | 440.7 | 490.8 | 42.6% |
+| 11 | 46033 | 45 | 1 | 19844106 | 431.1 | 496.8 | 43.1% |
+
+Every 1024-sample window stays below the 1152 cycles/sample budget at
+the 57.604 kHz Timer3 rate, including the frame-end IL2P/RS work in the
+chunk containing it.
+
+Final hardware pass after optimisation: all nine final prebuilt images
+(hashes in the table above) were flashed from stock through the legacy
+bootloader path on `pi@radio3` `/dev/ttyACM0` and exercised through the
+bidirectional USB interface with Speaker at 17 (-19.5 dB), AGC off, Mic
+Playback off and Mic Capture 0 dB. Each image transmitted its standard
+hello frame (OFDM the 23-byte For burst); all nine 48 kHz USB captures
+decoded with the reference decoders (C4FSK captures after sign inversion)
+and all nine live RX injections produced a matching `RECEIVED` event:
+mule, modes 1, 3, 5, 8, 9, 10, 11 and OFDM. Modes 1 and 3 injections were
+played with sign inversion to match the interface playback polarity, as
+in the earlier capture path. The board was left running
+`prebuilt/N9600A-ofdm-v0.6.0.hex`.
 
 ## Web flasher validation
 

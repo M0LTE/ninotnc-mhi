@@ -479,7 +479,8 @@ and airtime use it.
 | `firmware/src/modem/c4fsk_rx.c/.h` | fixed-point C4FSK RX for modes 3 and 1, energy gate, envelope tracker, NLMS equaliser and IL2P integration |
 | `firmware/src/modem/qpsk_tx.c/.h`, `qpsk_tx_tables.inc` | fixed-point QPSK TX modulator for modes 5, 9 and 11, RRC and carrier tables |
 | `firmware/src/modem/bpsk_tx.c/.h`, `bpsk_tx_tables.inc` | fixed-point BPSK TX modulator for modes 8 and 10, RRC and carrier tables |
-| `firmware/src/modem/qpsk_rx.c/.h`, `qpsk_rx_tables.inc` | shared fixed-point PSK RX demodulator for modes 5, 8, 9, 10 and 11, filters and IL2P integration |
+| `firmware/src/modem/qpsk_rx.c/.h`, `qpsk_rx_tables.inc` | shared fixed-point PSK RX demodulator for modes 5, 8, 9, 10 and 11, full matched-filter and sine tables and IL2P integration |
+| `firmware/src/modem/dsp_fir.s` | dsPIC33E integer MAC helper for the PSK and C4FSK receive FIRs (XC16 build; host builds use the portable C loops) |
 | `firmware/linker/p33EP256GP502_app.gld` | application region capped below PC 0x029400 |
-| `tools/` | image build/verify, native host library/CLI, native/legacy flasher, bench exercise, WAV generators, C4FSK/PSK RX decoders and fixture runner |
+| `tools/` | image build/verify, native host library/CLI, native/legacy flasher, bench exercise, WAV generators, C4FSK/PSK RX decoders and fixture runner, deterministic sim30 cycle benchmark (`sim_perf.py`) |
 | `tests/` | C tests for modem, wire, IL2P, C4FSK TX/RX, QPSK/BPSK TX and PSK RX; image/tools tests; Python host/flasher tests |

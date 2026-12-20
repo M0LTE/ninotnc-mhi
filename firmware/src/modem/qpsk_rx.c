@@ -53,6 +53,69 @@ static int32_t abs_i32(int32_t v)
     return (v < 0) ? -v : v;
 }
 
+#ifdef __XC16__
+extern int32_t dsp_fir_i32_asm(const int16_t *samples, const int16_t *coeff,
+                               uint16_t count);
+#endif
+
+/* Unsigned 32/16 division. XC16 maps this to the 18-cycle hardware divide. */
+static uint32_t div_u32_u16(uint32_t num, uint16_t den)
+{
+    if (den == 0u) {
+        return 0ul;
+    }
+#ifdef __XC16__
+    return (uint32_t)__builtin_divud(num, den);
+#else
+    return num / (uint32_t)den;
+#endif
+}
+
+/* Signed 32-bit divided by non-negative 16-bit. Quotient must fit int16. */
+static int32_t div_i32_u16(int32_t num, uint16_t den)
+{
+    if (num >= 0) {
+        return (int32_t)div_u32_u16((uint32_t)num, den);
+    }
+    return -(int32_t)div_u32_u16((uint32_t)(-(num + 1)) + 1u, den);
+}
+
+/* Signed Q15 ratio with scale-insensitive 32/16 division. Matches
+ * (num * 32768) / den rounded to the nearest available 16-bit quotient. */
+static int32_t div_q15_ratio(int32_t num, int32_t den)
+{
+    uint32_t an;
+    uint32_t ad;
+    uint32_t q;
+
+    if (den <= 0) {
+        return 0;
+    }
+    if (num < 0) {
+        an = (uint32_t)(-(num + 1)) + 1u;
+    } else {
+        an = (uint32_t)num;
+    }
+    ad = (uint32_t)den;
+    while (ad > 32767u) {
+        ad >>= 1;
+        an >>= 1;
+    }
+    if (an > 32767u) {
+        an >>= 1;
+        ad >>= 1;
+        if (ad == 0u) {
+            ad = 1u;
+        }
+    }
+    if (an >= (ad << 1)) {
+        q = 65535ul;
+    } else {
+        q = div_u32_u16(an << 15, (uint16_t)ad);
+    }
+    return (num < 0) ? -(int32_t)q : (int32_t)q;
+}
+
 static uint8_t is_bpsk_mode(uint8_t mode)
 {
     return (uint8_t)(((mode == QPSK_RX_MODE8) ||
@@ -127,9 +190,9 @@ static uint8_t normalize_q15(int32_t re, int32_t im, int32_t *ure,
         *uim = 0;
         return 0u;
     }
-    *ure = clamp_i32((int32_t)(((int32_t)rs * 32767L) / (int32_t)root),
+    *ure = clamp_i32(div_i32_u16((int32_t)rs * 32767L, (uint16_t)root),
                      -32767, 32767);
-    *uim = clamp_i32((int32_t)(((int32_t)is * 32767L) / (int32_t)root),
+    *uim = clamp_i32(div_i32_u16((int32_t)is * 32767L, (uint16_t)root),
                      -32767, 32767);
     return 1u;
 }
@@ -150,24 +213,6 @@ static uint8_t nearest_quadrant(int32_t re, int32_t im)
     return (-im > -re) ? 3u : 2u;
 }
 
-/* Quarter-wave sine lookup for a 10-bit phase index (0..1023). */
-static int32_t sin10_q15(uint16_t idx)
-{
-    uint8_t quadrant = (uint8_t)((idx >> 8) & 3u);
-    uint16_t sub = (uint16_t)(idx & 255u);
-
-    switch (quadrant) {
-    case 0u:
-        return (int32_t)qpsk_rx_sine_q15[sub];
-    case 1u:
-        return (int32_t)qpsk_rx_sine_q15[256u - sub];
-    case 2u:
-        return -(int32_t)qpsk_rx_sine_q15[sub];
-    default:
-        return -(int32_t)qpsk_rx_sine_q15[256u - sub];
-    }
-}
-
 /* Sine of a 24-bit brad angle with linear interpolation between the 1024
  * table points. */
 static int32_t sin_brads_q15(int32_t brads)
@@ -175,8 +220,8 @@ static int32_t sin_brads_q15(int32_t brads)
     uint32_t p = ((uint32_t)brads) & 0xFFFFFFul;
     uint16_t idx = (uint16_t)(p >> 14);
     int32_t frac = (int32_t)((p >> 6) & 0xFFul);
-    int32_t v0 = sin10_q15(idx);
-    int32_t v1 = sin10_q15((uint16_t)((idx + 1u) & 1023u));
+    int32_t v0 = (int32_t)qpsk_rx_sine_q15[idx];
+    int32_t v1 = (int32_t)qpsk_rx_sine_q15[(uint16_t)((idx + 1u) & 1023u)];
 
     return v0 + (((v1 - v0) * frac) >> 8);
 }
@@ -220,6 +265,31 @@ static int32_t cordic_atan2_q15(int32_t x_q15, int32_t y_q15)
     return angle;
 }
 
+static int32_t cordic_atan2_raw(int32_t x, int32_t y)
+{
+    uint32_t ax;
+    uint32_t ay;
+    uint32_t m;
+
+    if (x == 0 && y == 0) {
+        return 0;
+    }
+    ax = (x < 0) ? (uint32_t)(-(x + 1)) + 1u : (uint32_t)x;
+    ay = (y < 0) ? (uint32_t)(-(y + 1)) + 1u : (uint32_t)y;
+    m = (ax > ay) ? ax : ay;
+    while (m > 32767ul) {
+        x >>= 1;
+        y >>= 1;
+        m >>= 1;
+    }
+    while (m < 16384ul) {
+        x <<= 1;
+        y <<= 1;
+        m <<= 1;
+    }
+    return cordic_atan2_q15(x, y);
+}
+
 static void qpsk_rx_load_mode(qpsk_rx_t *rx, uint8_t mode)
 {
     rx->mode = mode;
@@ -228,16 +298,28 @@ static void qpsk_rx_load_mode(qpsk_rx_t *rx, uint8_t mode)
         rx->nco_inc = QPSK_RX_NCO_1500;
         rx->rrc = qpsk_rx_rrc_mode9;
         rx->energy_block_len = (uint32_t)(96ul); /* 40 ms at 2400 Hz */
+        rx->decim_a = 8u;
+        rx->shift_a = 12u;
+        rx->stage_b = 1u;
+        rx->limit_a = 32767;
     } else if (mode == QPSK_RX_MODE5) {
         rx->baud = 1800u;
         rx->nco_inc = QPSK_RX_NCO_1650;
         rx->rrc = qpsk_rx_rrc_mode5;
         rx->energy_block_len = (uint32_t)(576ul); /* 40 ms at 14400 Hz */
+        rx->decim_a = 4u;
+        rx->shift_a = 8u;
+        rx->stage_b = 0u;
+        rx->limit_a = 16384;
     } else {
         rx->baud = 1200u;
         rx->nco_inc = QPSK_RX_NCO_1500;
         rx->rrc = qpsk_rx_rrc_mode1200;
         rx->energy_block_len = (uint32_t)(384ul); /* 40 ms at 9600 Hz */
+        rx->decim_a = 6u;
+        rx->shift_a = 11u;
+        rx->stage_b = 0u;
+        rx->limit_a = 16384;
     }
 }
 
@@ -357,32 +439,6 @@ uint8_t qpsk_rx_dcd(const qpsk_rx_t *rx)
 /* CIC comb chain over low-rate samples. All integrator and comb state is
  * modulo 2^32 (unsigned) as required by CIC arithmetic; the final comb
  * output is converted to signed before the normalising shift. */
-static void cic_comb4_shift(uint32_t *comb_i, uint32_t *comb_q, uint32_t in_i,
-                            uint32_t in_q, uint8_t shift, int32_t limit,
-                            int32_t *out_i, int32_t *out_q)
-{
-    uint32_t vi = in_i;
-    uint32_t vq = in_q;
-    int32_t add = (int32_t)1L << (shift - 1u);
-    int32_t si;
-    int32_t sq;
-    int i;
-
-    for (i = 0; i < 4; i++) {
-        uint32_t ti = vi;
-        uint32_t tq = vq;
-
-        vi = ti - comb_i[i];
-        vq = tq - comb_q[i];
-        comb_i[i] = ti;
-        comb_q[i] = tq;
-    }
-    si = (u32_to_i32(vi) + add) >> shift;
-    sq = (u32_to_i32(vq) + add) >> shift;
-    *out_i = clamp_i32(si, -limit, limit);
-    *out_q = clamp_i32(sq, -limit, limit);
-}
-
 /* ------------------------------------------------------------------ */
 /* Energy / channel-busy detector (40 ms blocks, QPSK in-band power). */
 /* ------------------------------------------------------------------ */
@@ -473,12 +529,10 @@ static void offset_window_update(qpsk_rx_t *rx, int32_t ure, int32_t uim)
     rx->off_im = clamp_i32(rx->off_im, -32767, 32767);
 }
 
-static uint32_t offset_coherence(const qpsk_rx_t *rx)
+static uint32_t offset_coherence_sq(const qpsk_rx_t *rx)
 {
-    uint32_t sq = (uint32_t)(rx->off_re * rx->off_re) +
-                  (uint32_t)(rx->off_im * rx->off_im);
-
-    return isqrt32(sq);
+    return (uint32_t)(rx->off_re * rx->off_re) +
+           (uint32_t)(rx->off_im * rx->off_im);
 }
 
 static void dcd_on_decision(qpsk_rx_t *rx, int32_t re, int32_t im)
@@ -498,12 +552,8 @@ static void dcd_on_decision(qpsk_rx_t *rx, int32_t re, int32_t im)
         if (s <= 0) {
             c_q15 = -32768;
         } else {
-            int32_t denom = s >> 15;
-
-            if (denom <= 0) {
-                denom = 1;
-            }
-            cos2 = (re2 - im2) / denom;
+            (void)s;
+            cos2 = (re2 - im2) >> 15;
             cos2 = clamp_i32(cos2, -32767, 32767);
             {
                 int32_t sq = (cos2 * cos2) >> 15;
@@ -530,15 +580,15 @@ static void dcd_on_bpsk_decision(qpsk_rx_t *rx, int32_t re, int32_t im)
     if (!normalize_q15(re, im, &ure, &uim)) {
         c_q15 = -32768;
     } else {
-        int64_t re2 = (int64_t)ure * (int64_t)ure;
-        int64_t im2 = (int64_t)uim * (int64_t)uim;
-        int64_t s = re2 + im2;
+        int32_t re2 = ure * ure;
+        int32_t im2 = uim * uim;
+        int32_t s = re2 + im2;
 
         if (s <= 0) {
             c_q15 = -32768;
         } else {
-            c_q15 = (int32_t)(((re2 - im2) * 32767ll) / s);
-            c_q15 = clamp_i32(c_q15, -32768, 32767);
+            (void)s;
+            c_q15 = clamp_i32((re2 - im2) >> 15, -32768, 32767);
         }
     }
     rx->dcd_coh_q15 += (c_q15 - rx->dcd_coh_q15 + 16) >> 5;
@@ -552,13 +602,13 @@ static void dcd_on_bpsk_decision(qpsk_rx_t *rx, int32_t re, int32_t im)
 
 static void update_burst_state(qpsk_rx_t *rx)
 {
-    uint32_t coh = offset_coherence(rx);
+    uint32_t coh_sq = offset_coherence_sq(rx);
     uint8_t wc;
 
     if (rx->window_coherent) {
-        wc = (coh >= 8192ul) ? 1u : 0u;
+        wc = (coh_sq >= 67108864ul) ? 1u : 0u;
     } else {
-        wc = (coh >= 16384ul) ? 1u : 0u;
+        wc = (coh_sq >= 268435456ul) ? 1u : 0u;
     }
     if (wc && !rx->window_coherent) {
         uint8_t bpsk = is_bpsk_mode(rx->mode);
@@ -612,12 +662,13 @@ static void update_burst_state(qpsk_rx_t *rx)
         rx->rot_cos_q15 = sin_brads_q15(rho + BRADS_QUARTER_CIRCLE);
     }
 
-    if (coh >= 16384ul) {
+    if (coh_sq >= 268435456ul) {
         int32_t ang = cordic_atan2_q15(rx->off_re, rx->off_im);
         int64_t num = (int64_t)ang * (int64_t)rx->baud * 100LL;
-        int64_t den = is_bpsk_mode(rx->mode) ? 33554432ll : 67108864ll;
+        int shift = is_bpsk_mode(rx->mode) ? 25 : 26;
+        int64_t q = (num >= 0) ? (num >> shift) : -((-num) >> shift);
 
-        rx->freq_offset_centihz = (int32_t)(num / den);
+        rx->freq_offset_centihz = (int32_t)q;
     }
     rx->quality_q15 = rx->dcd_coh_q15;
 }
@@ -740,27 +791,16 @@ static uint8_t decide_dfdd(qpsk_rx_t *rx, int32_t zs_i, int32_t zs_q,
             back_q = zs_q;
             break;
         }
-        {
-            uint32_t ref_sq = (uint32_t)(rr_i * rr_i) +
-                              (uint32_t)(rr_q * rr_q);
-            int32_t ref_mag = (int32_t)isqrt32(ref_sq);
+        if (rx->tracker_active) {
+            int32_t al_re = back_i * rr_i + back_q * rr_q;
+            int32_t al_im = back_q * rr_i - back_i * rr_q;
 
-            if (ref_mag > 0) {
-                int32_t al_re = (back_i * rr_i + back_q * rr_q) / ref_mag;
-                int32_t al_im = (back_q * rr_i - back_i * rr_q) / ref_mag;
+            if (al_re != 0 || al_im != 0) {
+                int32_t err = cordic_atan2_raw(al_re, al_im);
 
-                if (rx->tracker_active) {
-                    int32_t ca;
-                    int32_t sa;
-
-                    if (normalize_q15(al_re, al_im, &ca, &sa)) {
-                        int32_t err = cordic_atan2_q15(ca, sa);
-
-                        err = clamp_i32(err, -BRADS_QUARTER_CIRCLE,
-                                        BRADS_QUARTER_CIRCLE);
-                        tracker_update(rx, err);
-                    }
-                }
+                err = clamp_i32(err, -BRADS_QUARTER_CIRCLE,
+                                BRADS_QUARTER_CIRCLE);
+                tracker_update(rx, err);
             }
         }
         /* Reference update blends the rotated reference (rr) with the
@@ -791,8 +831,6 @@ static uint8_t decide_plain(qpsk_rx_t *rx, int32_t d_ure, int32_t d_uim,
         if (rx->tracker_active) {
             int32_t br;
             int32_t bi;
-            int32_t ca;
-            int32_t sa;
 
             switch (change) {
             case 1u:
@@ -812,8 +850,8 @@ static uint8_t decide_plain(qpsk_rx_t *rx, int32_t d_ure, int32_t d_uim,
                 bi = dr_im;
                 break;
             }
-            if (normalize_q15(br, bi, &ca, &sa)) {
-                int32_t err = cordic_atan2_q15(ca, sa);
+            if (br != 0 || bi != 0) {
+                int32_t err = cordic_atan2_raw(br, bi);
 
                 err = clamp_i32(err, -BRADS_QUARTER_CIRCLE,
                                 BRADS_QUARTER_CIRCLE);
@@ -879,24 +917,16 @@ static uint8_t decide_bpsk(qpsk_rx_t *rx, int32_t zs_i, int32_t zs_q,
         back_q = -zs_q;
     }
 
-    {
-        uint32_t ref_sq = (uint32_t)(rr_i * rr_i) +
-                          (uint32_t)(rr_q * rr_q);
-        int32_t ref_mag = (int32_t)isqrt32(ref_sq);
+    if (rx->tracker_active) {
+        int32_t al_re = back_i * rr_i + back_q * rr_q;
+        int32_t al_im = back_q * rr_i - back_i * rr_q;
 
-        if (ref_mag > 0 && rx->tracker_active) {
-            int32_t al_re = (back_i * rr_i + back_q * rr_q) / ref_mag;
-            int32_t al_im = (back_q * rr_i - back_i * rr_q) / ref_mag;
-            int32_t ca;
-            int32_t sa;
+        if (al_re != 0 || al_im != 0) {
+            int32_t err = cordic_atan2_raw(al_re, al_im);
 
-            if (normalize_q15(al_re, al_im, &ca, &sa)) {
-                int32_t err = cordic_atan2_q15(ca, sa);
-
-                err = clamp_i32(err, -BRADS_QUARTER_CIRCLE,
-                                BRADS_QUARTER_CIRCLE);
-                tracker_update(rx, err);
-            }
+            err = clamp_i32(err, -BRADS_QUARTER_CIRCLE,
+                            BRADS_QUARTER_CIRCLE);
+            tracker_update(rx, err);
         }
     }
 
@@ -959,8 +989,7 @@ static void symbol_process(qpsk_rx_t *rx, uint32_t over_q12)
                           rx->zprev_q * rx->zprev_q;
 
             if (den > 0) {
-                int32_t e_q15 = (int32_t)(((int64_t)ted * 32768LL) /
-                                          (int64_t)den);
+                int32_t e_q15 = div_q15_ratio(ted, den);
 
                 e_q15 = clamp_i32(e_q15, -65536, 65536);
                 {
@@ -1029,14 +1058,13 @@ static void sps8_sample(qpsk_rx_t *rx, int32_t in_i, int32_t in_q)
     int16_t vi = (int16_t)clamp_i32(in_i, -16384, 16384);
     int16_t vq = (int16_t)clamp_i32(in_q, -16384, 16384);
     uint8_t pos = rx->rrc_pos;
-    const int16_t *hi = &rx->rrc_hi[pos + QPSK_RX_RRC_LEN];
-    const int16_t *hq = &rx->rrc_hq[pos + QPSK_RX_RRC_LEN];
+    const int16_t *hi;
+    const int16_t *hq;
     const int16_t *coeff = rx->rrc;
     int32_t ai;
     int32_t aq;
     int32_t zi;
     int32_t zq;
-    int k;
 
     rx->rrc_hi[pos] = vi;
     rx->rrc_hi[pos + QPSK_RX_RRC_LEN] = vi;
@@ -1047,20 +1075,26 @@ static void sps8_sample(qpsk_rx_t *rx, int32_t in_i, int32_t in_q)
         pos = 0u;
     }
     rx->rrc_pos = pos;
+    hi = &rx->rrc_hi[pos];
+    hq = &rx->rrc_hq[pos];
 
-    ai = (int32_t)hi[-(int32_t)QPSK_RX_RRC_HALF] *
-         (int32_t)coeff[QPSK_RX_RRC_HALF];
-    aq = (int32_t)hq[-(int32_t)QPSK_RX_RRC_HALF] *
-         (int32_t)coeff[QPSK_RX_RRC_HALF];
-    for (k = 0; k < (int)QPSK_RX_RRC_HALF; k++) {
-        int32_t si =
-            (int32_t)hi[-k] + (int32_t)hi[-((int)QPSK_RX_RRC_LEN - 1 - k)];
-        int32_t sq =
-            (int32_t)hq[-k] + (int32_t)hq[-((int)QPSK_RX_RRC_LEN - 1 - k)];
+#ifdef __XC16__
+    ai = dsp_fir_i32_asm(hi, coeff, QPSK_RX_RRC_LEN);
+    aq = dsp_fir_i32_asm(hq, coeff, QPSK_RX_RRC_LEN);
+#else
+    {
+        int k;
 
-        ai += si * (int32_t)coeff[k];
-        aq += sq * (int32_t)coeff[k];
+        ai = 0;
+        aq = 0;
+        for (k = 0; k < (int)QPSK_RX_RRC_LEN; k++) {
+            int32_t c = (int32_t)coeff[k];
+
+            ai += (int32_t)hi[k] * c;
+            aq += (int32_t)hq[k] * c;
+        }
     }
+#endif
     zi = clamp_i32((ai + 16384) >> 15, -16384, 16384);
     zq = clamp_i32((aq + 16384) >> 15, -16384, 16384);
 
@@ -1094,9 +1128,10 @@ int qpsk_rx_push_sample(qpsk_rx_t *rx, int16_t sample)
     int32_t mq;
     uint32_t vi;
     uint32_t vq;
-    uint8_t decim;
-    uint8_t shift;
-    int i;
+    uint32_t t;
+    uint32_t add;
+    int32_t ai;
+    int32_t aq;
 
     if (rx == 0) {
         return QPSK_RX_ERR_ARG;
@@ -1115,73 +1150,143 @@ int qpsk_rx_push_sample(qpsk_rx_t *rx, int16_t sample)
 
     /* NCO and quadrature mixer: I = sin path, Q = cos path. */
     rx->nco_phase += rx->nco_inc;
-    phase = rx->nco_phase >> 22;
-    sn = sin10_q15((uint16_t)(phase & 1023ul));
-    cs = sin10_q15((uint16_t)((phase + 256ul) & 1023ul));
+    phase = (rx->nco_phase >> 22) & 1023ul;
+    sn = (int32_t)qpsk_rx_sine_q15[phase];
+    cs = (int32_t)qpsk_rx_sine_q15[(phase + 256ul) & 1023ul];
     mi = ((int32_t)x * sn + 16384) >> 15;
     mq = ((int32_t)x * cs + 16384) >> 15;
 
     /* CIC stage A integrators (always at 57600 Hz), modulo 2^32. */
     vi = (uint32_t)mi;
     vq = (uint32_t)mq;
-    for (i = 0; i < 4; i++) {
-        rx->cic_a_int_i[i] += vi;
-        vi = rx->cic_a_int_i[i];
-        rx->cic_a_int_q[i] += vq;
-        vq = rx->cic_a_int_q[i];
-    }
+    t = rx->cic_a_int_i[0] + vi;
+    rx->cic_a_int_i[0] = t;
+    vi = t;
+    t = rx->cic_a_int_i[1] + vi;
+    rx->cic_a_int_i[1] = t;
+    vi = t;
+    t = rx->cic_a_int_i[2] + vi;
+    rx->cic_a_int_i[2] = t;
+    vi = t;
+    t = rx->cic_a_int_i[3] + vi;
+    rx->cic_a_int_i[3] = t;
+    vi = t;
+    t = rx->cic_a_int_q[0] + vq;
+    rx->cic_a_int_q[0] = t;
+    vq = t;
+    t = rx->cic_a_int_q[1] + vq;
+    rx->cic_a_int_q[1] = t;
+    vq = t;
+    t = rx->cic_a_int_q[2] + vq;
+    rx->cic_a_int_q[2] = t;
+    vq = t;
+    t = rx->cic_a_int_q[3] + vq;
+    rx->cic_a_int_q[3] = t;
+    vq = t;
+
     rx->cic_a_count++;
-    if (rx->mode == QPSK_RX_MODE9 || rx->mode == QPSK_RX_MODE8) {
-        decim = 8u;
-    } else if (rx->mode == QPSK_RX_MODE5) {
-        decim = 4u;
-    } else {
-        decim = 6u;
-    }
-    if (rx->cic_a_count < decim) {
+    if (rx->cic_a_count < rx->decim_a) {
         return QPSK_RX_OK;
     }
     rx->cic_a_count = 0u;
 
-    if (rx->mode == QPSK_RX_MODE9 || rx->mode == QPSK_RX_MODE8) {
-        shift = 12u;
-    } else if (rx->mode == QPSK_RX_MODE5) {
-        shift = 8u;
+    /* CIC stage A comb, then normalise and clamp. */
+    t = vi;
+    vi = t - rx->cic_a_comb_i[0];
+    rx->cic_a_comb_i[0] = t;
+    t = vi;
+    vi = t - rx->cic_a_comb_i[1];
+    rx->cic_a_comb_i[1] = t;
+    t = vi;
+    vi = t - rx->cic_a_comb_i[2];
+    rx->cic_a_comb_i[2] = t;
+    t = vi;
+    vi = t - rx->cic_a_comb_i[3];
+    rx->cic_a_comb_i[3] = t;
+    t = vq;
+    vq = t - rx->cic_a_comb_q[0];
+    rx->cic_a_comb_q[0] = t;
+    t = vq;
+    vq = t - rx->cic_a_comb_q[1];
+    rx->cic_a_comb_q[1] = t;
+    t = vq;
+    vq = t - rx->cic_a_comb_q[2];
+    rx->cic_a_comb_q[2] = t;
+    t = vq;
+    vq = t - rx->cic_a_comb_q[3];
+    rx->cic_a_comb_q[3] = t;
+    add = (uint32_t)1ul << (rx->shift_a - 1u);
+    ai = clamp_i32((u32_to_i32(vi) + (int32_t)add) >>
+                       rx->shift_a, -rx->limit_a, rx->limit_a);
+    aq = clamp_i32((u32_to_i32(vq) + (int32_t)add) >>
+                       rx->shift_a, -rx->limit_a, rx->limit_a);
+
+    if (rx->stage_b == 0u) {
+        sps8_sample(rx, ai, aq);
     } else {
-        shift = 11u;
-    }
-    {
-        int32_t ai;
-        int32_t aq;
-        int32_t limit = (rx->mode == QPSK_RX_MODE9 ||
-                         rx->mode == QPSK_RX_MODE8) ? 32767 : 16384;
+        /* Modes 8/9 stage B: decimate by 3 from 7200 Hz to 2400 Hz. */
+        uint32_t bi = (uint32_t)ai;
+        uint32_t bq = (uint32_t)aq;
+        uint32_t bit;
+        uint32_t bqt;
 
-        cic_comb4_shift(rx->cic_a_comb_i, rx->cic_a_comb_q, vi, vq, shift,
-                        limit, &ai, &aq);
-        if (rx->mode == QPSK_RX_MODE5 || rx->mode == QPSK_RX_MODE10 ||
-            rx->mode == QPSK_RX_MODE11) {
-            sps8_sample(rx, ai, aq);
-        } else {
-            /* Modes 8/9 stage B: decimate by 3 from 7200 Hz to 2400 Hz. */
-            uint32_t bi = (uint32_t)ai;
-            uint32_t bq = (uint32_t)aq;
+        bit = rx->cic_b_int_i[0] + bi;
+        rx->cic_b_int_i[0] = bit;
+        bi = bit;
+        bit = rx->cic_b_int_i[1] + bi;
+        rx->cic_b_int_i[1] = bit;
+        bi = bit;
+        bit = rx->cic_b_int_i[2] + bi;
+        rx->cic_b_int_i[2] = bit;
+        bi = bit;
+        bit = rx->cic_b_int_i[3] + bi;
+        rx->cic_b_int_i[3] = bit;
+        bi = bit;
+        bqt = rx->cic_b_int_q[0] + bq;
+        rx->cic_b_int_q[0] = bqt;
+        bq = bqt;
+        bqt = rx->cic_b_int_q[1] + bq;
+        rx->cic_b_int_q[1] = bqt;
+        bq = bqt;
+        bqt = rx->cic_b_int_q[2] + bq;
+        rx->cic_b_int_q[2] = bqt;
+        bq = bqt;
+        bqt = rx->cic_b_int_q[3] + bq;
+        rx->cic_b_int_q[3] = bqt;
+        bq = bqt;
+        rx->cic_b_count++;
+        if (rx->cic_b_count >= 3u) {
+            int32_t ci;
+            int32_t cq;
 
-            for (i = 0; i < 4; i++) {
-                rx->cic_b_int_i[i] += bi;
-                bi = rx->cic_b_int_i[i];
-                rx->cic_b_int_q[i] += bq;
-                bq = rx->cic_b_int_q[i];
-            }
-            rx->cic_b_count++;
-            if (rx->cic_b_count >= 3u) {
-                int32_t ci;
-                int32_t cq;
-
-                rx->cic_b_count = 0u;
-                cic_comb4_shift(rx->cic_b_comb_i, rx->cic_b_comb_q, bi, bq,
-                                7u, 16384, &ci, &cq);
-                sps8_sample(rx, ci, cq);
-            }
+            rx->cic_b_count = 0u;
+            bit = bi;
+            bi = bit - rx->cic_b_comb_i[0];
+            rx->cic_b_comb_i[0] = bit;
+            bit = bi;
+            bi = bit - rx->cic_b_comb_i[1];
+            rx->cic_b_comb_i[1] = bit;
+            bit = bi;
+            bi = bit - rx->cic_b_comb_i[2];
+            rx->cic_b_comb_i[2] = bit;
+            bit = bi;
+            bi = bit - rx->cic_b_comb_i[3];
+            rx->cic_b_comb_i[3] = bit;
+            bqt = bq;
+            bq = bqt - rx->cic_b_comb_q[0];
+            rx->cic_b_comb_q[0] = bqt;
+            bqt = bq;
+            bq = bqt - rx->cic_b_comb_q[1];
+            rx->cic_b_comb_q[1] = bqt;
+            bqt = bq;
+            bq = bqt - rx->cic_b_comb_q[2];
+            rx->cic_b_comb_q[2] = bqt;
+            bqt = bq;
+            bq = bqt - rx->cic_b_comb_q[3];
+            rx->cic_b_comb_q[3] = bqt;
+            ci = clamp_i32((u32_to_i32(bi) + 64) >> 7, -16384, 16384);
+            cq = clamp_i32((u32_to_i32(bq) + 64) >> 7, -16384, 16384);
+            sps8_sample(rx, ci, cq);
         }
     }
     return QPSK_RX_OK;

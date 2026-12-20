@@ -29,6 +29,57 @@ static int32_t abs_i32_c4(int32_t v)
     return (v < 0) ? -v : v;
 }
 
+#ifdef __XC16__
+extern int32_t dsp_fir_i32_asm(const int16_t *samples, const int16_t *coeff,
+                               uint16_t count);
+#endif
+
+/* Unsigned 32-bit divided by 16-bit, returning the full 32-bit quotient.
+ * XC16 uses two 18-cycle hardware divide steps. */
+static uint32_t div_u32_u16_full(uint32_t num, uint16_t den)
+{
+    if (den == 0u) {
+        return 0ul;
+    }
+#ifdef __XC16__
+    {
+        uint32_t hi = num >> 16;
+        uint16_t q_hi = __builtin_divud(hi, den);
+        uint32_t rem = hi - (uint32_t)q_hi * (uint32_t)den;
+        uint32_t lo = (rem << 16) | (num & 0xFFFFul);
+        uint16_t q_lo = __builtin_divud(lo, den);
+
+        return ((uint32_t)q_hi << 16) | (uint32_t)q_lo;
+    }
+#else
+    return num / (uint32_t)den;
+#endif
+}
+
+/* Signed numerator divided by positive denominator, with both scaled into
+ * 16 bits first. Used for the normaliser and equaliser step sizes. */
+static int32_t div_scaled_signed(int32_t num, int32_t den)
+{
+    uint32_t an;
+    uint32_t ad;
+    uint32_t q;
+
+    if (den <= 0) {
+        return 0;
+    }
+    an = (num < 0) ? (uint32_t)(-(num + 1)) + 1u : (uint32_t)num;
+    ad = (uint32_t)den;
+    while (ad > 65535ul) {
+        ad >>= 1;
+        an >>= 1;
+    }
+    if (ad == 0ul) {
+        ad = 1ul;
+    }
+    q = div_u32_u16_full(an, (uint16_t)ad);
+    return (num < 0) ? -(int32_t)q : (int32_t)q;
+}
+
 static void c4fsk_rx_ffe_reset(c4fsk_rx_t *rx)
 {
     uint8_t i;
@@ -216,7 +267,7 @@ static void c4fsk_rx_decide(c4fsk_rx_t *rx, int32_t value_q8, int32_t mid_q8,
     if (h < 1) {
         h = 1;
     }
-    norm_q8 = (d * 256) / h;
+    norm_q8 = div_scaled_signed(d * 256, h);
     norm_q8 = clamp_i32_c4(norm_q8, -768, 768);
     rx->ffe_hist[C4FSK_RX_FFE_TAPS - 1u] = (int16_t)norm_q8;
 
@@ -261,12 +312,12 @@ static void c4fsk_rx_decide(c4fsk_rx_t *rx, int32_t value_q8, int32_t mid_q8,
         static const int16_t targets[4] = { -256, -85, 85, 256 };
         int16_t err16 = (int16_t)clamp_i32_c4(
             (int32_t)targets[level] - eq_q8, -512, 512);
+        int32_t base = div_scaled_signed(
+            (int32_t)err16 * (int32_t)C4FSK_RX_FFE_MU_Q8 * 4096L, power);
 
         for (t = 0u; t < C4FSK_RX_FFE_TAPS; t++) {
-            int32_t num = (int32_t)err16 * (int32_t)rx->ffe_hist[t];
-            int32_t delta;
-            num *= (int32_t)C4FSK_RX_FFE_MU_Q8;
-            delta = num / power;
+            int32_t delta = (base * (int32_t)rx->ffe_hist[t]) >> 12;
+
             rx->ffe_taps[t] = clamp_i32_c4(rx->ffe_taps[t] + delta,
                                            -8192, 8192);
         }
@@ -303,7 +354,8 @@ static void c4fsk_rx_energy_update(c4fsk_rx_t *rx, int16_t filtered)
         return;
     }
     {
-        int32_t block_avg = rx->energy_sum / (int32_t)C4FSK_RX_ENERGY_BLOCK;
+        int32_t block_avg = (int32_t)div_u32_u16_full(
+            (uint32_t)rx->energy_sum, (uint16_t)C4FSK_RX_ENERGY_BLOCK);
 
         rx->energy_sum = 0;
         rx->energy_count = 0u;
@@ -382,9 +434,6 @@ static void c4fsk_rx_point(c4fsk_rx_t *rx, int32_t value_q8)
 int c4fsk_rx_push_sample(c4fsk_rx_t *rx, int16_t sample)
 {
     uint8_t head;
-    uint8_t i;
-    const int16_t *left;
-    const int16_t *right;
     int32_t acc;
     int32_t filtered;
     int16_t filtered16;
@@ -404,16 +453,20 @@ int c4fsk_rx_push_sample(c4fsk_rx_t *rx, int16_t sample)
         head = 0u;
     }
     rx->fir_head = head;
-    left = &rx->fir_buf[head];
-    right = &rx->fir_buf[head + C4FSK_RX_FIR_TAPS - 1u];
-    acc = 0;
-    for (i = 0u; i < (uint8_t)(C4FSK_RX_FIR_HALF - 1u); i++) {
-        int16_t c = rx->fir_coeff[i];
-        acc += (int32_t)left[i] * (int32_t)c;
-        acc += (int32_t)right[-(int16_t)i] * (int32_t)c;
+#ifdef __XC16__
+    acc = dsp_fir_i32_asm(&rx->fir_buf[head], rx->fir_coeff,
+                          C4FSK_RX_FIR_TAPS);
+#else
+    {
+        uint8_t i;
+
+        acc = 0;
+        for (i = 0u; i < C4FSK_RX_FIR_TAPS; i++) {
+            acc += (int32_t)rx->fir_buf[head + i] *
+                   (int32_t)rx->fir_coeff[i];
+        }
     }
-    acc += (int32_t)left[C4FSK_RX_FIR_HALF - 1u] *
-           (int32_t)rx->fir_coeff[C4FSK_RX_FIR_HALF - 1u];
+#endif
     filtered = (acc + 16384l) >> 15;
     filtered = clamp_i32_c4(filtered, -32768, 32767);
     filtered16 = (int16_t)filtered;
@@ -439,7 +492,8 @@ int c4fsk_rx_push_sample(c4fsk_rx_t *rx, int16_t sample)
     if (rx->upsample == 1u) {
         c4fsk_rx_point(rx, filtered << 8);
     } else {
-        int32_t mid = (int32_t)rx->prev_filtered + (delta / 2);
+        int32_t half_delta = (delta >= 0) ? (delta >> 1) : -((-delta) >> 1);
+        int32_t mid = (int32_t)rx->prev_filtered + half_delta;
         c4fsk_rx_point(rx, mid << 8);
         c4fsk_rx_point(rx, filtered << 8);
     }
