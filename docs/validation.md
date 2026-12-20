@@ -666,6 +666,59 @@ application bytes, 50775 bytes program memory, 23704 bytes static data,
 The board was left running this final OFDM image with Speaker restored to
 17 (-19.5 dB).
 
+### All-mode USB audio interface pass (2026-12-20)
+
+All nine prebuilt images were reflashed in turn and exercised through the
+bidirectional USB audio interface at card 1 (`GeneralPlus USB Audio
+Device`), with `Auto Gain Control` off, `Mic Playback Switch` off, `Mic
+Capture Volume` at 0 dB (raw 8) and `Speaker Playback Volume` at the
+restored 17 (-19.5 dB).
+
+- **Transmit capture:** for each image the MHI host sent the standard
+  `HELLO>CQ: hello world` 27-byte AX.25 UI frame (protocol 0); for OFDM
+  it sent the 23-byte For burst to `QSO` (protocol `0xCC`). A 4 s
+  48 kHz capture through the interface input was decoded with the
+  reference pdn-soundmodem `pdn-decode` (`afsk1200`, `c4fsk19200`,
+  `c4fsk9600`, `qpsk3600`, `bpsk300`, `qpsk600`, `bpsk1200`,
+  `qpsk2400`) or the M0LTE.OfdmFm reference decoder. All nine decoded
+  `hello world` (or the OFDM payload). The interface input path inverts
+  polarity; C4FSK baseband levels swap under inversion, so the mode 1/3
+  captures decoded after sign inversion (AFSK, PSK and OFDM were
+  unaffected).
+- **Receive injection:** 48 kHz WAVs carrying the same frames, generated
+  from the repository TX tools (OFDM from the validated format 192
+  waveform), peak-normalised to 0.8 FS (OFDM 0.8 FS), were played
+  through `plughw:1,0` into the TNC ADC while the MHI host watched for
+  `RECEIVED`. Results:
+
+| Mode | Image | TX capture reference decode | RX injection | Notes |
+|---|---|---|---|---|
+| Mule 1200 AFSK | native v0.4.0 | `afsk1200`, fcs ok | PASS, 27 bytes | no drops |
+| Mode 9 QPSK 600 | mode9 v0.4.0 | `qpsk600`, il2p+crc ok | PASS, 27 bytes | no drops |
+| Mode 8 BPSK 300 | mode8 v0.4.0 | `bpsk300`, il2p+crc ok | PASS, 27 bytes | no drops |
+| Mode 1 C4FSK 19200 | mode1 v0.4.0 | `c4fsk19200`, il2p+crc ok (after inversion) | FAIL | real-time drop |
+| Mode 3 C4FSK 9600 | mode3 v0.4.0 | `c4fsk9600`, il2p+crc ok (after inversion) | FAIL | 468 samples dropped during 0.125 s burst |
+| Mode 5 QPSK 3600 | mode5 v0.4.0 | `qpsk3600`, il2p+crc ok | FAIL | receiver throughput ~38.6k of 57.6k samples/s, ~21k drops/s idle |
+| Mode 10 BPSK 1200 | mode10 v0.4.0 | `bpsk1200`, il2p+crc ok | FAIL | shared PSK receiver throughput |
+| Mode 11 QPSK 2400 | mode11 v0.4.0 | `qpsk2400`, il2p+crc ok | FAIL | shared PSK receiver throughput |
+| OFDM-FM format 192 | ofdm v0.6.0 | reference decoder ok (0/500/750/1500 ppm resample) | PASS, short `X` and 43-symbol For burst | see timing notes above |
+
+- **Cause of the five receive failures:** the fixed-point receivers
+  decode the injected waveforms correctly offline (host `c4fsk_rx_decode`
+  decoded the ADC loopback capture of mode 3 for all tested clock
+  offsets), but the live board drops samples because the receiver work
+  exceeds the 57.6 kHz real-time budget. A diagnostic mode 3 image showed
+  zero idle drops and kept up with every sample until the active burst,
+  when it dropped 468 samples while running the per-symbol decision and
+  equaliser work. A diagnostic mode 5 image processed only about 38.6k
+  of 57.6k samples/s even while idle, dropping about 21k samples/s; modes
+  10 and 11 share that receiver and fail in the same way, while the
+  300-baud modes 8 and 9 stay inside budget and pass. The C4FSK and PSK
+  images need receiver optimisation or a different scheduling/ring
+  strategy before live hardware RX works on those five modes.
+- The board was restored to the final OFDM v0.6.0 image with Speaker at
+  17 (-19.5 dB) after the pass.
+
 ## Web flasher validation
 
 The static flasher in `web/` was exercised on 2026-12-20:
