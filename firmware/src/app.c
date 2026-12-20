@@ -77,11 +77,11 @@
 #define DEFAULT_KEYUP_MS 0u
 #define DEFAULT_PREAMBLE_MS 50u
 #elif APP_MODE == 3
-/* M0LTE.OfdmFm-compatible fixed format 192, 32-symbol bursts. */
+/* M0LTE.OfdmFm-compatible fixed format 192, 4 to 32-symbol bursts. */
 #include "modem/ofdm.h"
 #include "modem/m0_ofdm.h"
 #define APP_VERSION "0.6.0"
-#define APP_MODE_NAME "OFDM-FM format 192 (56 BPSK, 32-symbol)"
+#define APP_MODE_NAME "OFDM-FM format 192 (56 BPSK, 4-32 sym)"
 #define APP_MODULATION "OFDM-FM 56 BPSK"
 #define APP_FRAMING "M0LTE.OfdmFm format 192"
 #define APP_FORMAT_ID 192u
@@ -2166,7 +2166,10 @@ static void tx_kickoff(void)
             (void)queue_remove(slot, 1u, DROP_NO_LONGER_FITS);
             return;
         }
-        g_ofdm_tx_total_symbols = (uint16_t)M0_OFDM_TOTAL_SYMBOLS;
+        g_ofdm_tx_total_symbols = (uint16_t)(M0_OFDM_LEAD_SYMBOLS +
+                                             M0_OFDM_TRAINING_SYMBOLS +
+                                             M0_OFDM_HEADER_SYMBOLS +
+                                             g_ofdm_work.tx.tx.payload_symbols);
         g_ofdm_tx_next_symbol = 2u;
         g_ofdm_tx_cur_symbol = 0u;
         g_ofdm_tx_slot_ready[0] = 0u;

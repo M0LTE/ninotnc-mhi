@@ -12,7 +12,7 @@ the host interface and modem application.
   transmit and receive.
 - **v0.6.0 experimental OFDM-FM**: a fixed-format non-adaptive low-band
   OFDM-FM single-mode image (M0LTE.OfdmFm format 192, 56 BPSK carriers,
-  12 kHz baseband, fixed 32-symbol bursts) with native M0LTE header and
+  12 kHz baseband, 4 to 32-symbol bursts) with native M0LTE header and
   payload LDPC codec and opaque host frames. Host-side cross-decoding
   with the M0LTE.OfdmFm reference implementation passes; hardware audio
   loopback is still pending because no audio interface is attached.
@@ -49,10 +49,10 @@ Pin map, signal paths and bootloader details are in
 | Item | Result |
 |---|---|
 | Schematic pin/peripheral analysis | done, cross-checked against stock v3.44 PPS and GPIO setup |
-| Firmware builds with XC16 v2.10 | yes, -O2; mule 23908 bytes application, mode 5/9 about 77.9 KB including QPSK tables, OFDM v0.6.0 45513 bytes program memory (23634 bytes static data, 5038 bytes stack headroom) |
-| Host tests (`make host-test`) | 1047 AFSK/modem checks, wire codec tests, 5336 IL2P checks, 592 M0LTE format 192 OFDM checks, 138623 QPSK TX checks, 614 QPSK RX checks pass |
+| Firmware builds with XC16 v2.10 | yes, -O2; mule 23908 bytes application, mode 5/9 about 77.9 KB including QPSK tables, OFDM v0.6.0 73647 bytes program memory (23634 bytes static data, 5038 bytes stack headroom) |
+| Host tests (`make host-test`) | 1047 AFSK/modem checks, wire codec tests, 5336 IL2P checks, 619 M0LTE format 192 OFDM checks, 138623 QPSK TX checks, 614 QPSK RX checks pass |
 | pdn-soundmodem QPSK oracle | mode 9/5 TX WAVs decode with IL2P+CRC; mode 9 99% OBW 351.6 Hz, mode 5 1.87 to 1.97 kHz; RX decodes pdn 10/10, QtSoundModem 10/10, stock NinoTNC 6/6 and 3/3, demo 1/1; off-air beacon XFAIL |
-| Flashable images | mule v0.4.0 (2394 hex lines), mode 5/9 v0.4.0 (5772/5771 lines) and OFDM v0.6.0 (4733 lines); prebuilt copies in `prebuilt/` |
+| Flashable images | mule v0.4.0 (2394 hex lines), mode 5/9 v0.4.0 (5772/5771 lines) and OFDM v0.6.0 (7079 lines); prebuilt copies in `prebuilt/` |
 | Bootloader checks | exact `flashtnc.py` 256GP signature line, stock bootloader bytes, config words, reset/vector checks pass |
 | Host library and flasher | `tools/ninotnc_host.py`, `tools/ninotnc_flash.py`; 38 host/flasher tests pass |
 | Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; v0.4.0 mode 9 and experimental OFDM v0.5.0/v0.6.0 images verified for protocol 2 handshake/features/capabilities, metadata, transmit timing, TX config, protocol-byte send and native/legacy reflash; web flasher core restored stock v3.44 and flashed custom OFDM images back through the stock bootloader; hardware audio captures of all four implemented images decoded and measured (OBW, levels, crest; common 125-count peak PWM deviation) with a capture-only rig; audio RX/loopback and stock interoperability still pending; see [docs/validation.md](docs/validation.md) |

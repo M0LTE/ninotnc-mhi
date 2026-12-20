@@ -2,7 +2,7 @@
 
 Status: research plan, companion to ADR 0006. Fixed-format host-side
 codec and experimental single-mode firmware image `N9600A-ofdm-v0.6.0.hex`
-implement the M0LTE.OfdmFm standard format 192 (32-symbol fixed bursts).
+implement the M0LTE.OfdmFm standard format 192 (4-32 symbol payload bursts).
 Host-side TX and RX cross-decode with the reference implementation; the
 image is flashed and MHI TX timing is verified. Hardware audio loopback,
 ADC receive, spectral measurements and adaptive formats are still pending.
@@ -248,7 +248,8 @@ fixed-format subset and is the interoperability target.
   34 check rows) and mapped QPSK.
 - **Payload:** M0LTE `PayloadCodec` framing (From item with 4-byte
   LinkAddress key, protocol byte and count; optional For item key for
-  addressed bursts), 40 payload bytes per fixed 32-symbol burst, padded
+  addressed bursts), 1 to 40 payload bytes in the shortest fitting 4-32
+  symbol burst, padded
   then scrambled (x^31 + x^28 + 1, seed from sender/destination/burst),
   followed by CRC-32 (0x04C11DB7). The 352 information bits are encoded
   with the M0LTE link QC-LDPC block (Z=16, 92 rows, 32 shortened
@@ -269,9 +270,10 @@ fixed-format subset and is the interoperability target.
   BPSK payload demapping into deinterleaved codeword LLRs, int8 layered
   normalised min-sum LDPC decode (up to 30 iterations), CRC-32 check,
   descrambling and From/For/datagram parsing. It uses one timing
-  hypothesis and no frequency-offset/delay tracking yet, and decodes only
-  fixed 32-symbol format 192 data bursts (not reports, sounding or
-  identification).
+  hypothesis and no frequency-offset/delay tracking yet, and decodes
+  format 192 data bursts of 4 to 32 symbols (not reports, sounding or
+  identification; bursts longer than 32 symbols need more LDPC decoder RAM
+  than the stock part has).
 - **Validation:** the host C encoder's zero-padded 48 kHz equivalent was
   decoded by the M0LTE.OfdmFm reference `BurstFinder`/`HeaderReader`/
   `PayloadReceiver` (header converged; LDPC blocks satisfied; CRC passed;
@@ -288,16 +290,17 @@ fixed-format subset and is the interoperability target.
   message array and demod workspace) or the TX codeword plus two 528-sample
   ISR slots. `m0_ofdm.c` encodes directly into the codeword, computes LDPC
   rows without a separate lambda array and reads a flash interleaver map.
-  The v0.6.0 map reports 45513 bytes program memory, 23634 bytes static
+  The v0.6.0 map reports 73647 bytes program memory, 23634 bytes static
   data and 5038 bytes stack headroom; `MODE=ofdm` compiles out AFSK, HDLC
-  and QPSK/IL2P engines. Max host datagram is 23 bytes for an addressed
+  and QPSK/IL2P engines. The encoder chooses the shortest fitting payload
+  of 4 to 32 symbols; max host datagram is still 23 bytes for an addressed
   For-item burst (29 bytes to Everyone without For, 27 bytes for a to-one
-  prelude burst) at the fixed 32-symbol size.
+  prelude burst) at the 32-symbol maximum.
 - **Still open:** audio interface loopback and on-hardware RX decode,
-  ADC/analog path, occupied bandwidth/crest/level measurements, timing
-  and frequency offset tracking, longer/variable burst sizes and multiple
-  LDPC blocks, reports/identification/sounding bursts and all adaptive
-  behaviour. The fixed 32-symbol burst and single-timing receiver are
+  ADC/analog path, calibrated level/deviation measurements, timing and
+  frequency offset tracking, bursts longer than 32 symbols/multiple LDPC
+  blocks, reports/identification/sounding bursts and all adaptive
+  behaviour. The 32-symbol receiver cap and single-timing receiver are
   deliberate first interop limits, not a claim of full M0LTE.OfdmFm
   compatibility.
 

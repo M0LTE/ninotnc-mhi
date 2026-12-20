@@ -14,9 +14,9 @@ single-mode images. Technical details are in `docs/design.md`,
   HDLC, AX.25, KISS, shared-flag HDLC rebind and AFSK loopback),
   `tests/test_wire.c` (COBS and wire framing), `tests/test_il2p.c` (5336
   checks against IL2P v0.6/M0LTE vectors and error cases),
-  `tests/test_ofdm.c` (592 checks for the M0LTE format 192 codec,
-  reference bit vectors, streaming receiver, reference and bench-capture
-  waveform fixtures and limits), `tests/test_qpsk_tx.c` (138623 checks) and
+  `tests/test_ofdm.c` (619 checks for the M0LTE format 192 codec,
+  variable 4-32 symbol bursts, reference bit vectors, streaming receiver,
+  reference and bench-capture waveform fixtures and limits), `tests/test_qpsk_tx.c` (138623 checks) and
   `tests/test_qpsk_rx.c` (614 checks).
 - `make image-test`: `tools/verify_image.py`, `tests/test_image.py` (13
   checks on the built hex, bootloader bytes, signature line, config words
@@ -129,7 +129,7 @@ Prebuilt images (byte-identical to the `make` outputs):
 | `prebuilt/N9600A-native-v0.4.0.hex` | 2394 | 23908 | `df102e5962b7f46ca7f1a6b3b9a781afee24eed8ed94e0785a24aa1a51a38b8b` |
 | `prebuilt/N9600A-mode5-v0.4.0.hex` | 5772 | 77940 | `e9b20ff2fc9c0920c409bdb14bf8d014540078b63b68b126e44f26b78075a259` |
 | `prebuilt/N9600A-mode9-v0.4.0.hex` | 5771 | 77920 | `a7ae294172ef7a2571b076736ddb510b395ecf4dda6870e7449afba4c45db6e9` |
-| `prebuilt/N9600A-ofdm-v0.6.0.hex` | 4733 | 61328 | `236a6e9b69318387c9d51d57ef9e0a1a7a3d1d19b5445022ba26a2beb66f8bcb` |
+| `prebuilt/N9600A-ofdm-v0.6.0.hex` | 7079 | 98840 | `1518fde0e303a01c38b6f1215825759a8b5ff3a9ae01a474e64d10634e35d965` |
 
 ### Flashing
 
@@ -242,8 +242,8 @@ header symbols, 32 payload symbols):
 
 ### OFDM-FM v0.6.0 image
 
-The fixed format 192 single-mode image was built (`MODE=ofdm`, 4733 hex
-lines, 61328 application bytes in the hex, 45513 bytes program memory,
+The fixed format 192 single-mode image was built (`MODE=ofdm`, 7079 hex
+lines, 98840 application bytes in the hex, 73647 bytes program memory,
 23634 bytes static data and 5038 bytes stack headroom per the linker map)
 and flashed on `pi@radio3` from v0.5.0 through the web flasher core and
 stock bootloader:
@@ -251,22 +251,27 @@ stock bootloader:
 - `info` returned firmware 0.6.0, max datagram 23 bytes, capabilities
   `0x0000070e` and protocol features `0x00000007`.
 - `status` returned 19 metadata items: mode name `OFDM-FM format 192
-  (56 BPSK, 32-symbol)`, modulation `OFDM-FM 56 BPSK`, framing
+  (56 BPSK, 4-32 sym)`, modulation `OFDM-FM 56 BPSK`, framing
   `M0LTE.OfdmFm format 192`, rate 1273 bit/s (raw coded rate), occupied
   bandwidth limit 1500 Hz, max datagram 23 bytes, NinoTNC mode number 0,
   and timing settings without PSK preamble keys.
 - `send-hello` (27-byte AX.25 frame) returned `TooLarge` as expected for
-  the fixed 32-symbol burst addressed with a For item; a 10-byte custom
-  protocol `0xCC` send to `QSO` from `M0LTE` was accepted and reported
-  `Transmitted ... format=192 rate_bps=1273 airtime_ticks=108979` (43
-  symbols of 528 samples at 12 kHz, resampled 24/5 to the 57.604 kHz board
-  clock, about 1.892 s).
+  the 32-symbol maximum payload with a For item (23-byte datagram cap);
+  a 10-byte custom protocol `0xCC` send to `QSO` from `M0LTE` was accepted
+  and reported `Transmitted ... format=192 rate_bps=1273
+  airtime_ticks=108979` (43 symbols of 528 samples at 12 kHz, resampled
+  24/5 to the 57.604 kHz board clock, about 1.892 s). Shorter datagrams
+  now select the shortest fitting payload of 4 to 32 symbols: 12 bytes to
+  Everyone reported 78566 ticks (20 payload symbols, 31 total) and 18
+  bytes reported 88703 ticks (24 payload symbols, 35 total).
 - The board was left running the v0.6.0 image. A capture-only USB
   microphone rig was then attached to the board's audio output and the
   transmitter audio path was checked (see the bench audio capture section
   below). Hardware audio injection/ADC receive, bidirectional loopback,
   calibrated level measurements and over-air tests with `M0LTE.OfdmFm`
-  remain pending a bidirectional audio interface.
+  remain pending a bidirectional audio interface. Payload bursts are
+limited to 4-32 symbols (one Z=16 LDPC block) by the stock RAM budget;
+longer M0LTE format 192 bursts are not decoded yet.
 
 The earlier v0.5.0 custom-format prototype (IL2P+CRC payload, two repeated
 header symbols) was flashed and exercised before this format; it was
@@ -296,11 +301,20 @@ volts, deviation or FM deviation.
   `tests/fixtures/m0_bench_capture_12k.raw` and tested by
   `tests/test_ofdm.c`.
 - Bursts 2 and 3, queued back to back to Everyone (protocols `0x11` and
-  `0x22`, 12 and 18 bytes), were captured in one recording; the receiver
-  decoded both. Active audio spans measured 1.81 s each (41 active
-  symbols, expected 1.804 s) with a 105 ms gap between active portions
-  (expected about 110 ms from the MHI event tick difference, including the
-  88 ms silent lead).
+  `0x22`, 12 and 18 bytes), were captured in one recording; with variable
+  payload selection these are 20 and 24 payload symbols (31 and 35 total
+  symbols, airtime ticks 78566 and 88703). Both the firmware receiver and
+  the M0LTE.OfdmFm reference decoder recovered both bursts (reference
+  headers symbols=20 and symbols=24, all blocks satisfied, check passed).
+  Active audio spans measured 1.28 s and 1.46 s (expected 1.276 s and
+  1.452 s) with a 105 ms gap between active portions (expected about
+  110 ms from the MHI event tick difference, including the 88 ms silent
+  lead).
+- Variable payload lengths of 4 to 32 symbols are supported by the codec;
+  tests cover shortest-size selection, reference bit vectors for 32
+  symbols, and a reference-rendered 12-symbol fixture
+  (`tests/fixtures/m0_ref_var12_12k.raw`). C-generated 12- and 16-symbol
+  bursts were also decoded by the M0LTE.OfdmFm reference decoder.
 - Per-symbol comparison against the expected gain-limited host format 192
   waveform gave correlation mean 0.989 (min 0.967, max 0.999), with aligned
   residual RMS 172.9 against 1143.2 signal RMS (16.4 dB SNR). The earlier

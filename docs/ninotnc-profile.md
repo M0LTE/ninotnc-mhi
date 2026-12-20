@@ -19,8 +19,8 @@ direction is ADR 0007.
 - Firmware v0.4.0 mode 9: 600 bit/s QPSK, 300 baud, 1500 Hz carrier,
   format 9, rate 600 bit/s.
 - Firmware v0.6.0 experimental OFDM-FM: M0LTE.OfdmFm standard format 192
-  (56 BPSK carriers, 1500 Hz top, 12 kHz baseband, fixed 32-symbol
-  bursts), format 192 in events/link state, metadata mode number 0
+  (56 BPSK carriers, 1500 Hz top, 12 kHz baseband, 4-32 symbol payload
+  bursts selected by length), format 192 in events/link state, metadata mode number 0
   (not a NinoTNC stock mode), max datagram 23 bytes.
 - Mode is fixed at build time; it is not reported in the HELLO handshake.
   It appears in metadata (mode name, rates, format/mode number) and in
@@ -54,9 +54,10 @@ but this is a property of these profiles, not of the host interface:
   the From item carries the sender's contract CRC-32 key, protocol byte
   and run count; a specific host destination is carried as a For item in
   a to-everyone header because 6-bit station-number negotiation is not
-  implemented. Received addresses are reported key-only. Fixed 32-symbol
-  bursts carry at most 23 datagram bytes addressed (29 to Everyone
-  without For, 27 to-one prelude), and 0 ms key-up / 20 ms tail apply.
+  implemented. Received addresses are reported key-only. Bursts use the
+  shortest fitting 4-32 payload symbols and carry at most 23 datagram
+  bytes addressed (29 to Everyone without For, 27 to-one prelude) at 32
+  symbols; 0 ms key-up / 20 ms tail apply.
 - **Mule timing:** 300 ms silent key-up lead, 20 ms tail; preamble
   setting Unsupported (fixed 16 HDLC opening flags and 2 tail flags).
   Metadata: 19 items.

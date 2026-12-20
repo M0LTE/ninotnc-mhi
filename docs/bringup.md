@@ -86,7 +86,7 @@ Expected:
 - bootloader entered and answers `K` (or a `V` probe fallback if `K` is
   missed)
 - bootloader version `d` (v3.44 256GP)
-- expected number of hex lines accepted (2394 mule, 5771 mode 9, 5772 mode 5 and
+- expected number of hex lines accepted (2394 mule, 5771 mode 9, 5772 mode 5, 7079 OFDM and
   4191 OFDM in the final prebuilt images)
 - `Z` / firmware update successful; the TNC resets and the PKT LED (D4)
   blinks once for about 250 ms.

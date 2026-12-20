@@ -4,10 +4,11 @@
  * Fixed standard format 192 (band 6, rung 0): 1500 Hz top, 56 carriers,
  * BPSK payload, rate 0.2, UpTo1500Hz opening (6 training plus 3 header
  * symbols, QPSK), 528-sample symbols at 12 kHz (equivalent to 2112 at
- * 48 kHz), fixed 32 payload symbols (40 payload bytes before framing
- * overhead). Header CRC-16 0x1021 and LDPC header code; payload
- * scrambler seed, CRC-32 0x04C11DB7, M0LTE link QC-LDPC block
- * (352 info bits -> 1792 coded bits, Z=16), Fisher-Yates interleaver.
+ * 48 kHz), payload bursts of 4 to 32 symbols in steps of four (up to 40
+ * payload bytes before framing overhead; up to 352 info bits, Z=16).
+ * Header CRC-16 0x1021 and LDPC header code; payload scrambler seed,
+ * CRC-32 0x04C11DB7, M0LTE link QC-LDPC block (Z=16), Fisher-Yates
+ * interleaver.
  *
  * Transmit state is a codeword plus packed header bits (about 1.9 KB);
  * symbols are rendered on demand so firmware can stream them.
@@ -20,53 +21,74 @@
 #include "modem/ofdm.h"
 
 #define M0_OFDM_FORMAT 192u
-#define M0_OFDM_PAYLOAD_SYMBOLS 32u
+#define M0_OFDM_MIN_PAYLOAD_SYMBOLS 4u
+#define M0_OFDM_MAX_PAYLOAD_SYMBOLS 32u
 #define M0_OFDM_PAYLOAD_BYTES 40u
 #define M0_OFDM_MAX_DATAGRAM 29u
 #define M0_OFDM_LEAD_SYMBOLS 2u
 #define M0_OFDM_TRAINING_SYMBOLS 6u
 #define M0_OFDM_HEADER_SYMBOLS 3u
 #define M0_OFDM_TOTAL_SYMBOLS 43u
+#define M0_OFDM_MAX_TOTAL_SYMBOLS 43u
 #define M0_OFDM_SYMBOL_SAMPLES 528u
-#define M0_OFDM_BURST_SAMPLES (M0_OFDM_TOTAL_SYMBOLS * M0_OFDM_SYMBOL_SAMPLES)
+#define M0_OFDM_MAX_BURST_SAMPLES (M0_OFDM_MAX_TOTAL_SYMBOLS * M0_OFDM_SYMBOL_SAMPLES)
+#define M0_OFDM_BURST_SAMPLES M0_OFDM_MAX_BURST_SAMPLES
 #define M0_OFDM_CW_BITS 1856u
 #define M0_OFDM_HEADER_PACKED_BYTES 42u
 
 typedef struct {
     uint8_t cw[M0_OFDM_CW_BITS];
     uint8_t header_coded[M0_OFDM_HEADER_PACKED_BYTES];
+    uint8_t payload_symbols;
     int16_t fft_re[512];
     int16_t fft_im[512];
 } m0_tx_t;
 
-/* Prepares one fixed 32-symbol data burst in tx. sender and destination
- * are 6-bit M0LTE station numbers (destination 0 is everyone); burst_number
- * is 0..15. from_key is the sender's link address key; to_key is included
- * as a For item when destination is 0 and to_key is nonzero. When
- * destination is nonzero the payload is a prelude plus extension block
- * rather than a to-everyone leading block. Returns 0, or negative when the
- * datagram does not fit. */
+/* Prepares one data burst in tx using the shortest payload size from 4 to
+ * 32 symbols that fits the payload. sender and destination are 6-bit M0LTE
+ * station numbers (destination 0 is everyone); burst_number is 0..15.
+ * from_key is the sender's link address key; to_key is included as a For
+ * item when destination is 0 and to_key is nonzero. When destination is
+ * nonzero the payload is a prelude plus extension block rather than a
+ * to-everyone leading block. Returns 0, or negative when the datagram does
+ * not fit. m0_tx_prepare_sized selects an explicit payload symbol count
+ * (4..32, multiple of four). */
 int m0_tx_prepare(m0_tx_t *tx, uint8_t sender, uint8_t destination,
                   uint8_t burst_number, uint32_t from_key, uint32_t to_key,
                   uint8_t protocol, const uint8_t *datagram,
                   uint16_t datagram_len);
+int m0_tx_prepare_sized(m0_tx_t *tx, uint8_t sender, uint8_t destination,
+                        uint8_t burst_number, uint32_t from_key,
+                        uint32_t to_key, uint8_t protocol,
+                        const uint8_t *datagram, uint16_t datagram_len,
+                        uint8_t payload_symbols);
 
-/* Renders one symbol of a prepared burst (0..42) into 528 12 kHz int16
- * samples. Symbols 0 and 1 are the silent lead-in; symbols 2..7 are the six
- * QPSK training symbols; 8..10 are header symbols; 11..42 are payload. */
+/* Renders one symbol of a prepared burst into 528 12 kHz int16 samples.
+ * Symbols 0 and 1 are the silent lead-in; symbols 2..7 are the six QPSK
+ * training symbols; 8..10 are header symbols; then tx->payload_symbols
+ * payload symbols follow. */
 void m0_tx_render_symbol(m0_tx_t *tx, uint16_t symbol_index,
                          int16_t out[M0_OFDM_SYMBOL_SAMPLES]);
 
-/* Encodes a complete burst into 12 kHz samples (host tests and tools). */
+/* Encodes a complete burst into 12 kHz samples (host tests and tools).
+ * The convenience form chooses the shortest payload size that fits; the
+ * sized form selects an explicit payload symbol count. */
 int m0_ofdm_encode_burst(uint8_t sender, uint8_t destination,
                          uint8_t burst_number, uint32_t from_key,
                          uint32_t to_key, uint8_t protocol,
                          const uint8_t *datagram, uint16_t datagram_len,
                          int16_t *out_samples, uint32_t capacity_samples,
                          uint32_t *out_samples_count);
+int m0_ofdm_encode_burst_sized(uint8_t sender, uint8_t destination,
+                               uint8_t burst_number, uint32_t from_key,
+                               uint32_t to_key, uint8_t protocol,
+                               const uint8_t *datagram, uint16_t datagram_len,
+                               uint8_t payload_symbols,
+                               int16_t *out_samples, uint32_t capacity_samples,
+                               uint32_t *out_samples_count);
 
 
-/* Streaming receiver for fixed format 192 data bursts (32 payload symbols). */
+/* Streaming receiver for fixed format 192 data bursts (4 to 32 payload symbols). */
 #define M0_OFDM_RX_RING_SAMPLES (M0_OFDM_SYMBOL_SAMPLES + 2u)
 #define M0_OFDM_PAYLOAD_Z 16u
 #define M0_OFDM_PAYLOAD_EDGES 483u

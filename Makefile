@@ -88,7 +88,7 @@ $(APP_ELF): $(MODE_STAMP) $(FW_SOURCES) firmware/src/board.h firmware/src/app.h 
 		firmware/src/modem/ofdm.c firmware/src/modem/ofdm.h firmware/src/modem/ofdm_tables.inc \
 		firmware/src/modem/m0_ofdm.c firmware/src/modem/m0_ofdm.h \
 		firmware/src/modem/m0_header_gen.inc firmware/src/modem/m0_header_decode.inc \
-		firmware/src/modem/m0_payload_tables.inc firmware/src/modem/m0_payload_tx_index.inc \
+		firmware/src/modem/m0_payload_base_tables.inc firmware/src/modem/m0_payload_var_tables.inc \
 		firmware/src/modem/il2p.c firmware/src/modem/il2p.h \
 		firmware/src/modem/qpsk_tx.h firmware/src/modem/qpsk_rx.h \
 		firmware/linker/p33EP256GP502_app.gld
@@ -132,9 +132,10 @@ $(BUILD_DIR)/test_ofdm: tests/test_ofdm.c firmware/src/modem/ofdm.c \
 		firmware/src/modem/ofdm.h firmware/src/modem/ofdm_tables.inc \
 		firmware/src/modem/m0_ofdm.c firmware/src/modem/m0_ofdm.h \
 		firmware/src/modem/m0_header_gen.inc firmware/src/modem/m0_header_decode.inc \
-		firmware/src/modem/m0_payload_tables.inc firmware/src/modem/m0_payload_tx_index.inc \
+		firmware/src/modem/m0_payload_base_tables.inc firmware/src/modem/m0_payload_var_tables.inc \
 		tests/fixtures/m0_ref_hello_12k.raw \
-		tests/fixtures/m0_bench_capture_12k.raw
+		tests/fixtures/m0_bench_capture_12k.raw \
+		tests/fixtures/m0_ref_var12_12k.raw
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -O2 -Wall -Wextra -Ifirmware/src -o $@ tests/test_ofdm.c \
 		firmware/src/modem/ofdm.c firmware/src/modem/m0_ofdm.c

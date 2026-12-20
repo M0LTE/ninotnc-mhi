@@ -107,8 +107,9 @@ static void test_reference_vectors(void)
           (unsigned long)from_key);
     CHECK(to_key == 0xb97c7fb1ul, "to key %08lx",
           (unsigned long)to_key);
-    CHECK(m0_tx_prepare(&tx, 1u, 0u, 1u, from_key, to_key, 0xF0u,
-                        (const uint8_t *)text, (uint16_t)(sizeof(text) - 1u)) == 0,
+    CHECK(m0_tx_prepare_sized(&tx, 1u, 0u, 1u, from_key, to_key, 0xF0u,
+                              (const uint8_t *)text,
+                              (uint16_t)(sizeof(text) - 1u), 32u) == 0,
           "prepare failed");
     CHECK(memcmp(tx.header_coded, expected_header, sizeof(expected_header)) == 0,
           "header coded bits differ from M0LTE reference");
@@ -154,7 +155,7 @@ static void test_roundtrip_to_everyone(void)
                                (uint16_t)(sizeof(text) - 1u),
                                burst, M0_OFDM_BURST_SAMPLES, &n) == 0,
           "encode failed");
-    CHECK(n == M0_OFDM_BURST_SAMPLES, "burst samples %lu",
+    CHECK(n == 35ul * M0_OFDM_SYMBOL_SAMPLES, "burst samples %lu",
           (unsigned long)n);
     decode_samples(burst, n, &cap);
     CHECK(cap.count == 1, "expected one frame, got %d", cap.count);
@@ -195,6 +196,8 @@ static void test_roundtrip_to_one(void)
                                (uint16_t)(sizeof(text) - 1u),
                                burst, M0_OFDM_BURST_SAMPLES, &n) == 0,
           "encode to-one failed");
+    CHECK(n == 31ul * M0_OFDM_SYMBOL_SAMPLES, "to-one samples %lu",
+          (unsigned long)n);
     decode_samples(burst, n, &cap);
     CHECK(cap.count == 1, "expected one frame");
     CHECK(cap.from_key == from_key, "from key");
@@ -272,6 +275,102 @@ static void test_hardware_capture_fixture(void)
           "bench capture datagram mismatch");
 }
 
+static void test_reference_short_fixture(void)
+{
+    FILE *f = fopen("tests/fixtures/m0_ref_var12_12k.raw", "rb");
+    size_t got;
+    rx_capture_t cap;
+    int16_t fixture[23u * M0_OFDM_SYMBOL_SAMPLES];
+
+    CHECK(f != NULL, "could not open short reference fixture");
+    if (f == NULL) {
+        return;
+    }
+    got = fread(fixture, sizeof(int16_t), sizeof(fixture) / sizeof(fixture[0]), f);
+    fclose(f);
+    CHECK(got == sizeof(fixture) / sizeof(fixture[0]),
+          "short fixture read %lu samples", (unsigned long)got);
+    if (got != sizeof(fixture) / sizeof(fixture[0])) {
+        return;
+    }
+    decode_samples(fixture, (uint32_t)got, &cap);
+    CHECK(cap.count == 1, "short reference frame count %d", cap.count);
+    CHECK(cap.from_key == 0x3ccb0a96ul, "short reference from key %08lx",
+          (unsigned long)cap.from_key);
+    CHECK(cap.has_for == 0u && cap.for_key == 0ul,
+          "short reference unexpected For");
+    CHECK(cap.protocol == 0xF0u && cap.addressing == 1u &&
+          cap.destination == 0u, "short reference fields");
+    CHECK(cap.len == 1u && cap.data[0] == 'X',
+          "short reference datagram");
+}
+
+static void test_variable_sizes(void)
+{
+    m0_tx_t tx;
+    rx_capture_t cap;
+    uint32_t n = 0ul;
+    uint32_t key = 0x12345678ul;
+    static const uint8_t one[1] = { 0x5Au };
+    static const uint8_t seven[7] = { 1, 2, 3, 4, 5, 6, 7 };
+
+    /* Everyone, no For: leading block 9 + length 2 + 1 byte = 12 ->
+     * 12 symbols (capacity 12). */
+    CHECK(m0_tx_prepare_sized(&tx, 1u, 0u, 2u, key, 0ul, 0x33u, one, 1u, 12u) == 0,
+          "12-symbol prepare failed");
+    CHECK(tx.payload_symbols == 12u, "12-symbol payload_symbols %u",
+          (unsigned)tx.payload_symbols);
+    CHECK(m0_ofdm_encode_burst_sized(1u, 0u, 2u, key, 0ul, 0x33u, one, 1u,
+                                     12u, burst, M0_OFDM_BURST_SAMPLES, &n) == 0,
+          "12-symbol encode failed");
+    CHECK(n == 23ul * M0_OFDM_SYMBOL_SAMPLES, "12-symbol samples %lu",
+          (unsigned long)n);
+    decode_samples(burst, n, &cap);
+    CHECK(cap.count == 1, "12-symbol frame count %d", cap.count);
+    CHECK(cap.from_key == key && cap.protocol == 0x33u &&
+          cap.addressing == 1u && cap.has_for == 0u,
+          "12-symbol fields");
+    CHECK(cap.len == 1u && cap.data[0] == 0x5Au, "12-symbol datagram");
+
+    /* To one station: prelude/extension 11 + length 2 + 1 = 14 ->
+     * 16 symbols (capacity 18). */
+    CHECK(m0_ofdm_encode_burst(1u, 9u, 3u, key, 0ul, 0x44u, one, 1u,
+                               burst, M0_OFDM_BURST_SAMPLES, &n) == 0,
+          "16-symbol to-one encode failed");
+    CHECK(n == 27ul * M0_OFDM_SYMBOL_SAMPLES, "16-symbol samples %lu",
+          (unsigned long)n);
+    decode_samples(burst, n, &cap);
+    CHECK(cap.count == 1 && cap.destination == 9u && cap.addressing == 0u &&
+          cap.protocol == 0x44u && cap.len == 1u && cap.data[0] == 0x5Au,
+          "16-symbol to-one decode");
+
+    /* Everyone, 7 bytes no For: 9 + 2 + 7 = 18 exactly fills 16 symbols
+     * (capacity 18); 8 bytes needs 20 symbols (capacity 24). */
+    CHECK(m0_tx_prepare_sized(&tx, 1u, 0u, 4u, key, 0ul, 0x55u, seven, 7u, 16u) == 0,
+          "16-symbol full capacity prepare failed");
+    CHECK(m0_tx_prepare(&tx, 1u, 0u, 4u, key, 0ul, 0x55u, seven, 7u) == 0,
+          "16-symbol chosen prepare failed");
+    CHECK(tx.payload_symbols == 16u, "7-byte chose %u symbols",
+          (unsigned)tx.payload_symbols);
+    CHECK(m0_ofdm_encode_burst(1u, 0u, 4u, key, 0ul, 0x55u, seven, 7u,
+                               burst, M0_OFDM_BURST_SAMPLES, &n) == 0,
+          "7-byte encode failed");
+    decode_samples(burst, n, &cap);
+    CHECK(cap.count == 1 && cap.len == 7u &&
+          memcmp(cap.data, seven, 7u) == 0, "7-byte decode");
+    CHECK(m0_tx_prepare(&tx, 1u, 0u, 5u, key, 0ul, 0x55u, seven, 8u) == 0,
+          "8-byte prepare failed");
+    CHECK(tx.payload_symbols == 20u, "8-byte chose %u symbols",
+          (unsigned)tx.payload_symbols);
+
+    /* Shortest-size selection for a 1-byte addressed to-everyone burst
+     * (needs For item: 15 + 2 + 1 = 18 -> 16 symbols). */
+    CHECK(m0_tx_prepare(&tx, 1u, 0u, 6u, key, key, 0x66u, one, 1u) == 0,
+          "For 1-byte prepare failed");
+    CHECK(tx.payload_symbols == 16u, "For 1-byte chose %u symbols",
+          (unsigned)tx.payload_symbols);
+}
+
 static void test_limits(void)
 {
     m0_tx_t tx;
@@ -313,6 +412,8 @@ int main(void)
     test_roundtrip_to_one();
     test_reference_waveform_fixture();
     test_hardware_capture_fixture();
+    test_reference_short_fixture();
+    test_variable_sizes();
     test_limits();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
