@@ -56,6 +56,11 @@ typedef struct {
     uint8_t ident_len;
     uint8_t ident_callsign[16];
     uint16_t ident_capability;
+    uint8_t ident_id_valid;
+    uint32_t ident_id;
+    uint8_t ident_clash_valid;
+    uint8_t ident_clash_number;
+    uint32_t ident_clash_id;
 } rx_capture_t;
 
 static void rx_cb(void *user, uint32_t from_key, uint32_t for_key,
@@ -105,13 +110,21 @@ static void link_cb(void *user, uint8_t sender, uint8_t destination,
 }
 
 static void ident_cb(void *user, uint8_t sender, const uint8_t *callsign,
-                     uint8_t callsign_len, uint16_t capability)
+                     uint8_t callsign_len, uint16_t capability,
+                     uint8_t station_id_valid, uint32_t station_id,
+                     uint8_t clash_valid, uint8_t clash_number,
+                     uint32_t clash_id)
 {
     rx_capture_t *cap = (rx_capture_t *)user;
     cap->ident_count++;
     cap->ident_sender = sender;
     cap->ident_len = callsign_len;
     cap->ident_capability = capability;
+    cap->ident_id_valid = station_id_valid;
+    cap->ident_id = station_id;
+    cap->ident_clash_valid = clash_valid;
+    cap->ident_clash_number = clash_number;
+    cap->ident_clash_id = clash_id;
     if (callsign_len <= sizeof(cap->ident_callsign)) {
         memcpy(cap->ident_callsign, callsign, callsign_len);
     }
@@ -869,6 +882,8 @@ typedef struct {
     uint8_t fail_format;
     uint8_t fail_symbols;
     uint16_t fail_snr_q8;
+    int header_fail_count;
+    int announcement_flag;
 } meta_capture_t;
 
 static void meta_frame_cb(void *user, uint32_t from_key, uint32_t for_key,
@@ -895,6 +910,7 @@ static void meta_link_cb(void *user, uint8_t sender, uint8_t destination,
     m->link_capability = capability;
     m->link_from_key = m0_rx_from_key(m->rx);
     m->link_snr_q8 = m0_rx_snr_q8(m->rx);
+    m->announcement_flag = (int)m0_rx_is_announcement(m->rx);
 }
 
 static void meta_fail_cb(void *user, uint8_t sender, uint8_t destination,
@@ -909,6 +925,12 @@ static void meta_fail_cb(void *user, uint8_t sender, uint8_t destination,
     m->fail_snr_q8 = m0_rx_snr_q8(m->rx);
 }
 
+static void meta_header_fail_cb(void *user)
+{
+    meta_capture_t *m = (meta_capture_t *)user;
+    m->header_fail_count++;
+}
+
 static void decode_meta(const int16_t *samples, uint32_t n,
                         meta_capture_t *m)
 {
@@ -920,6 +942,7 @@ static void decode_meta(const int16_t *samples, uint32_t n,
     m0_rx_init(&rx, meta_frame_cb, m);
     m0_rx_set_link_callback(&rx, meta_link_cb);
     m0_rx_set_fail_callback(&rx, meta_fail_cb);
+    m0_rx_set_header_fail_callback(&rx, meta_header_fail_cb);
     for (i = 0u; i < n; i++) {
         m0_rx_push_sample(&rx, samples[i]);
     }
@@ -988,6 +1011,77 @@ static void test_codec_adapt_meta(void)
           (unsigned)m.fail_snr_q8);
 }
 
+static void test_identification_announcement_roundtrip(void)
+{
+    static int16_t coded[M0_OFDM_BURST_SAMPLES];
+    static int16_t damaged[M0_OFDM_BURST_SAMPLES];
+    static const uint8_t callsign[7] = { 'M', '0', 'L', 'T', 'E', '-', '1' };
+    static const uint8_t msg[4] = { 'A', 'N', 'N', 0x21u };
+    uint32_t n = 0ul;
+    uint32_t i;
+    uint32_t rng = 0x2468ace0ul;
+    rx_capture_t cap;
+    meta_capture_t m;
+    m0_prelude_t pre;
+
+    CHECK(m0_ofdm_encode_identification(8u, 2u, callsign, 7u, 0x1234u,
+                                        1u, 0x11223344ul, 1u, 5u,
+                                        0xaabbccddul, coded,
+                                        M0_OFDM_BURST_SAMPLES, &n) == 0,
+          "ident encode");
+    CHECK(n > 11ul * M0_OFDM_SYMBOL_SAMPLES, "ident samples %lu",
+          (unsigned long)n);
+    decode_samples(coded, n, &cap);
+    CHECK(cap.ident_count == 1 && cap.ident_sender == 8u &&
+          cap.ident_len == 7u &&
+          memcmp(cap.ident_callsign, callsign, 7u) == 0 &&
+          cap.ident_capability == 0x1234u &&
+          cap.ident_id_valid == 1u && cap.ident_id == 0x11223344ul &&
+          cap.ident_clash_valid == 1u && cap.ident_clash_number == 5u &&
+          cap.ident_clash_id == 0xaabbccddul,
+          "ident fields count %d id %08lx clash %u/%08lx",
+          cap.ident_count, (unsigned long)cap.ident_id,
+          (unsigned)cap.ident_clash_number,
+          (unsigned long)cap.ident_clash_id);
+
+    memset(&pre, 0, sizeof(pre));
+    pre.has_recommended = 1u;
+    pre.recommended_format = 195u;
+    CHECK(m0_ofdm_encode_announcement(192u, 7u, 34u, 4u, 0xb97c7fb1ul,
+                                      &pre, coded, M0_OFDM_BURST_SAMPLES,
+                                      &n) == 0, "announcement encode");
+    decode_meta(coded, n, &m);
+    CHECK(m.frame_count == 0 && m.link_count == 1 &&
+          m.announcement_flag == 1 &&
+          m.link_sender == 7u && m.link_destination == 34u &&
+          m.link_from_key == 0xb97c7fb1ul &&
+          (m.link_flags & 0x20u) != 0u && m.link_recommended == 195u &&
+          m.link_snr_q8 > 8000u,
+          "announcement decode frame %d link %d ann %d sender %u dest %u",
+          m.frame_count, m.link_count, m.announcement_flag,
+          (unsigned)m.link_sender, (unsigned)m.link_destination);
+
+    /* Header failure invokes the header-fail callback rather than the
+     * payload-failure callback. */
+    CHECK(m0_ofdm_encode_burst_format_ex(192u, 5u, 7u, 4u, 0x3ccb0a96ul,
+                                         0ul, 0x44u, NULL, msg, 4u, 0u,
+                                         coded, M0_OFDM_BURST_SAMPLES,
+                                         &n) == 0, "hdr fail encode");
+    memcpy(damaged, coded, n * sizeof(int16_t));
+    for (i = 8ul * M0_OFDM_SYMBOL_SAMPLES;
+         i < 11ul * M0_OFDM_SYMBOL_SAMPLES; i++) {
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        damaged[i] = (int16_t)((int32_t)(rng & 0x7FFFu) - 16384);
+    }
+    decode_meta(damaged, n, &m);
+    CHECK(m.header_fail_count == 1 && m.fail_count == 0 &&
+          m.frame_count == 0 && m.link_count == 0,
+          "header fail counts hdr %d fail %d frame %d link %d",
+          m.header_fail_count, m.fail_count, m.frame_count, m.link_count);
+}
+
 int main(void)
 {
     test_reference_vectors();
@@ -1006,6 +1100,7 @@ int main(void)
     test_all_formats_roundtrip();
     test_report_and_prelude_roundtrip();
     test_codec_adapt_meta();
+    test_identification_announcement_roundtrip();
     test_dc_and_clock_drift();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

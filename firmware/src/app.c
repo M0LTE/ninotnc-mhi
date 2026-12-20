@@ -427,15 +427,40 @@ static volatile uint8_t g_ofdm_tx_active;
 static volatile uint32_t g_ofdm_tx_underruns;
 static uint8_t g_ofdm_rx_ready;
 static m0_adapt_t g_ofdm_adapt;
-static uint8_t g_ofdm_station_number = 1u;
 typedef struct {
     uint8_t pending;
     uint8_t dest;
     uint8_t recommended;
     uint8_t failed;
     uint8_t wanted;
+    uint8_t query;
 } ofdm_report_req_t;
 static ofdm_report_req_t g_ofdm_reports[2];
+typedef struct {
+    uint8_t pending;
+    uint8_t dest;
+    uint32_t from_key;
+} ofdm_announce_req_t;
+static ofdm_announce_req_t g_ofdm_announce[2];
+typedef struct {
+    uint8_t pending;
+    uint8_t clash;
+    uint8_t clash_number;
+    uint32_t clash_id;
+} ofdm_ident_req_t;
+static ofdm_ident_req_t g_ofdm_ident;
+#define OFDM_OWN_KEYS_MAX 8u
+static uint32_t g_ofdm_own_keys[OFDM_OWN_KEYS_MAX];
+static uint8_t g_ofdm_own_key_count;
+static volatile uint8_t g_ofdm_pot_inflight;
+static volatile uint8_t g_ofdm_pot_new;
+static volatile uint16_t g_ofdm_pot_raw;
+static uint32_t g_ofdm_pot_sum;
+static uint8_t g_ofdm_pot_samples;
+static uint32_t g_ofdm_pot_next_ms;
+static uint8_t g_ofdm_pot_band;
+static uint8_t g_ofdm_pot_valid;
+static uint8_t g_ofdm_pot_cap = 198u;
 #else
 #if APP_IS_QPSK
 static qpsk_tx_t g_qpsk_tx;
@@ -497,6 +522,12 @@ static uint32_t g_psk_last_failures;
 /* LEDs and time. */
 static uint16_t g_pkt_led_until;
 static uint16_t g_crc_led_until;
+#if APP_MODE == 192
+static uint16_t g_pkt_led_second_at;
+static uint16_t g_pkt_led_second_until;
+static uint16_t g_crc_led_second_at;
+static uint16_t g_crc_led_second_until;
+#endif
 static uint16_t g_own_tail_until;
 static uint8_t g_busy_state;
 static uint16_t g_last_occ_ms;
@@ -565,6 +596,14 @@ typedef struct {
     uint8_t bytes[32];
     uint32_t key;
     uint8_t congestion_full;
+#if APP_MODE == 192
+    uint8_t link_sent;
+    uint8_t link_gone;
+    uint8_t link_knowledge;
+    uint8_t link_pad;
+    uint16_t link_format;
+    uint32_t link_rate;
+#endif
 } stored_addr_t;
 
 typedef struct {
@@ -619,8 +658,11 @@ static volatile uint32_t g_rx_packets;
 static volatile uint32_t g_rx_crc_errors;
 
 static void pulse_pkt_led(void);
+static void pulse_crc_led(void);
 #if APP_MODE == 192
-static uint8_t ofdm_station_from_identity(void);
+static uint32_t ofdm_wire_rate_bps(uint8_t format);
+static void pulse_pkt_led_double(void);
+static void pulse_crc_led_second(void);
 #endif
 
 /* ------------------------------------------------------------------ */
@@ -1058,20 +1100,78 @@ static uint8_t emit_transmitted(void)
     return 1u;
 }
 
+#if APP_MODE == 192
+static void ofdm_link_state_values(uint8_t addr_idx, uint8_t *flags,
+                                   uint16_t *fmt, uint32_t *rate,
+                                   uint8_t *know)
+{
+    *flags = 0x01u | 0x02u | 0x04u;
+    *fmt = M0_OFDM_FORMAT;
+    *rate = APP_RATE_BPS;
+    *know = KNOWLEDGE_CONFIGURED;
+    if (addr_idx < g_addr_count && g_addrs[addr_idx].valid) {
+        m0_peer_t *p = m0_adapt_find_key(&g_ofdm_adapt,
+                                         g_addrs[addr_idx].key, g_uptime_ms);
+        if (p != NULL && p->heard_once) {
+            uint8_t wanted;
+            uint8_t f = m0_adapt_choose(p, g_uptime_ms, &wanted);
+            if (f > g_ofdm_pot_cap) {
+                f = g_ofdm_pot_cap;
+            }
+            *fmt = f;
+            *rate = ofdm_wire_rate_bps(f);
+            if (p->tx_report_format != 0u) {
+                *know = KNOWLEDGE_REPORT;
+            } else if (p->rx_recommended != 0u) {
+                *know = KNOWLEDGE_OWN_ESTIMATE;
+            } else {
+                *know = KNOWLEDGE_FIRST_CONTACT;
+            }
+        } else if (g_addrs[addr_idx].link_gone) {
+            *flags = 0x10u; /* Gone */
+            *fmt = M0_OFDM_FORMAT;
+            *rate = APP_RATE_BPS;
+            *know = KNOWLEDGE_CONFIGURED;
+        }
+    }
+}
+#endif
+
 static uint8_t emit_link_state_idx(uint8_t addr_idx)
 {
     uint16_t p = 0u;
     uint8_t flags = 0x01u | 0x02u | 0x04u; /* located, format, rate */
+    uint16_t fmt = APP_FORMAT_ID;
+    uint32_t rate = APP_RATE_BPS;
+    uint8_t know = KNOWLEDGE_CONFIGURED;
+    uint8_t ok;
 
+#if APP_MODE == 192
+    ofdm_link_state_values(addr_idx, &flags, &fmt, &rate, &know);
+#endif
     p = (uint16_t)(p + addr_encode_idx(g_event_payload + p, addr_idx));
     put8(g_event_payload, &p, flags);
-    put16(g_event_payload, &p, APP_FORMAT_ID);
-    put32(g_event_payload, &p, APP_RATE_BPS);
-    put8(g_event_payload, &p, KNOWLEDGE_CONFIGURED);
+    if ((flags & 0x02u) != 0u) {
+        put16(g_event_payload, &p, fmt);
+    }
+    if ((flags & 0x04u) != 0u) {
+        put32(g_event_payload, &p, rate);
+    }
+    put8(g_event_payload, &p, know);
     put32(g_event_payload, &p, 0ul);
     put16(g_event_payload, &p, APP_MAX_DATAGRAM);
     put16(g_event_payload, &p, APP_MAX_DATAGRAM);
-    return evt_put(MSG_LINK_STATE, g_event_payload, p);
+    ok = evt_put(MSG_LINK_STATE, g_event_payload, p);
+#if APP_MODE == 192
+    if (ok && addr_idx < MAX_ADDRESSES && g_addrs[addr_idx].valid) {
+        g_addrs[addr_idx].link_sent = 1u;
+        g_addrs[addr_idx].link_gone = (uint8_t)((flags & 0x10u) ? 1u : 0u);
+        g_addrs[addr_idx].link_knowledge = know;
+        g_addrs[addr_idx].link_format = fmt;
+        g_addrs[addr_idx].link_rate = rate;
+    }
+#endif
+    return ok;
 }
 
 static uint8_t emit_channel_busy(uint8_t busy)
@@ -1274,6 +1374,9 @@ static void session_deactivate(void)
     tx_abort_now();
 #if APP_MODE == 192
     memset(g_ofdm_reports, 0, sizeof(g_ofdm_reports));
+    memset(g_ofdm_announce, 0, sizeof(g_ofdm_announce));
+    memset(&g_ofdm_ident, 0, sizeof(g_ofdm_ident));
+    g_ofdm_own_key_count = 0u;
 #endif
     utx_flush();
     g_rx_in_frame = 0u;
@@ -1375,6 +1478,9 @@ static uint8_t host_start_session(const uint8_t *payload, uint16_t len)
     memset(g_addrs, 0, sizeof(g_addrs));
 #if APP_MODE == 192
     memset(g_ofdm_reports, 0, sizeof(g_ofdm_reports));
+    memset(g_ofdm_announce, 0, sizeof(g_ofdm_announce));
+    memset(&g_ofdm_ident, 0, sizeof(g_ofdm_ident));
+    g_ofdm_own_key_count = 0u;
 #endif
     g_modem_waiting_ack = 0u;
     g_modem_out_len = 0u;
@@ -1534,6 +1640,11 @@ static uint8_t meta_append_key(uint8_t *b, uint16_t *p, uint16_t cap,
     case META_UPTIME_TICKS:
         return meta_append_num(b, p, cap, key, META_TYPE_U64,
                                read_clock_ticks(), 8u);
+#if APP_MODE == 192
+    case META_TX_FORMAT_CAP:
+        return meta_append_num(b, p, cap, key, META_TYPE_U16,
+                               g_ofdm_pot_cap, 2u);
+#endif
     default:
         return 0u;
     }
@@ -1546,6 +1657,9 @@ static const uint16_t k_all_meta_keys[] = {
     META_NINO_MODE, META_SWITCHES, META_TX_PTT, META_UPTIME_TICKS,
     META_RX_FREQ_OFFSET, META_TX_KEYUP_MS, META_TX_PREAMBLE_MS,
     META_TX_TAIL_MS, META_TX_PREAMBLE_BITS
+#if APP_MODE == 192
+    , META_TX_FORMAT_CAP
+#endif
 };
 
 /* ------------------------------------------------------------------ */
@@ -1600,7 +1714,12 @@ static void handle_set_identity(const wire_msg_t *msg)
                 g_identity_len = len;
                 g_has_identity = 1u;
 #if APP_MODE == 192
-                g_ofdm_station_number = ofdm_station_from_identity();
+                {
+                    uint32_t seed = m0_crc32_key(g_identity,
+                                                 (uint16_t)g_identity_len) ^
+                                    (uint32_t)g_clock_ticks ^ 0x9e3779b9ul;
+                    m0_adapt_set_identity(&g_ofdm_adapt, seed, g_uptime_ms);
+                }
 #endif
                 result = IDENTITY_ACCEPTED;
             }
@@ -1711,6 +1830,21 @@ static void handle_send(const wire_msg_t *msg)
         g_txq[slot].tag = tag;
         g_txq[slot].protocol = protocol;
         g_txq[slot].from = from;
+#if APP_MODE == 192
+        if (from.key != 0ul) {
+            uint8_t ki;
+            uint8_t known = 0u;
+            for (ki = 0u; ki < g_ofdm_own_key_count; ki++) {
+                if (g_ofdm_own_keys[ki] == from.key) {
+                    known = 1u;
+                    break;
+                }
+            }
+            if (!known && g_ofdm_own_key_count < OFDM_OWN_KEYS_MAX) {
+                g_ofdm_own_keys[g_ofdm_own_key_count++] = from.key;
+            }
+        }
+#endif
         g_queue_order++;
         if (g_queue_order == 0ul || g_queue_order == 0xFFFFFFFFul) {
             g_queue_order = 1ul;
@@ -1835,11 +1969,22 @@ static void handle_snapshot(const wire_msg_t *msg)
     put16(g_event_payload, &p, msg->seq);
     put8(g_event_payload, &p, g_addr_count);
     for (i = 0u; i < g_addr_count; i++) {
+        uint16_t fmt = APP_FORMAT_ID;
+        uint32_t rate = APP_RATE_BPS;
+        uint8_t know = KNOWLEDGE_CONFIGURED;
+        uint8_t f = flags;
+#if APP_MODE == 192
+        ofdm_link_state_values(i, &f, &fmt, &rate, &know);
+#endif
         p = (uint16_t)(p + addr_encode_idx(g_event_payload + p, i));
-        put8(g_event_payload, &p, flags);
-        put16(g_event_payload, &p, APP_FORMAT_ID);
-        put32(g_event_payload, &p, APP_RATE_BPS);
-        put8(g_event_payload, &p, KNOWLEDGE_CONFIGURED);
+        put8(g_event_payload, &p, f);
+        if ((f & 0x02u) != 0u) {
+            put16(g_event_payload, &p, fmt);
+        }
+        if ((f & 0x04u) != 0u) {
+            put32(g_event_payload, &p, rate);
+        }
+        put8(g_event_payload, &p, know);
         put32(g_event_payload, &p, 0ul);
         put16(g_event_payload, &p, APP_MAX_DATAGRAM);
         put16(g_event_payload, &p, APP_MAX_DATAGRAM);
@@ -2306,24 +2451,27 @@ static void service_ofdm_tx(void)
     }
 }
 
-static uint8_t ofdm_station_from_identity(void)
-{
-    uint32_t k;
-
-    if (!g_has_identity || g_identity_len == 0u) {
-        return 1u;
-    }
-    k = m0_crc32_key(g_identity, (uint16_t)g_identity_len);
-    return (uint8_t)((k % 63ul) + 1ul);
-}
-
 static uint32_t ofdm_wire_rate_bps(uint8_t format)
 {
     return (m0_format_constellation_bits(format) == 2u) ? 2545ul : 1273ul;
 }
 
+static uint8_t ofdm_own_key_exists(uint32_t key)
+{
+    uint8_t i;
+    if (key == 0ul) {
+        return 0u;
+    }
+    for (i = 0u; i < g_ofdm_own_key_count; i++) {
+        if (g_ofdm_own_keys[i] == key) {
+            return 1u;
+        }
+    }
+    return 0u;
+}
+
 static void ofdm_queue_report(uint8_t dest, uint8_t recommended,
-                              uint8_t failed, uint8_t wanted)
+                              uint8_t failed, uint8_t wanted, uint8_t query)
 {
     uint8_t i;
     uint8_t free_idx = 0xFFu;
@@ -2332,12 +2480,16 @@ static void ofdm_queue_report(uint8_t dest, uint8_t recommended,
         recommended > 198u) {
         return;
     }
+    if (failed != 0u && query == 0u) {
+        pulse_crc_led_second();
+    }
     for (i = 0u; i < 2u; i++) {
         if (g_ofdm_reports[i].pending) {
             if (g_ofdm_reports[i].dest == dest) {
                 g_ofdm_reports[i].recommended = recommended;
                 g_ofdm_reports[i].failed = failed;
                 g_ofdm_reports[i].wanted = wanted;
+                g_ofdm_reports[i].query = query;
                 return;
             }
         } else if (free_idx == 0xFFu) {
@@ -2350,6 +2502,45 @@ static void ofdm_queue_report(uint8_t dest, uint8_t recommended,
         g_ofdm_reports[free_idx].recommended = recommended;
         g_ofdm_reports[free_idx].failed = failed;
         g_ofdm_reports[free_idx].wanted = wanted;
+        g_ofdm_reports[free_idx].query = query;
+    }
+}
+
+static void ofdm_queue_announcement(uint8_t dest, uint32_t from_key)
+{
+    uint8_t i;
+    uint8_t free_idx = 0xFFu;
+
+    if (dest == 0u || dest > 63u || from_key == 0ul) {
+        return;
+    }
+    for (i = 0u; i < 2u; i++) {
+        if (g_ofdm_announce[i].pending) {
+            if (g_ofdm_announce[i].dest == dest) {
+                g_ofdm_announce[i].from_key = from_key;
+                return;
+            }
+        } else if (free_idx == 0xFFu) {
+            free_idx = i;
+        }
+    }
+    if (free_idx != 0xFFu) {
+        g_ofdm_announce[free_idx].pending = 1u;
+        g_ofdm_announce[free_idx].dest = dest;
+        g_ofdm_announce[free_idx].from_key = from_key;
+    }
+}
+
+static void ofdm_queue_ident(uint8_t clash, uint8_t number, uint32_t id)
+{
+    if (g_ofdm_ident.pending && g_ofdm_ident.clash && !clash) {
+        return;
+    }
+    g_ofdm_ident.pending = 1u;
+    g_ofdm_ident.clash = clash;
+    if (clash != 0u) {
+        g_ofdm_ident.clash_number = number;
+        g_ofdm_ident.clash_id = id;
     }
 }
 
@@ -2401,12 +2592,15 @@ static void ofdm_rx_link_callback(void *user, uint8_t sender,
     m0_peer_t *p;
     uint32_t now = g_uptime_ms;
     uint32_t key;
+    uint8_t own;
     uint8_t rec;
 
     (void)capability;
     if (sender == 0u || sender > 63u) {
         return;
     }
+    (void)m0_adapt_heard_header(&g_ofdm_adapt, sender, now);
+    own = m0_adapt_own_station(&g_ofdm_adapt);
     p = m0_adapt_peer(&g_ofdm_adapt, sender, now);
     if (p == NULL) {
         return;
@@ -2414,7 +2608,15 @@ static void ofdm_rx_link_callback(void *user, uint8_t sender,
     key = m0_rx_from_key(rx);
     m0_adapt_bind(p, sender, key, now);
     m0_adapt_heard_decoded(p, rx->format, m0_rx_snr_q8(rx), now);
-    if (destination == g_ofdm_station_number) {
+    if (m0_rx_is_announcement(rx) != 0u) {
+        pulse_pkt_led_double();
+    }
+    if (destination == 0u && m0_rx_has_for(rx) != 0u &&
+        own != 0u && sender != own &&
+        ofdm_own_key_exists(m0_rx_for_key(rx))) {
+        ofdm_queue_announcement(sender, m0_rx_for_key(rx));
+    }
+    if (own != 0u && destination == own) {
         if ((flags & 0x20u) != 0u && recommended_format != 0u) {
             m0_adapt_heard_report(p, recommended_format,
                                   (uint8_t)((flags & 0x10u) ? 1u : 0u), now);
@@ -2422,14 +2624,14 @@ static void ofdm_rx_link_callback(void *user, uint8_t sender,
         if ((flags & 0x80u) != 0u) {
             rec = m0_adapt_report_for(p);
             if (rec != 0u) {
-                ofdm_queue_report(sender, rec, 0u, 0u);
+                ofdm_queue_report(sender, rec, 0u, 0u, 0u);
             }
         }
     }
     if (m0_adapt_report_drop_due(p)) {
         rec = m0_adapt_report_for(p);
         if (rec != 0u) {
-            ofdm_queue_report(sender, rec, 0u, 0u);
+            ofdm_queue_report(sender, rec, 0u, 0u, 0u);
         }
     }
 }
@@ -2442,12 +2644,16 @@ static void ofdm_rx_fail_callback(void *user, uint8_t sender,
     m0_peer_t *p;
     uint32_t now = g_uptime_ms;
     uint32_t key;
+    uint8_t own;
     uint8_t rec;
 
     (void)payload_symbols;
+    pulse_crc_led();
     if (sender == 0u || sender > 63u) {
         return;
     }
+    (void)m0_adapt_heard_header(&g_ofdm_adapt, sender, now);
+    own = m0_adapt_own_station(&g_ofdm_adapt);
     p = m0_adapt_peer(&g_ofdm_adapt, sender, now);
     if (p == NULL) {
         return;
@@ -2457,12 +2663,18 @@ static void ofdm_rx_fail_callback(void *user, uint8_t sender,
         m0_adapt_bind(p, sender, key, now);
     }
     m0_adapt_heard_failed(p, format, m0_rx_snr_q8(rx), now);
-    if (destination != 0u && destination == g_ofdm_station_number) {
+    if (own != 0u && destination != 0u && destination == own) {
         rec = m0_adapt_report_for(p);
         if (rec != 0u) {
-            ofdm_queue_report(sender, rec, 1u, 0u);
+            ofdm_queue_report(sender, rec, 1u, 0u, 0u);
         }
     }
+}
+
+static void ofdm_rx_header_fail_callback(void *user)
+{
+    (void)user;
+    pulse_crc_led();
 }
 
 static void ofdm_rx_report_callback(void *user, uint8_t sender,
@@ -2473,12 +2685,18 @@ static void ofdm_rx_report_callback(void *user, uint8_t sender,
 {
     m0_peer_t *p;
     uint32_t now = g_uptime_ms;
+    uint8_t own;
     uint8_t rec;
 
     (void)user;
     (void)not_held;
-    if (sender == 0u || sender > 63u ||
-        destination != g_ofdm_station_number) {
+    pulse_pkt_led_double();
+    if (sender == 0u || sender > 63u) {
+        return;
+    }
+    (void)m0_adapt_heard_header(&g_ofdm_adapt, sender, now);
+    own = m0_adapt_own_station(&g_ofdm_adapt);
+    if (own == 0u || destination != own) {
         return;
     }
     p = m0_adapt_peer(&g_ofdm_adapt, sender, now);
@@ -2491,7 +2709,48 @@ static void ofdm_rx_report_callback(void *user, uint8_t sender,
         if (rec == 0u) {
             rec = M0_ADAPT_FIRST_FORMAT;
         }
-        ofdm_queue_report(sender, rec, 0u, 0u);
+        ofdm_queue_report(sender, rec, 0u, 0u, 0u);
+    }
+}
+
+static void ofdm_rx_identification_callback(void *user, uint8_t sender,
+                                            const uint8_t *callsign,
+                                            uint8_t callsign_len,
+                                            uint16_t capability,
+                                            uint8_t station_id_valid,
+                                            uint32_t station_id,
+                                            uint8_t clash_valid,
+                                            uint8_t clash_number,
+                                            uint32_t clash_id)
+{
+    m0_peer_t *old_peer;
+    uint32_t old_key = 0ul;
+    uint32_t now = g_uptime_ms;
+    uint8_t i;
+
+    (void)user;
+    (void)callsign;
+    (void)callsign_len;
+    (void)capability;
+    pulse_pkt_led_double();
+    if (sender == 0u || sender > 63u) {
+        return;
+    }
+    old_peer = m0_adapt_find_station(&g_ofdm_adapt, sender, now);
+    if (old_peer != NULL && old_peer->addr_known) {
+        old_key = old_peer->addr_key;
+    }
+    m0_adapt_heard_identification(&g_ofdm_adapt, sender, station_id_valid,
+                                  station_id, clash_valid, clash_number,
+                                  clash_id, now);
+    if (old_key != 0ul &&
+        m0_adapt_find_key(&g_ofdm_adapt, old_key, now) == NULL) {
+        for (i = 0u; i < g_addr_count; i++) {
+            if (g_addrs[i].valid && g_addrs[i].key == old_key) {
+                g_addrs[i].link_gone = 1u;
+                g_addrs[i].link_sent = 0u;
+            }
+        }
     }
 }
 
@@ -2501,6 +2760,10 @@ static void ofdm_rx_configure(void)
     m0_rx_set_link_callback(&g_ofdm_work.rx, ofdm_rx_link_callback);
     m0_rx_set_report_callback(&g_ofdm_work.rx, ofdm_rx_report_callback);
     m0_rx_set_fail_callback(&g_ofdm_work.rx, ofdm_rx_fail_callback);
+    m0_rx_set_header_fail_callback(&g_ofdm_work.rx,
+                                   ofdm_rx_header_fail_callback);
+    m0_rx_set_identification_callback(&g_ofdm_work.rx,
+                                      ofdm_rx_identification_callback);
 }
 
 static void ofdm_tx_begin_symbols(uint16_t total_symbols)
@@ -2523,6 +2786,25 @@ static void ofdm_tx_begin_symbols(uint16_t total_symbols)
     g_ofdm_tx_underruns = 0ul;
 }
 
+static void ofdm_start_internal_common(uint16_t format, uint32_t rate,
+                                       uint8_t kind)
+{
+    g_tx_count = ms_to_samples(g_tx_keyup_ms);
+    g_tx_tail_samples = ms_to_samples(g_tx_tail_ms);
+    g_tx_audio_start_tick = 0ul;
+    g_tx_audio_end_tick = 0ul;
+    g_tx_active.active = 1u;
+    g_tx_active.priority = 1u;
+    g_tx_active.addr_idx = ADDR_IDX_EVERYONE;
+    g_tx_active.tag = 0ul;
+    g_tx_active.burst = 0ul;
+    g_tx_active.internal_report = kind;
+    g_tx_active.format = format;
+    g_tx_active.rate_bps = rate;
+    PIN_PTT_LAT = 1;
+    g_tx_state = TX_DELAY;
+}
+
 static uint8_t ofdm_start_report_tx(void)
 {
     uint8_t i;
@@ -2535,31 +2817,254 @@ static uint8_t ofdm_start_report_tx(void)
         req = g_ofdm_reports[i];
         g_ofdm_reports[i].pending = 0u;
         if (m0_tx_prepare_report(&g_ofdm_work.tx.tx,
-                                 g_ofdm_station_number, req.dest,
-                                 req.recommended, req.failed, req.wanted,
-                                 0u) != 0) {
+                                 m0_adapt_own_station(&g_ofdm_adapt),
+                                 req.dest, req.recommended, req.failed,
+                                 req.wanted, 0u) != 0) {
             continue;
         }
         ofdm_tx_begin_symbols((uint16_t)(M0_OFDM_LEAD_SYMBOLS +
                                          M0_OFDM_TRAINING_SYMBOLS +
                                          M0_OFDM_HEADER_SYMBOLS));
-        g_tx_count = ms_to_samples(g_tx_keyup_ms);
-        g_tx_tail_samples = ms_to_samples(g_tx_tail_ms);
-        g_tx_audio_start_tick = 0ul;
-        g_tx_audio_end_tick = 0ul;
-        g_tx_active.active = 1u;
-        g_tx_active.priority = 1u;
-        g_tx_active.addr_idx = ADDR_IDX_EVERYONE;
-        g_tx_active.tag = 0ul;
-        g_tx_active.burst = 0ul;
-        g_tx_active.internal_report = 1u;
-        g_tx_active.format = req.recommended;
-        g_tx_active.rate_bps = ofdm_wire_rate_bps(req.recommended);
-        PIN_PTT_LAT = 1;
-        g_tx_state = TX_DELAY;
+        if (req.query != 0u) {
+            m0_peer_t *p = m0_adapt_peer(&g_ofdm_adapt, req.dest,
+                                         g_uptime_ms);
+            if (p != NULL) {
+                m0_adapt_query_sent(&g_ofdm_adapt, p, g_uptime_ms);
+            }
+        }
+        ofdm_start_internal_common(req.recommended,
+                                   ofdm_wire_rate_bps(req.recommended), 1u);
         return 1u;
     }
     return 0u;
+}
+
+static uint8_t ofdm_start_ident_tx(void)
+{
+    uint8_t burst_number;
+    uint8_t clash_valid = 0u;
+    uint8_t clash_number = 0u;
+    uint32_t clash_id = 0ul;
+    uint32_t now = g_uptime_ms;
+    uint8_t own;
+
+    if (!g_ofdm_ident.pending || !g_has_identity ||
+        g_identity_len < 1u || g_identity_len > 16u) {
+        if (g_ofdm_ident.pending && !g_has_identity) {
+            g_ofdm_ident.pending = 0u;
+        }
+        return 0u;
+    }
+    own = m0_adapt_own_station(&g_ofdm_adapt);
+    if (own == 0u) {
+        return 0u;
+    }
+    if (g_ofdm_ident.clash != 0u) {
+        if (m0_adapt_clash_pending(&g_ofdm_adapt, now, &clash_number,
+                                   &clash_id) != 0u) {
+            clash_valid = 1u;
+        } else if (!m0_adapt_ident_due(&g_ofdm_adapt, now)) {
+            g_ofdm_ident.pending = 0u;
+            return 0u;
+        }
+    }
+    burst_number = (uint8_t)((g_burst_counter + 1ul) & 15ul);
+    if (m0_tx_prepare_identification(&g_ofdm_work.tx.tx, own,
+                                     burst_number, g_identity,
+                                     g_identity_len, 0u, 1u,
+                                     m0_adapt_own_id(&g_ofdm_adapt),
+                                     clash_valid, clash_number,
+                                     clash_id) != 0) {
+        g_ofdm_ident.pending = 0u;
+        return 0u;
+    }
+    g_burst_counter++;
+    g_ofdm_ident.pending = 0u;
+    if (clash_valid != 0u) {
+        m0_adapt_clash_sent(&g_ofdm_adapt, now);
+    } else {
+        m0_adapt_mark_identified(&g_ofdm_adapt, now);
+    }
+    ofdm_tx_begin_symbols((uint16_t)(M0_OFDM_LEAD_SYMBOLS +
+                                     M0_OFDM_TRAINING_SYMBOLS +
+                                     M0_OFDM_HEADER_SYMBOLS +
+                                     g_ofdm_work.tx.tx.payload_symbols));
+    ofdm_start_internal_common(M0_OFDM_FORMAT, APP_RATE_BPS, 2u);
+    return 1u;
+}
+
+static uint8_t ofdm_start_announce_tx(void)
+{
+    uint8_t i;
+
+    for (i = 0u; i < 2u; i++) {
+        ofdm_announce_req_t req;
+        m0_peer_t *p;
+        m0_prelude_t prelude;
+        uint8_t format = M0_OFDM_FORMAT;
+        uint8_t f;
+        uint8_t prepared = 0u;
+
+        if (!g_ofdm_announce[i].pending) {
+            continue;
+        }
+        req = g_ofdm_announce[i];
+        g_ofdm_announce[i].pending = 0u;
+        memset(&prelude, 0, sizeof(prelude));
+        p = m0_adapt_find_station(&g_ofdm_adapt, req.dest, g_uptime_ms);
+        if (p == NULL) {
+            p = m0_adapt_peer(&g_ofdm_adapt, req.dest, g_uptime_ms);
+        }
+        if (p != NULL && p->station == req.dest) {
+            uint8_t wanted;
+            uint8_t rec;
+            format = m0_adapt_choose(p, g_uptime_ms, &wanted);
+            if (format > g_ofdm_pot_cap) {
+                format = g_ofdm_pot_cap;
+            }
+            rec = m0_adapt_report_for(p);
+            if (rec != 0u) {
+                prelude.has_recommended = 1u;
+                prelude.recommended_format = rec;
+            }
+        }
+        f = format;
+        for (;;) {
+            if (m0_tx_prepare_announcement(&g_ofdm_work.tx.tx, f,
+                                           m0_adapt_own_station(&g_ofdm_adapt),
+                                           req.dest,
+                                           (uint8_t)((g_burst_counter + 1ul) & 15ul),
+                                           req.from_key, &prelude,
+                                           0u) == 0) {
+                prepared = 1u;
+                break;
+            }
+            if (f == M0_OFDM_FORMAT) {
+                break;
+            }
+            f--;
+        }
+        if (!prepared) {
+            continue;
+        }
+        g_burst_counter++;
+        if (p != NULL && p->station == req.dest) {
+            m0_adapt_sent(p, 0u,
+                          (uint16_t)((M0_OFDM_LEAD_SYMBOLS +
+                                      M0_OFDM_TRAINING_SYMBOLS +
+                                      M0_OFDM_HEADER_SYMBOLS +
+                                      g_ofdm_work.tx.tx.payload_symbols) * 44u),
+                          g_uptime_ms);
+        }
+        ofdm_tx_begin_symbols((uint16_t)(M0_OFDM_LEAD_SYMBOLS +
+                                         M0_OFDM_TRAINING_SYMBOLS +
+                                         M0_OFDM_HEADER_SYMBOLS +
+                                         g_ofdm_work.tx.tx.payload_symbols));
+        ofdm_start_internal_common(f, ofdm_wire_rate_bps(f), 3u);
+        return 1u;
+    }
+    return 0u;
+}
+
+static void service_ofdm_pot(void)
+{
+    uint32_t now = g_uptime_ms;
+    uint8_t tx_busy;
+
+    if (g_ofdm_pot_inflight != 0u) {
+        return;
+    }
+    if (g_ofdm_pot_new != 0u) {
+        uint16_t raw = g_ofdm_pot_raw;
+        g_ofdm_pot_new = 0u;
+        g_ofdm_pot_sum += raw;
+        g_ofdm_pot_samples++;
+        g_ofdm_pot_next_ms = now + 20ul;
+        if (g_ofdm_pot_samples >= 8u) {
+            uint32_t avg = g_ofdm_pot_sum / g_ofdm_pot_samples;
+            uint8_t band = (uint8_t)((avg * 7ul) / 4096ul);
+            if (band > 6u) {
+                band = 6u;
+            }
+            g_ofdm_pot_sum = 0ul;
+            g_ofdm_pot_samples = 0u;
+            if (!g_ofdm_pot_valid) {
+                g_ofdm_pot_valid = 1u;
+                g_ofdm_pot_band = band;
+            } else {
+                uint32_t lower = ((uint32_t)g_ofdm_pot_band * 4096ul) / 7ul;
+                uint32_t upper = ((uint32_t)(g_ofdm_pot_band + 1u) * 4096ul) / 7ul;
+                if (band > g_ofdm_pot_band && avg >= upper + 64ul) {
+                    g_ofdm_pot_band++;
+                } else if (band < g_ofdm_pot_band &&
+                           avg + 64ul <= lower) {
+                    g_ofdm_pot_band--;
+                }
+            }
+            g_ofdm_pot_cap = (uint8_t)(M0_ADAPT_FIRST_FORMAT +
+                                       g_ofdm_pot_band);
+        }
+        return;
+    }
+    if (now < g_ofdm_pot_next_ms) {
+        return;
+    }
+    tx_busy = (uint8_t)((g_tx_state != TX_IDLE || g_tx_active.active) ? 1u : 0u);
+    if (tx_busy != 0u ||
+        (g_ofdm_work.rx.state == 0u && g_ofdm_rx_energy < 512u)) {
+        AD1CHS0bits.CH0SA = 1;
+        g_ofdm_pot_inflight = 1u;
+    }
+}
+
+static void service_ofdm_adapt(void)
+{
+    uint32_t now = g_uptime_ms;
+    uint8_t i;
+    uint8_t own = m0_adapt_own_station(&g_ofdm_adapt);
+
+    if (own != 0u) {
+        uint8_t cnum;
+        uint32_t cid;
+        if (!g_ofdm_ident.pending &&
+            m0_adapt_clash_pending(&g_ofdm_adapt, now, &cnum, &cid)) {
+            ofdm_queue_ident(1u, cnum, cid);
+        }
+        for (i = 0u; i < M0_ADAPT_PEERS; i++) {
+            m0_peer_t *p = &g_ofdm_adapt.peer[i];
+            if (!p->used || p->station == 0u) {
+                continue;
+            }
+            if (m0_adapt_query_due(&g_ofdm_adapt, p, now)) {
+                uint8_t rec = m0_adapt_report_for(p);
+                if (rec == 0u) {
+                    rec = M0_ADAPT_FIRST_FORMAT;
+                }
+                ofdm_queue_report(p->station, rec, 0u, 1u, 1u);
+            }
+        }
+    }
+    if (g_session_active && !g_closing) {
+        for (i = 0u; i < g_addr_count; i++) {
+            uint8_t flags;
+            uint16_t fmt;
+            uint32_t rate;
+            uint8_t know;
+            if (!g_addrs[i].valid) {
+                continue;
+            }
+            ofdm_link_state_values(i, &flags, &fmt, &rate, &know);
+            if (!g_addrs[i].link_sent ||
+                g_addrs[i].link_format != fmt ||
+                g_addrs[i].link_rate != rate ||
+                g_addrs[i].link_knowledge != know ||
+                g_addrs[i].link_gone != (uint8_t)((flags & 0x10u) ? 1u : 0u)) {
+                if (!emit_link_state_idx(i)) {
+                    break;
+                }
+            }
+        }
+    }
 }
 
 static void service_ofdm_rx(void)
@@ -2618,6 +3123,20 @@ static void tx_kickoff(void)
     if (ofdm_start_report_tx()) {
         return;
     }
+    if (g_ofdm_ident.pending && ofdm_start_ident_tx()) {
+        return;
+    }
+    if (m0_adapt_ident_due(&g_ofdm_adapt, g_uptime_ms) &&
+        (queue_total_used() > 0u || g_ofdm_announce[0].pending ||
+         g_ofdm_announce[1].pending)) {
+        ofdm_queue_ident(0u, 0u, 0ul);
+        if (ofdm_start_ident_tx()) {
+            return;
+        }
+    }
+    if (ofdm_start_announce_tx()) {
+        return;
+    }
 #endif
     if (queue_total_used() == 0u) {
         return;
@@ -2626,6 +3145,16 @@ static void tx_kickoff(void)
         for (i = 0u; i < MAX_QUEUE; i++) {
             if (g_txq[i].used && g_txq[i].priority == want_priority &&
                 g_txq[i].order < best_order) {
+#if APP_MODE == 192
+                if (g_txq[i].addr_idx != ADDR_IDX_EVERYONE) {
+                    m0_peer_t *qp = m0_adapt_find_key(
+                        &g_ofdm_adapt, g_addrs[g_txq[i].addr_idx].key,
+                        g_uptime_ms);
+                    if (qp != NULL && m0_adapt_query_blocks(qp)) {
+                        continue;
+                    }
+                }
+#endif
                 best_order = g_txq[i].order;
                 slot = i;
             }
@@ -2655,6 +3184,7 @@ static void tx_kickoff(void)
         m0_prelude_t prelude;
         m0_peer_t *peer = NULL;
 
+        uint8_t sender = m0_adapt_own_station(&g_ofdm_adapt);
         memset(&prelude, 0, sizeof(prelude));
         from_key = g_txq[slot].from.key;
         burst_number = (uint8_t)((g_burst_counter + 1ul) & 15ul);
@@ -2669,6 +3199,9 @@ static void tx_kickoff(void)
                 destination = peer->station;
                 format = m0_adapt_choose(peer, g_uptime_ms,
                                          &report_wanted);
+                if (format > g_ofdm_pot_cap) {
+                    format = g_ofdm_pot_cap;
+                }
                 rec = m0_adapt_report_for(peer);
                 prelude.report_wanted = report_wanted;
                 if (rec != 0u) {
@@ -2683,7 +3216,7 @@ static void tx_kickoff(void)
             uint8_t f = format;
             for (;;) {
                 if (m0_tx_prepare_ex(&g_ofdm_work.tx.tx, f,
-                                     g_ofdm_station_number, destination,
+                                     sender, destination,
                                      burst_number, from_key, to_key,
                                      g_txq[slot].protocol, &prelude,
                                      g_txq[slot].data, work_len, 0u) == 0) {
@@ -2698,7 +3231,7 @@ static void tx_kickoff(void)
             }
         } else {
             if (m0_tx_prepare_ex(&g_ofdm_work.tx.tx, format,
-                                 g_ofdm_station_number, destination,
+                                 sender, destination,
                                  burst_number, from_key, to_key,
                                  g_txq[slot].protocol, NULL,
                                  g_txq[slot].data, work_len, 0u) == 0) {
@@ -2710,7 +3243,12 @@ static void tx_kickoff(void)
             return;
         }
         if (peer != NULL && destination != 0u) {
-            m0_adapt_sent(peer);
+            m0_adapt_sent(peer, have_prelude ? report_wanted : 0u,
+                          (uint16_t)((M0_OFDM_LEAD_SYMBOLS +
+                                      M0_OFDM_TRAINING_SYMBOLS +
+                                      M0_OFDM_HEADER_SYMBOLS +
+                                      g_ofdm_work.tx.tx.payload_symbols) * 44u),
+                          g_uptime_ms);
         }
         ofdm_tx_begin_symbols((uint16_t)(M0_OFDM_LEAD_SYMBOLS +
                                          M0_OFDM_TRAINING_SYMBOLS +
@@ -2743,6 +3281,7 @@ static void tx_kickoff(void)
     (void)flen;
     (void)nbits;
     (void)work_len;
+    (void)j;
 #elif APP_IS_GFSK
     flen = 0u;
 #if APP_MODE == 0
@@ -2907,9 +3446,14 @@ static void service_tx_completion(void)
     if (g_tx_active.active &&
         (g_tx_state == TX_TAIL || g_tx_state == TX_IDLE)) {
 #if APP_MODE == 192
-        if (g_tx_active.internal_report) {
+        if (g_tx_active.internal_report != 0u) {
+            uint8_t kind = g_tx_active.internal_report;
             g_tx_active.active = 0u;
             g_own_tail_until = (uint16_t)(g_ms_ticks + OWN_TAIL_MS);
+            if (kind == 1u && !g_ofdm_ident.pending &&
+                m0_adapt_ident_due(&g_ofdm_adapt, g_uptime_ms)) {
+                ofdm_queue_ident(0u, 0u, 0ul);
+            }
             return;
         }
 #endif
@@ -3107,6 +3651,23 @@ static void pulse_crc_led(void)
 {
     g_crc_led_until = (uint16_t)(g_ms_ticks + CRC_LED_MS);
 }
+
+#if APP_MODE == 192
+static void pulse_pkt_led_double(void)
+{
+    uint16_t now = g_ms_ticks;
+    g_pkt_led_until = (uint16_t)(now + PKT_LED_MS);
+    g_pkt_led_second_at = (uint16_t)(now + 2u * PKT_LED_MS);
+    g_pkt_led_second_until = (uint16_t)(now + 3u * PKT_LED_MS);
+}
+
+static void pulse_crc_led_second(void)
+{
+    uint16_t now = g_ms_ticks;
+    g_crc_led_second_at = (uint16_t)(now + 2u * CRC_LED_MS);
+    g_crc_led_second_until = (uint16_t)(now + 3u * CRC_LED_MS);
+}
+#endif
 
 static uint8_t emit_received(const uint8_t *datagram, uint16_t len,
                              uint8_t protocol)
@@ -3316,11 +3877,66 @@ static void service_leds(void)
 {
     uint16_t now = g_ms_ticks;
     uint8_t rx_dcd = rx_busy_now();
+    uint8_t pkt_on = pulse_time_before(now, g_pkt_led_until) ? 1u : 0u;
+    uint8_t crc_on = pulse_time_before(now, g_crc_led_until) ? 1u : 0u;
 
-    PIN_PKT_LAT = pulse_time_before(now, g_pkt_led_until) ? 1 : 0;
-    PIN_CRC_LAT = pulse_time_before(now, g_crc_led_until) ? 1 : 0;
+#if APP_MODE == 192
+    if (g_pkt_led_second_until != 0u) {
+        if (time_after16(now, g_pkt_led_second_at) &&
+            pulse_time_before(now, g_pkt_led_second_until)) {
+            pkt_on = 1u;
+        }
+        if (time_after16(now, g_pkt_led_second_until)) {
+            g_pkt_led_second_at = 0u;
+            g_pkt_led_second_until = 0u;
+        }
+    }
+    if (g_crc_led_second_until != 0u) {
+        if (time_after16(now, g_crc_led_second_at) &&
+            pulse_time_before(now, g_crc_led_second_until)) {
+            crc_on = 1u;
+        }
+        if (time_after16(now, g_crc_led_second_until)) {
+            g_crc_led_second_at = 0u;
+            g_crc_led_second_until = 0u;
+        }
+    }
+    rx_dcd = (uint8_t)(((g_ofdm_work.rx.state != 0u) ||
+                        g_ofdm_rx_energy > 2048u) ? 1u : 0u);
+#endif
+    PIN_PKT_LAT = pkt_on;
+    PIN_CRC_LAT = crc_on;
     PIN_DCD_LAT = rx_dcd ? 1 : 0;
+#if APP_MODE == 192
+    {
+        uint8_t txq_busy = (uint8_t)((g_tx_active.active ||
+                                      queue_total_used() > 0u ||
+                                      g_ofdm_ident.pending ||
+                                      g_ofdm_reports[0].pending ||
+                                      g_ofdm_reports[1].pending ||
+                                      g_ofdm_announce[0].pending ||
+                                      g_ofdm_announce[1].pending) ? 1u : 0u);
+        uint8_t hold = (uint8_t)((g_ofdm_ident.pending ||
+                                  g_ofdm_reports[0].pending ||
+                                  g_ofdm_reports[1].pending ||
+                                  g_ofdm_announce[0].pending ||
+                                  g_ofdm_announce[1].pending) ? 1u : 0u);
+        uint8_t i;
+        for (i = 0u; i < M0_ADAPT_PEERS; i++) {
+            if (g_ofdm_adapt.peer[i].used &&
+                m0_adapt_query_blocks(&g_ofdm_adapt.peer[i])) {
+                hold = 1u;
+            }
+        }
+        if (txq_busy && hold) {
+            PIN_TXQ_LAT = (uint8_t)((now / 250u) & 1u);
+        } else {
+            PIN_TXQ_LAT = txq_busy;
+        }
+    }
+#else
     PIN_TXQ_LAT = (g_tx_active.active || queue_total_used() > 0u) ? 1 : 0;
+#endif
 }
 
 /* ------------------------------------------------------------------ */
@@ -3370,9 +3986,25 @@ void app_init(void)
     g_ofdm_adc_sum = 0;
     g_ofdm_rx_energy = 0u;
     memset(g_ofdm_adc_hist, 0, sizeof(g_ofdm_adc_hist));
-    g_ofdm_station_number = 1u;
     m0_adapt_init(&g_ofdm_adapt);
     memset(g_ofdm_reports, 0, sizeof(g_ofdm_reports));
+    memset(g_ofdm_announce, 0, sizeof(g_ofdm_announce));
+    memset(&g_ofdm_ident, 0, sizeof(g_ofdm_ident));
+    memset(g_ofdm_own_keys, 0, sizeof(g_ofdm_own_keys));
+    g_ofdm_own_key_count = 0u;
+    g_ofdm_pot_inflight = 0u;
+    g_ofdm_pot_new = 0u;
+    g_ofdm_pot_raw = 0u;
+    g_ofdm_pot_sum = 0ul;
+    g_ofdm_pot_samples = 0u;
+    g_ofdm_pot_next_ms = 0ul;
+    g_ofdm_pot_band = 0u;
+    g_ofdm_pot_valid = 0u;
+    g_ofdm_pot_cap = M0_ADAPT_FASTEST_FORMAT;
+    g_pkt_led_second_at = 0u;
+    g_pkt_led_second_until = 0u;
+    g_crc_led_second_at = 0u;
+    g_crc_led_second_until = 0u;
     ofdm_rx_configure();
     g_ofdm_rx_ready = 1u;
     g_ofdm_tx_active = 0u;
@@ -3463,6 +4095,10 @@ void app_service(void)
     service_gfsk_rx();
 #endif
     service_tx_completion();
+#if APP_MODE == 192
+    service_ofdm_adapt();
+    service_ofdm_pot();
+#endif
     tx_kickoff();
     service_rx_frames();
     service_close();
@@ -3762,6 +4398,23 @@ void __attribute__((interrupt, no_auto_psv)) _AD1Interrupt(void)
     uint16_t next;
     int16_t sample;
     IFS0bits.AD1IF = 0;
+#if APP_MODE == 192
+    if (g_ofdm_pot_inflight != 0u) {
+        if (g_ofdm_pot_inflight == 1u) {
+            g_ofdm_pot_inflight = 2u;
+            return;
+        }
+        if (g_ofdm_pot_inflight == 2u) {
+            g_ofdm_pot_raw = ADC1BUF0;
+            g_ofdm_pot_inflight = 3u;
+            AD1CHS0bits.CH0SA = 0u;
+            return;
+        }
+        g_ofdm_pot_inflight = 0u;
+        g_ofdm_pot_new = 1u;
+        return;
+    }
+#endif
     sample = (int16_t)(((int32_t)ADC1BUF0 - 2048) << 4);
 #if APP_MODE == 192
     /* Decimate 57.6 kHz ADC samples to 12 kHz in the ISR so the receiver

@@ -104,6 +104,7 @@
 #define META_OCC_BW_HZ      0x0106u
 #define META_MAX_DATAGRAM   0x0107u
 #define META_NINO_MODE      0x0108u
+#define META_TX_FORMAT_CAP  0x0109u
 #define META_RX_FREQ_OFFSET 0x0200u
 #define META_RX_QUALITY     0x0201u
 #define META_SWITCHES       0x0202u
@@ -135,7 +136,10 @@
 #define DROP_NO_LONGER_FITS 2u
 #define DROP_LINK_CLOSED  3u
 
-#define KNOWLEDGE_CONFIGURED 3u
+#define KNOWLEDGE_FIRST_CONTACT 0u
+#define KNOWLEDGE_OWN_ESTIMATE  1u
+#define KNOWLEDGE_REPORT        2u
+#define KNOWLEDGE_CONFIGURED    3u
 
 typedef struct {
     uint8_t version;

@@ -212,6 +212,7 @@ META_KEY_NAMES = {
     0x0106: "occupied_bw_hz",
     0x0107: "max_datagram",
     0x0108: "mode_number",
+    0x0109: "tx_format_cap",
     0x0200: "rx_freq_offset",
     0x0201: "rx_quality",
     0x0202: "dip_switches",

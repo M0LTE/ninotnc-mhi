@@ -60,11 +60,11 @@ They produce `firmware/build/N9600A-mode0-v0.4.0.hex` (3676 lines),
 in `prebuilt/`. The
 default `MODE` is `mule`; switching modes forces a rebuild through
 `firmware/build/.mode-*`. `MODE=ofdm` builds the experimental v0.6.0
-OFDM image (5803 lines).
+OFDM image (6623 lines).
 
 `make test` runs the AFSK loopback simulation (1047 checks), C wire, C4FSK
 TX/RX (250 checks), IL2P (5336 checks), M0LTE bounded formats 192-198
-OFDM (802 checks), OFDM adaptive selection (71 checks), QPSK TX (168204),
+OFDM (809 checks), OFDM adaptive selection (113 checks), QPSK TX (168204),
 BPSK TX (288685), PSK RX (1662), AFSK modes (152) and GFSK modes (547)
 tests, image/build checks (13 and
 7 tests) and 38 Python host/flasher tests. `make
@@ -118,7 +118,7 @@ Expected:
 - expected number of hex lines accepted (2394 mule, 3676 mode 0, 3554
   modes 1/3, 3681 mode 2, 3682 mode 4, 6425 mode 5, 4448 mode 7, 5659
   mode 8, 6424 mode 9, 5659 mode 10, 6423 mode 11, 4446 mode 12, 4451
-  mode 14, 5803 OFDM)
+  mode 14, 6623 OFDM)
 - `Z` / firmware update successful; the TNC resets and the PKT LED (D4)
   blinks once for about 250 ms.
 
@@ -184,7 +184,8 @@ Expected metadata:
 - C4FSK and AFSK/GFSK modes: `0x0301 tx_preamble_ms` and
   `0x0303 tx_preamble_bits` (no `0x0200 rx_freq_offset`)
 - all images: `0x0300 tx_keyup_ms`, `0x0302 tx_tail_ms`; 19 metadata
-  items on the mule and OFDM image, 21 on C4FSK/AFSK/GFSK modes and 22
+  items on the mule, 20 on the OFDM image (adds `0x0109 tx_format_cap`),
+  21 on C4FSK/AFSK/GFSK modes and 22
   on PSK modes.
 - Protocol byte handling: host datagrams are opaque and `protocol` is
   carried unchanged. In NinoTNC stock modes, protocol 0 (`Ax25Frame`) is
@@ -355,7 +356,8 @@ end to end during the latest bench session.
   CSMA/persistence, digipeating or connected-mode AX.25 (host side) and
   no KISS host API.
 - TX timing key-up/tail/preamble is set through the host protocol; RV2 is
-  not sampled and SW2 is unused. Configuration is volatile across reboot.
+  sampled only by the OFDM image as its maximum TX format ceiling and SW2
+  is unused. Configuration is volatile across reboot.
 - The queue holds four datagrams plus the active burst; eight non-
   `Everyone` addresses are remembered.
 - PSK RX is single-branch, single timing phase, without equaliser,

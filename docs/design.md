@@ -46,7 +46,8 @@ reservation, congestion, cancel, snapshot, close, metadata and bootloader
 entry. KISS is not part of the host API; the KISS codec in
 `firmware/src/modem/kiss.c/.h` is retained only for host tests, and the
 literal idle `C0 0D 37 C0` scanner remains as the bootloader escape.
-The stock TX delay pot RV2 and level switch are not sampled. The mode DIP
+The level switch is not sampled. RV2 is sampled only by the OFDM image as
+its maximum TX format ceiling (0x0109). The mode DIP
 switches are reported in metadata but do not select a mode. SW2 (TEST TX)
 is unused; the canned `HELLO>CQ` frame is built by `ax25_build_hello()`
 in `firmware/src/modem/ax25.c` and used only by host tests and the host
@@ -284,18 +285,40 @@ this station with `report_wanted` or a recommendation drop queue a
 report. Reports and data preludes use the standard M0LTE header/payload
 fields already in `m0_ofdm.c`.
 
-The station number is derived from the host identity CRC-32 modulo 63
-plus one (1 until identity is set); unknown destinations use the
-first-contact to-everyone plus For-item burst at format 192. Internal
-reports bypass the host queue and emit no `TRANSMITTED` event. Host
-datagrams to a known station use a to-one burst with the selected
-format and prelude; `TRANSMITTED` carries the actual chosen format and
-raw wire rate (1273 bit/s BPSK, 2545 bit/s QPSK), while metadata and
-Configured link state still describe first-contact format 192 and the
-host contract keeps `Adaptive=false` because station-number clash
-handling, full per-carrier/path reporting and the MHI adaptive events
-are not implemented. The roadmap plan records the operator LED and
-RV2 maximum-format ceiling proposals.
+On the host identity the station picks a random 6-bit number unseen as a
+sender in the last ten minutes and a nonzero 32-bit station id, and picks
+a new number/id at once on hearing its number used by another station or
+a Clash naming its number and id. Identification bursts carry the
+callsign, capability word and Station id item; a changed id on a known
+number resets that peer, marks its host addresses Gone and schedules a
+delayed Clash identification item (0..10 s) unless cancelled by a heard
+Clash for the same number. Identification bursts are due before a
+host-data or announcement transmission when never sent or after 15
+minutes; a report that ends queues a due identification after it.
+Broadcast bursts whose For key matches a host address the host has sent
+from queue an announcement data burst (no datagrams, From run count 0)
+to the sender station, riding the chosen format and prelude.
+Unknown destinations use the first-contact to-everyone plus For-item
+burst at format 192.
+
+Query state per peer: a data burst with `report_wanted` waits 3 s plus
+twice its airtime for any header from that neighbour, then owes a query
+report header (recommendation or 192, `report_wanted` set), repeated
+after 2, 4, 8, 16, 32 and 60 s with up to 1 s spread until answered or
+given up after the sixth; host datagrams to that station are held while a
+query is owed or outstanding. LinkState is refreshed with the selected
+per-address format/raw rate and knowledge (FirstContact, OwnEstimate,
+Report or Configured) and Gone on peer reset. Internal reports,
+identifications and announcements bypass the host queue and emit no
+`TRANSMITTED` event. Host datagrams to a known station use a to-one
+burst with the selected format and prelude, clamped to the RV2 maximum
+format ceiling (0x0109); `TRANSMITTED` carries the actual chosen format
+and raw wire rate (1273 bit/s BPSK, 2545 bit/s QPSK), while metadata
+describes adaptive 192-198 and the host contract keeps `Adaptive=false`
+because full per-carrier/path reporting and the MHI adaptive events are
+not implemented. RV2 on AN1 is sampled through short ADC channel
+switches only while transmitting or idle-quiet, with discarded settling
+samples, eight-sample averaging and band hysteresis.
 
 ## Mule: 1200 baud AFSK AX.25 (v0.4.0)
 
@@ -535,13 +558,15 @@ ready `K` is missed. See `docs/bootloader.md`.
 | LED | Pin | Behaviour |
 |---|---|---|
 | D1 TX | PTT net (RB0) | on whenever PTT is keyed |
-| D3 DCD | RB14 | on for receiver carrier detect (AFSK tone energy, PSK DCD, C4FSK/new AFSK/GFSK energy gate) |
-| D4 PKT | RB12 | 80 ms pulse on each valid received frame emitted to the host; 250 ms blink at boot |
-| D5 CRC | RB13 | 120 ms pulse on AFSK FCS failure or PSK/C4FSK/AFSK/GFSK IL2P RS/CRC/format failure |
-| D6 TX QUEUE | RB7 | on while a frame is active or queued |
+| D3 DCD | RB14 | on for receiver carrier detect; in OFDM on for locked search state or in-band energy above the busy floor |
+| D4 PKT | RB12 | 80 ms pulse on each valid received frame emitted to the host (OFDM: double pulse for decoded report, identification or announcement); 250 ms blink at boot |
+| D5 CRC | RB13 | 120 ms pulse on AFSK FCS failure or PSK/C4FSK/AFSK/GFSK IL2P RS/CRC/format failure; in OFDM header/payload decode failure, with a second pulse after a failure report is queued |
+| D6 TX QUEUE | RB7 | on while a frame is active or queued; OFDM blinks at 2 Hz while a report/query/announcement is held |
 
 SW1 MODE is read only for metadata `0x0202`; SW2 TEST TX is unused; the
-TX delay pot RV2 and level switch are not sampled.
+level switch is not sampled. RV2 is sampled only in the OFDM image as the
+maximum TX format ceiling (seven bands 192..198, averaged and
+hysteretic; reported at `0x0109`).
 
 ## Timing and watchdog
 

@@ -169,6 +169,42 @@ int m0_ofdm_encode_report(uint8_t sender, uint8_t destination,
                           int16_t *out_samples, uint32_t capacity_samples,
                           uint32_t *out_samples_count);
 
+/* Identification burst (kind 2, destination 0, first-contact format 192):
+ * callsign, capability word, optional Station id item (tag 1) and optional
+ * Clash item (tag 2). */
+int m0_tx_prepare_identification(m0_tx_t *tx, uint8_t sender,
+                                 uint8_t burst_number,
+                                 const uint8_t *callsign,
+                                 uint8_t callsign_len, uint16_t capability,
+                                 uint8_t has_station_id,
+                                 uint32_t station_id, uint8_t clash_valid,
+                                 uint8_t clash_number, uint32_t clash_id);
+int m0_ofdm_encode_identification(uint8_t sender, uint8_t burst_number,
+                                  const uint8_t *callsign,
+                                  uint8_t callsign_len,
+                                  uint16_t capability,
+                                  uint8_t has_station_id,
+                                  uint32_t station_id,
+                                  uint8_t clash_valid,
+                                  uint8_t clash_number, uint32_t clash_id,
+                                  int16_t *out_samples,
+                                  uint32_t capacity_samples,
+                                  uint32_t *out_samples_count);
+
+/* Announcement burst: to-one data burst with prelude and a From item of
+ * count 0 (no datagrams), carrying the requested own address key. */
+int m0_tx_prepare_announcement(m0_tx_t *tx, uint8_t format, uint8_t sender,
+                               uint8_t destination, uint8_t burst_number,
+                               uint32_t from_key,
+                               const m0_prelude_t *prelude,
+                               uint8_t payload_symbols);
+int m0_ofdm_encode_announcement(uint8_t format, uint8_t sender,
+                                uint8_t destination, uint8_t burst_number,
+                                uint32_t from_key,
+                                const m0_prelude_t *prelude,
+                                int16_t *out_samples, uint32_t capacity_samples,
+                                uint32_t *out_samples_count);
+
 
 /* Streaming receiver for formats 192..198 data bursts within the bounded
  * Z=16 symbol limits, plus report headers. */
@@ -192,10 +228,16 @@ typedef void (*m0_rx_link_cb_t)(void *user, uint8_t sender,
 typedef void (*m0_rx_identification_cb_t)(void *user, uint8_t sender,
                                           const uint8_t *callsign,
                                           uint8_t callsign_len,
-                                          uint16_t capability);
+                                          uint16_t capability,
+                                          uint8_t station_id_valid,
+                                          uint32_t station_id,
+                                          uint8_t clash_valid,
+                                          uint8_t clash_number,
+                                          uint32_t clash_id);
 typedef void (*m0_rx_fail_cb_t)(void *user, uint8_t sender,
                                 uint8_t destination, uint8_t format,
                                 uint8_t payload_symbols);
+typedef void (*m0_rx_header_fail_cb_t)(void *user);
 
 typedef struct {
     int16_t ring[M0_OFDM_RX_RING_SAMPLES];
@@ -228,8 +270,12 @@ typedef struct {
     m0_rx_link_cb_t link_callback;
     m0_rx_identification_cb_t identification_callback;
     m0_rx_fail_cb_t fail_callback;
+    m0_rx_header_fail_cb_t header_fail_callback;
     void *user;
     uint32_t from_key;
+    uint32_t for_key;
+    uint8_t has_for;
+    uint8_t is_announcement;
     uint16_t ring_pos;
     uint16_t filled;
     uint16_t collect_base;
@@ -268,8 +314,13 @@ void m0_rx_set_link_callback(m0_rx_t *rx, m0_rx_link_cb_t callback);
 void m0_rx_set_identification_callback(m0_rx_t *rx,
                                        m0_rx_identification_cb_t callback);
 void m0_rx_set_fail_callback(m0_rx_t *rx, m0_rx_fail_cb_t callback);
+void m0_rx_set_header_fail_callback(m0_rx_t *rx,
+                                    m0_rx_header_fail_cb_t callback);
 void m0_rx_push_sample(m0_rx_t *rx, int16_t sample);
 uint32_t m0_rx_from_key(const m0_rx_t *rx);
+uint32_t m0_rx_for_key(const m0_rx_t *rx);
+uint8_t m0_rx_has_for(const m0_rx_t *rx);
+uint8_t m0_rx_is_announcement(const m0_rx_t *rx);
 
 /* Accessors for host tests. */
 uint8_t m0_tx_codeword_bit(const m0_tx_t *tx, uint16_t pos);

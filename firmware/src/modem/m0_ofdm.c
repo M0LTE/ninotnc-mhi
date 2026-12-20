@@ -605,13 +605,29 @@ static int m0_build_payload(uint8_t destination, uint32_t from_key,
     return 0;
 }
 
-int m0_tx_prepare_ex(m0_tx_t *tx, uint8_t format, uint8_t sender,
-                     uint8_t destination, uint8_t burst_number,
-                     uint32_t from_key, uint32_t to_key, uint8_t protocol,
-                     const m0_prelude_t *prelude, const uint8_t *datagram,
-                     uint16_t datagram_len, uint8_t payload_symbols)
+static uint8_t m0_pick_symbols(uint8_t format, uint16_t need)
 {
-    uint8_t payload[M0_OFDM_PAYLOAD_BYTES];
+    uint8_t maxsym = m0_format_max_symbols(format);
+    uint8_t sym;
+
+    for (sym = M0_OFDM_MIN_PAYLOAD_SYMBOLS; sym <= maxsym;
+         sym = (uint8_t)(sym + 4u)) {
+        uint16_t ib;
+        if (m0_format_entry(format, sym, &ib, NULL, NULL, NULL) != 0) {
+            break;
+        }
+        if ((uint16_t)((ib - 32u) / 8u) >= need) {
+            return sym;
+        }
+    }
+    return 0u;
+}
+
+static int m0_encode_block(m0_tx_t *tx, uint8_t kind, uint8_t format,
+                           uint8_t sender, uint8_t destination,
+                           uint8_t burst_number, const uint8_t *payload,
+                           uint8_t payload_symbols)
+{
     uint32_t scrambler;
     uint32_t crc;
     uint16_t info_bits = 0u;
@@ -619,49 +635,20 @@ int m0_tx_prepare_ex(m0_tx_t *tx, uint8_t format, uint8_t sender,
     uint8_t rows = 0u;
     uint8_t bits_per_carrier = 0u;
     uint8_t per[M0_PAYLOAD_KB];
-    uint16_t need;
     uint16_t data_bits;
     uint16_t info_i;
     uint8_t capacity;
     uint16_t p;
 
-    if (tx == NULL || sender > 63u || destination > 63u ||
-        burst_number > 15u || datagram_len == 0u || datagram == NULL ||
-        !m0_format_supported(format)) {
-        return -1;
-    }
-    need = m0_payload_need(destination, to_key, datagram_len, prelude);
-    if (payload_symbols == 0u) {
-        uint8_t maxsym = m0_format_max_symbols(format);
-        uint8_t sym;
-        for (sym = M0_OFDM_MIN_PAYLOAD_SYMBOLS; sym <= maxsym; sym = (uint8_t)(sym + 4u)) {
-            uint16_t ib;
-            if (m0_format_entry(format, sym, &ib, NULL, NULL, NULL) != 0) {
-                break;
-            }
-            if ((uint16_t)((ib - 32u) / 8u) >= need) {
-                payload_symbols = sym;
-                break;
-            }
-        }
-        if (payload_symbols == 0u) {
-            return -1;
-        }
-    }
     if (m0_format_entry(format, payload_symbols, &info_bits, &coded_bits,
                         &rows, &bits_per_carrier) != 0) {
         return -1;
     }
     capacity = (uint8_t)((info_bits - 32u) / 8u);
-    if (m0_build_payload(destination, from_key, to_key, protocol, prelude,
-                         datagram, datagram_len, capacity, payload) != 0) {
-        return -1;
-    }
-
     tx->payload_symbols = payload_symbols;
     tx->format = format;
     tx->constellation_bits = bits_per_carrier;
-    tx->kind = 0u;
+    tx->kind = kind;
     tx->info_bits = info_bits;
     tx->coded_bits = coded_bits;
     tx->rows = rows;
@@ -680,8 +667,12 @@ int m0_tx_prepare_ex(m0_tx_t *tx, uint8_t format, uint8_t sender,
             continue; /* shortened */
         }
         if (info_i < data_bits) {
-            uint8_t bit = (uint8_t)((payload[info_i >> 3] >>
-                                     (7u - (info_i & 7u))) & 1u);
+            uint8_t byte_index = (uint8_t)(info_i >> 3);
+            uint8_t bit = 0u;
+            if (byte_index < capacity) {
+                bit = (uint8_t)((payload[byte_index] >>
+                                 (7u - (info_i & 7u))) & 1u);
+            }
             bit = (uint8_t)(bit ^ (uint8_t)m0_scrambler_next(&scrambler));
             tx->cw[p] = bit;
             crc = m0_crc_step(crc, bit);
@@ -692,10 +683,173 @@ int m0_tx_prepare_ex(m0_tx_t *tx, uint8_t format, uint8_t sender,
         info_i++;
     }
     m0_ldpc_encode_payload(tx, rows);
-    m0_build_header(tx, 0u, format, sender, destination, burst_number,
+    m0_build_header(tx, kind, format, sender, destination, burst_number,
                     payload_symbols);
     m0_build_perm(tx->perm, info_bits, coded_bits);
     return 0;
+}
+
+int m0_tx_prepare_ex(m0_tx_t *tx, uint8_t format, uint8_t sender,
+                     uint8_t destination, uint8_t burst_number,
+                     uint32_t from_key, uint32_t to_key, uint8_t protocol,
+                     const m0_prelude_t *prelude, const uint8_t *datagram,
+                     uint16_t datagram_len, uint8_t payload_symbols)
+{
+    uint8_t payload[M0_OFDM_PAYLOAD_BYTES];
+    uint16_t info_bits = 0u;
+    uint16_t need;
+    uint8_t capacity;
+    uint16_t p;
+
+    if (tx == NULL || sender > 63u || destination > 63u ||
+        burst_number > 15u || datagram_len == 0u || datagram == NULL ||
+        !m0_format_supported(format)) {
+        return -1;
+    }
+    need = m0_payload_need(destination, to_key, datagram_len, prelude);
+    if (payload_symbols == 0u) {
+        payload_symbols = m0_pick_symbols(format, need);
+        if (payload_symbols == 0u) {
+            return -1;
+        }
+    }
+    if (m0_format_entry(format, payload_symbols, &info_bits, NULL,
+                        NULL, NULL) != 0) {
+        return -1;
+    }
+    capacity = (uint8_t)((info_bits - 32u) / 8u);
+    if (m0_build_payload(destination, from_key, to_key, protocol, prelude,
+                         datagram, datagram_len, capacity, payload) != 0) {
+        return -1;
+    }
+    for (p = need; p < capacity; p++) {
+        payload[p] = 0u;
+    }
+    return m0_encode_block(tx, 0u, format, sender, destination,
+                           burst_number, payload, payload_symbols);
+}
+
+int m0_tx_prepare_identification(m0_tx_t *tx, uint8_t sender,
+                                 uint8_t burst_number,
+                                 const uint8_t *callsign,
+                                 uint8_t callsign_len, uint16_t capability,
+                                 uint8_t has_station_id,
+                                 uint32_t station_id, uint8_t clash_valid,
+                                 uint8_t clash_number, uint32_t clash_id)
+{
+    uint8_t payload[M0_OFDM_PAYLOAD_BYTES];
+    uint16_t need;
+    uint16_t p = 0u;
+    uint8_t symbols;
+
+    if (tx == NULL || sender > 63u || burst_number > 15u ||
+        callsign == NULL || callsign_len < 1u || callsign_len > 16u ||
+        (clash_valid != 0u && (clash_number < 1u || clash_number > 63u))) {
+        return -1;
+    }
+    need = (uint16_t)(1u + callsign_len + 2u);
+    if (has_station_id != 0u) {
+        need = (uint16_t)(need + 6u);
+    }
+    if (clash_valid != 0u) {
+        need = (uint16_t)(need + 7u);
+    }
+    if (need > M0_OFDM_PAYLOAD_BYTES) {
+        return -1;
+    }
+    symbols = m0_pick_symbols(M0_OFDM_FORMAT, need);
+    if (symbols == 0u) {
+        return -1;
+    }
+    memset(payload, 0, sizeof(payload));
+    payload[p++] = callsign_len;
+    memcpy(&payload[p], callsign, callsign_len);
+    p = (uint16_t)(p + callsign_len);
+    payload[p++] = (uint8_t)(capability >> 8);
+    payload[p++] = (uint8_t)capability;
+    if (has_station_id != 0u) {
+        payload[p++] = 1u;
+        payload[p++] = 4u;
+        payload[p++] = (uint8_t)(station_id >> 24);
+        payload[p++] = (uint8_t)(station_id >> 16);
+        payload[p++] = (uint8_t)(station_id >> 8);
+        payload[p++] = (uint8_t)station_id;
+    }
+    if (clash_valid != 0u) {
+        payload[p++] = 2u;
+        payload[p++] = 5u;
+        payload[p++] = clash_number;
+        payload[p++] = (uint8_t)(clash_id >> 24);
+        payload[p++] = (uint8_t)(clash_id >> 16);
+        payload[p++] = (uint8_t)(clash_id >> 8);
+        payload[p++] = (uint8_t)clash_id;
+    }
+    return m0_encode_block(tx, 2u, M0_OFDM_FORMAT, sender, 0u,
+                           burst_number, payload, symbols);
+}
+
+int m0_tx_prepare_announcement(m0_tx_t *tx, uint8_t format, uint8_t sender,
+                               uint8_t destination, uint8_t burst_number,
+                               uint32_t from_key,
+                               const m0_prelude_t *prelude,
+                               uint8_t payload_symbols)
+{
+    uint8_t payload[M0_OFDM_PAYLOAD_BYTES];
+    uint8_t flags = 0x08u;
+    uint8_t recommended = 0u;
+    uint16_t capability = 0u;
+    uint16_t need;
+    uint16_t p = 0u;
+
+    if (tx == NULL || !m0_format_supported(format) || sender > 63u ||
+        destination == 0u || destination > 63u || burst_number > 15u) {
+        return -1;
+    }
+    if (prelude != NULL) {
+        if (prelude->report_wanted != 0u) {
+            flags |= 0x80u;
+        }
+        if (prelude->has_recommended != 0u) {
+            flags |= 0x20u;
+            recommended = prelude->recommended_format;
+        }
+        if (prelude->has_capability != 0u) {
+            flags |= 0x40u;
+            capability = prelude->capability;
+        }
+        if (prelude->failed != 0u) {
+            flags |= 0x10u;
+        }
+    }
+    need = (uint16_t)(2u + (((flags & 0x40u) != 0u) ? 2u : 0u) +
+                      1u + 8u);
+    if (need > M0_OFDM_PAYLOAD_BYTES) {
+        return -1;
+    }
+    if (payload_symbols == 0u) {
+        payload_symbols = m0_pick_symbols(format, need);
+        if (payload_symbols == 0u) {
+            return -1;
+        }
+    }
+    memset(payload, 0, sizeof(payload));
+    payload[p++] = flags;
+    payload[p++] = recommended;
+    if ((flags & 0x40u) != 0u) {
+        payload[p++] = (uint8_t)(capability >> 8);
+        payload[p++] = (uint8_t)capability;
+    }
+    payload[p++] = 8u; /* extension block length */
+    payload[p++] = 1u; /* From */
+    payload[p++] = 6u;
+    payload[p++] = (uint8_t)(from_key >> 24);
+    payload[p++] = (uint8_t)(from_key >> 16);
+    payload[p++] = (uint8_t)(from_key >> 8);
+    payload[p++] = (uint8_t)from_key;
+    payload[p++] = 0u; /* protocol */
+    payload[p++] = 0u; /* count 0: announcement */
+    return m0_encode_block(tx, 0u, format, sender, destination,
+                           burst_number, payload, payload_symbols);
 }
 
 int m0_tx_prepare_format(m0_tx_t *tx, uint8_t format, uint8_t sender,
@@ -948,6 +1102,55 @@ int m0_ofdm_encode_report(uint8_t sender, uint8_t destination,
                               out_samples_count);
 }
 
+int m0_ofdm_encode_identification(uint8_t sender, uint8_t burst_number,
+                                  const uint8_t *callsign,
+                                  uint8_t callsign_len,
+                                  uint16_t capability,
+                                  uint8_t has_station_id,
+                                  uint32_t station_id,
+                                  uint8_t clash_valid,
+                                  uint8_t clash_number, uint32_t clash_id,
+                                  int16_t *out_samples,
+                                  uint32_t capacity_samples,
+                                  uint32_t *out_samples_count)
+{
+    m0_tx_t tx;
+
+    if (out_samples == NULL || out_samples_count == NULL) {
+        return -1;
+    }
+    if (m0_tx_prepare_identification(&tx, sender, burst_number, callsign,
+                                     callsign_len, capability,
+                                     has_station_id, station_id,
+                                     clash_valid, clash_number,
+                                     clash_id) != 0) {
+        return -1;
+    }
+    return m0_encode_prepared(&tx, out_samples, capacity_samples,
+                              out_samples_count);
+}
+
+int m0_ofdm_encode_announcement(uint8_t format, uint8_t sender,
+                                uint8_t destination, uint8_t burst_number,
+                                uint32_t from_key,
+                                const m0_prelude_t *prelude,
+                                int16_t *out_samples, uint32_t capacity_samples,
+                                uint32_t *out_samples_count)
+{
+    m0_tx_t tx;
+
+    if (out_samples == NULL || out_samples_count == NULL) {
+        return -1;
+    }
+    if (m0_tx_prepare_announcement(&tx, format, sender, destination,
+                                   burst_number, from_key, prelude,
+                                   0u) != 0) {
+        return -1;
+    }
+    return m0_encode_prepared(&tx, out_samples, capacity_samples,
+                              out_samples_count);
+}
+
 
 /* ------------------------------------------------------------------ */
 /* Fixed format 192 receiver                                           */
@@ -1023,6 +1226,9 @@ static void m0_rx_reset(m0_rx_t *rx)
     rx->best_score = 0;
     rx->snr_q8 = 0u;
     rx->from_key = 0ul;
+    rx->for_key = 0ul;
+    rx->has_for = 0u;
+    rx->is_announcement = 0u;
     rx->symbol_index = 0u;
 }
 
@@ -1902,14 +2108,47 @@ static int m0_deliver_payload(m0_rx_t *rx)
     if (rx->kind == 2u) {
         uint8_t clen = payload[0];
         uint16_t capability;
+        uint16_t ipos;
+        uint8_t id_valid = 0u;
+        uint32_t station_id = 0ul;
+        uint8_t clash_valid = 0u;
+        uint8_t clash_number = 0u;
+        uint32_t clash_id = 0ul;
         if (clen < 1u || clen > 16u || (uint16_t)3u + clen > capacity) {
             return 0;
         }
         capability = (uint16_t)(((uint16_t)payload[1u + clen] << 8) |
                                 payload[2u + clen]);
+        ipos = (uint16_t)(3u + clen);
+        while ((uint16_t)(ipos + 2u) <= capacity) {
+            uint8_t tag = payload[ipos];
+            uint8_t ilen = payload[ipos + 1u];
+            if (tag == 0u || (uint32_t)ipos + 2u + ilen > capacity) {
+                break;
+            }
+            if (tag == 1u && ilen == 4u && id_valid == 0u) {
+                id_valid = 1u;
+                station_id = ((uint32_t)payload[ipos + 2u] << 24) |
+                             ((uint32_t)payload[ipos + 3u] << 16) |
+                             ((uint32_t)payload[ipos + 4u] << 8) |
+                             (uint32_t)payload[ipos + 5u];
+            } else if (tag == 2u && ilen == 5u && clash_valid == 0u &&
+                       payload[ipos + 2u] >= 1u &&
+                       payload[ipos + 2u] <= 63u) {
+                clash_valid = 1u;
+                clash_number = payload[ipos + 2u];
+                clash_id = ((uint32_t)payload[ipos + 3u] << 24) |
+                           ((uint32_t)payload[ipos + 4u] << 16) |
+                           ((uint32_t)payload[ipos + 5u] << 8) |
+                           (uint32_t)payload[ipos + 6u];
+            }
+            ipos = (uint16_t)(ipos + 2u + ilen);
+        }
         if (rx->identification_callback != NULL) {
             rx->identification_callback(rx->user, rx->sender,
-                                        &payload[1], clen, capability);
+                                        &payload[1], clen, capability,
+                                        id_valid, station_id, clash_valid,
+                                        clash_number, clash_id);
         }
         return 1;
     }
@@ -1992,7 +2231,7 @@ static int m0_deliver_payload(m0_rx_t *rx)
         dg_count++;
         p = (uint16_t)(p + 2u + dl);
     }
-    if (dg_count == 0u) {
+    if (dg_count == 0u && rx->destination == 0u) {
         return 0;
     }
     run_count = (uint16_t)(from_len / 6u);
@@ -2006,6 +2245,9 @@ static int m0_deliver_payload(m0_rx_t *rx)
                    ((uint32_t)from_runs[1] << 16) |
                    ((uint32_t)from_runs[2] << 8) |
                    (uint32_t)from_runs[3];
+    rx->for_key = for_key;
+    rx->has_for = has_for;
+    rx->is_announcement = (uint8_t)((dg_count == 0u) ? 1u : 0u);
     if (rx->link_callback != NULL) {
         if (rx->destination == 0u) {
             rx->link_callback(rx->user, rx->sender, rx->destination, 0u,
@@ -2062,6 +2304,9 @@ static void m0_rx_process_locked_symbol(m0_rx_t *rx)
                                  (int16_t *)rx->ring);
             hstatus = m0_parse_header(rx);
             if (hstatus == 0u) {
+                if (rx->header_fail_callback != NULL) {
+                    rx->header_fail_callback(rx->user);
+                }
                 m0_rx_reset(rx);
                 return;
             }
@@ -2219,9 +2464,32 @@ void m0_rx_set_fail_callback(m0_rx_t *rx, m0_rx_fail_cb_t callback)
     }
 }
 
+void m0_rx_set_header_fail_callback(m0_rx_t *rx,
+                                    m0_rx_header_fail_cb_t callback)
+{
+    if (rx != NULL) {
+        rx->header_fail_callback = callback;
+    }
+}
+
 uint32_t m0_rx_from_key(const m0_rx_t *rx)
 {
     return (rx == NULL) ? 0ul : rx->from_key;
+}
+
+uint32_t m0_rx_for_key(const m0_rx_t *rx)
+{
+    return (rx == NULL) ? 0ul : rx->for_key;
+}
+
+uint8_t m0_rx_has_for(const m0_rx_t *rx)
+{
+    return (rx == NULL) ? 0u : rx->has_for;
+}
+
+uint8_t m0_rx_is_announcement(const m0_rx_t *rx)
+{
+    return (rx == NULL) ? 0u : rx->is_announcement;
 }
 
 void m0_rx_push_sample(m0_rx_t *rx, int16_t sample)

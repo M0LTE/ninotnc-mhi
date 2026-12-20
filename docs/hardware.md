@@ -39,7 +39,7 @@ stock v3.44 firmware's peripheral setup and PPS writes.
 |---|---|---|---|
 | 1 | /MCLR | MCLR | reset, 47 k pull-up R11, ICSP J4-1 |
 | 2 | RA0 / AN0 | U1D output | RX audio ADC input |
-| 3 | RA1 / AN1 | RV2 wiper | TX delay pot, not sampled (TX timing is configured through the host protocol) |
+| 3 | RA1 / AN1 | RV2 wiper | TX delay pot; sampled only in the OFDM image while idle-quiet or transmitting, as a maximum TX format ceiling (192..198); other images do not sample it |
 | 4 | RB0 | PTT | output high keys Q1 and lights D1 TX LED |
 | 5 | RB1 | MODE2 | DIP switch input, pull-down on |
 | 6 | RB2 / PGEC1 | MODE1 | DIP switch input (also ICSP) |

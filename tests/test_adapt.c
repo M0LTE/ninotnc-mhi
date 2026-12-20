@@ -198,10 +198,10 @@ static void test_sender_rules(void)
     m0_adapt_heard_report(p, 198u, 0u, 1000ul);
     fmt = m0_adapt_choose(p, 1000ul, &wanted);
     CHECK(fmt == 198u && wanted == 0u, "silence fresh");
-    m0_adapt_sent(p);
+    m0_adapt_sent(p, 0u, 0u, 1000ul);
     fmt = m0_adapt_choose(p, 1000ul, &wanted);
     CHECK(fmt == 198u && wanted == 0u, "one unanswered");
-    m0_adapt_sent(p);
+    m0_adapt_sent(p, 0u, 0u, 1000ul);
     fmt = m0_adapt_choose(p, 1000ul, &wanted);
     CHECK(fmt == 198u && wanted == 1u, "two unanswered asks");
     m0_adapt_no_answer(p);
@@ -233,12 +233,150 @@ static void test_sender_rules(void)
     CHECK(p->tx_unanswered == 0u, "no-recommendation heard");
 }
 
+static void test_station_numbers(void)
+{
+    m0_adapt_t a;
+    m0_peer_t *p;
+    uint8_t i;
+    uint8_t s;
+    uint8_t cnum = 0u;
+    uint32_t cid = 0ul;
+    uint8_t first;
+    uint32_t first_id;
+
+    m0_adapt_init(&a);
+    CHECK(m0_adapt_own_station(&a) == 0u && m0_adapt_own_id(&a) == 0ul,
+          "no identity");
+    CHECK(m0_adapt_ident_due(&a, 1000ul) == 0u, "no ident without id");
+    for (i = 1u; i <= 63u; i++) {
+        if (i != 42u) {
+            m0_adapt_note_station(&a, i, 1000ul);
+        }
+    }
+    m0_adapt_set_identity(&a, 0x12345678ul, 1000ul);
+    CHECK(m0_adapt_own_station(&a) == 42u, "unseen station %u",
+          (unsigned)m0_adapt_own_station(&a));
+    CHECK(m0_adapt_own_id(&a) != 0ul, "own id nonzero");
+    first = m0_adapt_own_station(&a);
+    first_id = m0_adapt_own_id(&a);
+    m0_adapt_set_identity(&a, 0x87654321ul, 2000ul);
+    CHECK(m0_adapt_own_station(&a) == first &&
+          m0_adapt_own_id(&a) == first_id, "identity set once");
+    CHECK(m0_adapt_ident_due(&a, 1000ul) == 1u, "first ident due");
+    m0_adapt_mark_identified(&a, 5000ul);
+    CHECK(m0_adapt_ident_due(&a, 5000ul + M0_ADAPT_IDENT_MS - 1u) == 0u,
+          "ident fresh");
+    CHECK(m0_adapt_ident_due(&a, 5000ul + M0_ADAPT_IDENT_MS) == 1u,
+          "ident aged");
+
+    /* Direct own-number header moves the station at once. */
+    s = m0_adapt_own_station(&a);
+    first_id = m0_adapt_own_id(&a);
+    CHECK(m0_adapt_heard_header(&a, s, 6000ul) == 1u, "own header clash");
+    CHECK(m0_adapt_own_station(&a) != s && m0_adapt_own_id(&a) != first_id &&
+          m0_adapt_ident_due(&a, 6000ul) == 1u, "moved on own header");
+
+    /* All 63 heard picks the least recently heard. */
+    m0_adapt_init(&a);
+    for (i = 1u; i <= 63u; i++) {
+        m0_adapt_note_station(&a, i,
+                              (i == 9u) ? 1000ul : 400000ul);
+    }
+    m0_adapt_set_identity(&a, 1ul, 500000ul);
+    CHECK(m0_adapt_own_station(&a) == 9u, "oldest heard station %u",
+          (unsigned)m0_adapt_own_station(&a));
+
+    /* Changed id resets the peer, owes a delayed Clash, and a received
+     * Clash cancels it and can move us when it names our number and id. */
+    m0_adapt_init(&a);
+    m0_adapt_set_identity(&a, 0x13579bdful, 1000ul);
+    p = m0_adapt_peer(&a, 5u, 1000ul);
+    m0_adapt_bind(p, 5u, 0x11112222ul, 1000ul);
+    m0_adapt_heard_identification(&a, 5u, 1u, 0xaaaa0001ul, 0u, 0u, 0ul,
+                                  1000ul);
+    CHECK(m0_adapt_find_station(&a, 5u, 1100ul) != NULL, "peer exists");
+    m0_adapt_heard_identification(&a, 5u, 1u, 0xaaaa0002ul, 0u, 0u, 0ul,
+                                  2000ul);
+    CHECK(m0_adapt_find_station(&a, 5u, 2100ul) == NULL,
+          "peer reset on id change");
+    CHECK(m0_adapt_clash_pending(&a, 2000ul, &cnum, &cid) == 0u,
+          "clash waits random delay");
+    CHECK(m0_adapt_clash_pending(&a, 12001ul, &cnum, &cid) == 1u &&
+          cnum == 5u && cid == 0xaaaa0002ul, "clash due %u/%08lx",
+          (unsigned)cnum, (unsigned long)cid);
+    m0_adapt_heard_identification(&a, 6u, 1u, 0xbbbb0001ul, 1u, 5u,
+                                  0xaaaa0002ul, 13000ul);
+    CHECK(m0_adapt_clash_pending(&a, 14000ul, &cnum, &cid) == 0u,
+          "heard clash cancels owed");
+    CHECK(a.station_id_seen[5] == 0ul, "clash clears id record");
+    s = m0_adapt_own_station(&a);
+    m0_adapt_heard_identification(&a, 6u, 1u, 0xbbbb0001ul, 1u, s,
+                                  m0_adapt_own_id(&a), 15000ul);
+    CHECK(m0_adapt_own_station(&a) != s, "clash naming us moves station");
+}
+
+static void test_query_rules(void)
+{
+    m0_adapt_t a;
+    m0_peer_t *p;
+    uint8_t i;
+
+    m0_adapt_init(&a);
+    p = m0_adapt_peer(&a, 4u, 1000ul);
+    m0_adapt_heard_report(p, 198u, 0u, 1000ul);
+    m0_adapt_sent(p, 1u, 1000u, 2000ul);
+    CHECK(p->tx_query_state == 1u, "awaiting report");
+    CHECK(m0_adapt_query_due(&a, p, 6999ul) == 0u, "not due yet");
+    CHECK(m0_adapt_query_due(&a, p, 7000ul) == 1u &&
+          p->tx_query_state == 2u, "query owed");
+    CHECK(m0_adapt_query_blocks(p) == 1u, "query blocks data");
+    m0_adapt_query_sent(&a, p, 7000ul);
+    CHECK(p->tx_query_state == 3u && p->tx_query_count == 1u,
+          "query sent state %u count %u",
+          (unsigned)p->tx_query_state, (unsigned)p->tx_query_count);
+    CHECK(m0_adapt_query_due(&a, p, 8500ul) == 0u, "query wait running");
+    CHECK(m0_adapt_query_due(&a, p, 11000ul) == 1u, "second query owed");
+    m0_adapt_heard_report(p, 198u, 0u, 12000ul);
+    CHECK(p->tx_query_state == 0u && p->tx_query_count == 0u &&
+          m0_adapt_query_blocks(p) == 0u, "report clears query");
+
+    m0_adapt_heard_decoded(p, 198u, 3000u, 13000ul);
+    m0_adapt_sent(p, 1u, 1000u, 14000ul);
+    CHECK(p->tx_query_state == 1u, "awaiting again");
+    m0_adapt_heard_decoded(p, 198u, 3000u, 15000ul);
+    CHECK(p->tx_query_state == 0u, "header clears await");
+
+    /* Six unanswered queries then give up and unblock traffic. */
+    m0_adapt_init(&a);
+    p = m0_adapt_peer(&a, 8u, 1000ul);
+    m0_adapt_heard_report(p, 198u, 0u, 1000ul);
+    m0_adapt_sent(p, 1u, 1000u, 2000ul);
+    CHECK(m0_adapt_query_due(&a, p, 7000ul) == 1u, "first owed");
+    for (i = 1u; i < M0_ADAPT_QUERY_MAX; i++) {
+        uint32_t now = 7000ul + (uint32_t)i * 70000ul;
+        m0_adapt_query_sent(&a, p, now);
+        CHECK(p->tx_query_count == i, "query count %u",
+              (unsigned)p->tx_query_count);
+        CHECK(m0_adapt_query_due(&a, p, now + 65000ul) == 1u,
+              "query reowed");
+    }
+    m0_adapt_query_sent(&a, p, 800000ul);
+    CHECK(p->tx_query_count == M0_ADAPT_QUERY_MAX, "capped count");
+    CHECK(m0_adapt_query_due(&a, p, 850000ul) == 0u &&
+          p->tx_query_state == 3u, "sixth query still waiting");
+    CHECK(m0_adapt_query_due(&a, p, 800000ul + 65000ul) == 0u &&
+          p->tx_query_state == 0u && m0_adapt_query_blocks(p) == 0u,
+          "query given up state %u", (unsigned)p->tx_query_state);
+}
+
 int main(void)
 {
     test_format_helpers();
     test_peer_table();
+    test_station_numbers();
     test_receiver_rules();
     test_sender_rules();
+    test_query_rules();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }
