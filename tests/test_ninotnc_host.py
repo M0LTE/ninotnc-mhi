@@ -691,6 +691,10 @@ def decode_wire_frame(chunk: bytes) -> host.Message:
 
 class FramingTests(unittest.TestCase):
     def test_matches_mhi_conformance_vectors(self) -> None:
+        self.assertEqual(
+            host.encode_frame(host.MSG_HELLO, host.encode_hello("pdn-qso")),
+            bytes.fromhex("0003010101010101021006010180020701010b0770646e2d71736fd95900"),
+        )
         vectors = (
             (host.MSG_PING, "78563412", 0, 0, "0003010401010101020407785634126ad700"),
             (host.MSG_ACK, "", 0, 65535, "000301030103ffff010103424600"),
