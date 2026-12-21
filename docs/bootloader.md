@@ -39,8 +39,7 @@ convention.
 |---|---|---|
 | `0x000000..0x000003` | `0x00000..0x00007` | reset: `GOTO 0x000200` |
 | `0x000004..0x0001ff` | `0x00008..0x003ff` | interrupt vector table (T3, AD1, U1RX, U1TX populated) |
-| `0x000200..0x00a5c7` | `0x00400..0x14b8f` | application region: v0.4.0 mode 5 reaches about `0x00a5c8` (hex `0x14b8f`), mode 11 `0x00a5b4` (hex `0x14b67`), mode 9 `0x00a5be` (hex `0x14b7b`); modes 1/3 reach `0x0052f9` (hex `0x00a5f3`, next free PC `0x0052fa`); modes 8/10 reach about `0x008dd4` (hex `0x11ba7`) and `0x008dd8` (hex `0x11baf`); the v0.4.0 mule ends at `0x002f70` (hex `0x05ee0`) and the v0.6.0 OFDM image ends at `0x007c51` (hex `0x00f8a3`) |
-| after application end to `0x0293ff` | not in image | unused application flash, left as-is |
+| `0x000200..0x0293ff` | `0x00400..0x527ff` | 256GP application region. The actual end depends on the mode and build. |
 | `0x029400..0x02afeb` | `0x52800..0x55fd7` | stock bootloader |
 | `0x02afec..0x02afef` | `0x55fd8..0x55fdf` | erased gap (stock hex omits these bytes; written as `0xff`) |
 | `0x02aff0..0x02affb` | `0x55fe0..0x55ff7` | stock config words: FICD, FPOR, FWDT, FOSC, FOSCSEL, FGS |
@@ -88,8 +87,8 @@ The 512GP equivalent is at extended address `0x000a`, offset `0x8800`:
 :108800002f08b000889fbe008a9fbe008c9fbe00cc
 ```
 
-`build_image.py` emits canonical Intel HEX with 16-byte records aligned to
-16-byte boundaries, lowercase hex digits and lowercase checksums, so these
+`build_image.py` emits canonical Intel HEX with records of at most 16 bytes
+that stay within a 64 KiB address window, lowercase hex digits and lowercase checksums, so these
 exact lines appear naturally. The selected target's line is asserted
 during the build and checked by `tools/verify_image.py` and
 `tests/test_image.py`. An uppercase hex writer would break the stock
@@ -103,9 +102,18 @@ into an image.
 
 A browser flasher using Web Serial is published at
 <https://m0lte.github.io/ninotnc-mhi/>. It uses the stock-compatible
-legacy entry sequence described below, can flash any NinoTNC 256GP Intel
-HEX image, and includes the upstream v3.44 stock image for restore. The
-source is in `web/`.
+legacy entry sequence described below. The bundled stock v3.44 restore
+image is for 256GP only. For 512GP restore, choose a local stock v4.44
+file. Hardware validation of 512GP remains pending.
+
+Both this flasher and the Python CLI check record lengths, checksums,
+address ranges, conflicting writes, reset vector presence and chip
+fingerprints before bootloader entry. For the v3.44 and v4.44 signatures
+they also check bootloader placement and reject a missing or erased
+application entry. These structural checks cannot establish that a local image works.
+Use a trusted image for the correct target. The Pages and release builds
+also run `tools/verify_image.py` to check the pinned bootloader bytes,
+configuration and interrupt vectors of the generated images.
 
 ## Entering the bootloader from this firmware
 

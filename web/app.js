@@ -1,6 +1,5 @@
 import {
   WebSerialChannel,
-  FlashError,
   parseHexText,
   flashParsedImage,
 } from "./flasher.js";
@@ -83,8 +82,8 @@ const IMAGES = {
   },
   ofdm: {
     url: "firmware/N9600A-ofdm-v0.6.1.hex",
-    name: "NinoTNC OFDM-FM format 192, MHI v0.6.1",
-    note: "M0LTE.OfdmFm-compatible fixed format 192 host TX, bounded 192-198 codec with report/prelude/identification support; experimental.",
+    name: "NinoTNC 256GP OFDM-FM, MHI v0.6.1",
+    note: "256GP experimental OFDM-FM. First contact uses format 192, then adapts across formats 192–198.",
   },
   ofdm512: {
     url: "firmware/N9600A-512-ofdm-v0.7.2.hex",
@@ -113,9 +112,7 @@ const els = {
 let channel = null;
 let busy = false;
 let selectedImage = null;
-let selectedImageKey = null;
-let localFileText = null;
-let localFileName = "";
+let loadGeneration = 0;
 
 function log(message) {
   const stamp = new Date().toLocaleTimeString([], { hour12: false });
@@ -137,7 +134,7 @@ function setProgress(done, total) {
 
 function updateButtons() {
   const connected = channel !== null;
-  els.connectBtn.disabled = busy || connected;
+  els.connectBtn.disabled = !navigator.serial || busy || connected;
   els.disconnectBtn.disabled = busy || !connected;
   els.flashBtn.disabled = busy || !connected || selectedImage === null;
   els.imageSelect.disabled = busy;
@@ -156,7 +153,7 @@ async function sha256Hex(text) {
 
 async function loadImage(key) {
   selectedImage = null;
-  selectedImageKey = key;
+  const generation = ++loadGeneration;
   els.imageInfo.className = "image-info";
   els.imageInfo.textContent = "Loading image...";
   updateButtons();
@@ -164,12 +161,13 @@ async function loadImage(key) {
     let text;
     let filename;
     if (key === "file") {
-      if (!localFileText) {
+      const file = els.fileInput.files?.[0];
+      if (!file) {
         els.imageInfo.textContent = "Choose a local .hex file.";
         return;
       }
-      text = localFileText;
-      filename = localFileName;
+      filename = file.name;
+      text = await file.text();
     } else {
       const spec = IMAGES[key];
       const response = await fetch(spec.url, { cache: "no-store" });
@@ -177,12 +175,14 @@ async function loadImage(key) {
       text = await response.text();
       filename = spec.url.split("/").pop();
     }
+    if (generation !== loadGeneration) return;
     const parsed = parseHexText(text);
     if (parsed.target === "unknown") {
       throw new Error("unknown hex target: no stock flashtnc chip fingerprint found");
     }
     const hash = await sha256Hex(text);
-    selectedImage = { key, filename, parsed, text };
+    if (generation !== loadGeneration) return;
+    selectedImage = { filename, parsed };
     els.imageInfo.innerHTML =
       `<strong>${escapeHtml(filename)}</strong>\n` +
       `Target: ${parsed.target}\n` +
@@ -191,6 +191,7 @@ async function loadImage(key) {
       (IMAGES[key]?.note ? escapeHtml(IMAGES[key].note) : "Local Intel HEX image.");
     updateButtons();
   } catch (error) {
+    if (generation !== loadGeneration) return;
     selectedImage = null;
     els.imageInfo.className = "image-info error";
     els.imageInfo.textContent = error.message;
@@ -205,7 +206,9 @@ function escapeHtml(text) {
 }
 
 async function connect() {
-  if (!navigator.serial) return;
+  if (!navigator.serial || busy || channel) return;
+  busy = true;
+  updateButtons();
   try {
     const port = await navigator.serial.requestPort();
     const ch = new WebSerialChannel(port);
@@ -220,8 +223,10 @@ async function connect() {
   } catch (error) {
     log(`Connect failed: ${error.message}`);
     setStatus(els.portStatus, "Not connected", "bad");
+  } finally {
+    busy = false;
+    updateButtons();
   }
-  updateButtons();
 }
 
 async function disconnect() {
@@ -272,36 +277,11 @@ els.flashBtn.addEventListener("click", flash);
 els.clearLogBtn.addEventListener("click", () => { els.log.textContent = ""; });
 
 els.imageSelect.addEventListener("change", () => {
-  if (els.imageSelect.value === "file") {
-    els.fileInput.hidden = false;
-    if (!localFileText) {
-      els.imageInfo.textContent = "Choose a local .hex file.";
-      selectedImage = null;
-      updateButtons();
-    } else {
-      loadImage("file");
-    }
-  } else {
-    els.fileInput.hidden = true;
-    loadImage(els.imageSelect.value);
-  }
+  els.fileInput.hidden = els.imageSelect.value !== "file";
+  loadImage(els.imageSelect.value);
 });
 
-els.fileInput.addEventListener("change", () => {
-  const file = els.fileInput.files?.[0];
-  if (!file) return;
-  localFileName = file.name;
-  const reader = new FileReader();
-  reader.onload = () => {
-    localFileText = String(reader.result ?? "");
-    loadImage("file");
-  };
-  reader.onerror = () => {
-    els.imageInfo.className = "image-info error";
-    els.imageInfo.textContent = "Could not read the selected file.";
-  };
-  reader.readAsText(file);
-});
+els.fileInput.addEventListener("change", () => loadImage(els.imageSelect.value));
 
 if (!navigator.serial) {
   els.unsupported.hidden = false;

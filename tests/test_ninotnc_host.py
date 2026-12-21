@@ -664,8 +664,15 @@ def make_session(modem_kwargs: dict | None = None,
     return transport, modem, session, ack
 
 
-def sample_hex_lines() -> list[str]:
-    return [
+def sample_hex_lines(target=flash.EP256) -> list[str]:
+    prefix = [":080000000002040000000000f2", ":0404000001020300f2"]
+    if target == flash.EP512:
+        return prefix + [
+            ":02000004000af0",
+            ":108800002f08b000889fbe008a9fbe008c9fbe00cc",
+            flash.EOF_RECORD,
+        ]
+    return prefix + [
         ":020000040005f5",
         ":102800002f08b000889fbe008a9fbe008c9fbe002c",
         ":00000001ff",
@@ -1683,6 +1690,19 @@ class FlasherTests(unittest.TestCase):
         with self.assertRaises(flash.FlashError):
             flash.chip_from_bootloader_version("dd")
 
+    def test_invalid_images_never_enter_bootloader(self) -> None:
+        lines = sample_hex_lines()
+        for bad in (lines[2:], lines[:2] + lines[3:],
+                    lines[:-1] + sample_hex_lines(flash.EP512)[2:],
+                    lines[:1] + [":04040000ffffff00fb"] + lines[2:],
+                    lines[:1] + [":0404000001020300 f2"] + lines[2:],
+                    lines[:1] + [":0404000001020400f1"] + lines[1:]):
+            for enter in (flash.flash_native, flash.flash_legacy):
+                t = FakeTransport()
+                with self.assertRaises(ValueError):
+                    enter(t, bad, flash.EP256)
+                self.assertEqual(t.written(), b"")
+
     def test_load_hex_lines_validation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             good = pathlib.Path(tmp) / "good.hex"
@@ -1782,12 +1802,12 @@ class FlasherTests(unittest.TestCase):
         self.assertIn("ENTER_BOOTLOADER acknowledged", text)
         self.assertIn("bootloader ready", text)
         self.assertIn("target matches hex file", text)
-        self.assertIn("wrote 3 hex lines", text)
+        self.assertIn(f"wrote {len(lines)} hex lines", text)
 
     def test_flash_native_512_end_to_end(self) -> None:
         transport = FakeTransport()
         modem = FakeNativeModem(transport, version="D")
-        lines = sample_hex_lines()
+        lines = sample_hex_lines(flash.EP512)
         logs = []
         count = flash.flash_native(
             transport,
@@ -1883,7 +1903,7 @@ class FlasherTests(unittest.TestCase):
         self.assertIn("flushing serial input", text)
         self.assertIn("sending GETALL flush frames", text)
         self.assertIn("TNC entered bootloader mode", text)
-        self.assertIn("wrote 3 hex lines", text)
+        self.assertIn(f"wrote {len(lines)} hex lines", text)
         writes = transport.written()
         self.assertIn(flash.LEGACY_GETALL, writes)
         self.assertIn(flash.LEGACY_ENTRY, writes)

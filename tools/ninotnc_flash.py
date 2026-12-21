@@ -5,14 +5,13 @@ Usage:
     python3 tools/ninotnc_flash.py <hexfile> <serial-port> [--baud 57600] [--legacy]
 
 Default path (native host protocol):
-    1. Open the serial port at 57600 8N1.
+    1. Validate and classify the HEX file, then open the port at 57600 8N1.
     2. HELLO / HELLO_ACK handshake.
     3. Send ENTER_BOOTLOADER (0x2b), wait for its transport ACK and the
        bootloader's raw 'K'.
     4. Send 'V' and read the one-letter bootloader version (lowercase means
        dsPIC33EP256GP, uppercase means dsPIC33EP512GP).
-    5. Classify the hex file using the seven stock flashtnc fingerprints and
-       check it matches the bootloader.
+    5. Check the target matches the bootloader.
     6. Send Intel HEX lines, the first line character by character with 100 ms
        per character, and check K/Z/F/N/X after each line.
 
@@ -31,8 +30,9 @@ import time
 from typing import Callable, Optional
 
 try:
-    from . import ninotnc_host as host
+    from . import build_image, ninotnc_host as host
 except ImportError:  # running as a script from tools/
+    import build_image
     import ninotnc_host as host
 
 
@@ -68,45 +68,45 @@ class FlashError(Exception):
 
 def classify_hex_text(text: str) -> str:
     """Return the flashtnc target chip name from the hex file text."""
-    for line in text.splitlines():
-        target = FLASHTNC_FINGERPRINTS.get(line.strip())
-        if target is not None:
-            return target
-    return "unknown"
+    return classify_hex_lines(text.splitlines())
 
 
 def classify_hex_lines(lines: list[str]) -> str:
-    for line in lines:
-        target = FLASHTNC_FINGERPRINTS.get(line.strip())
-        if target is not None:
-            return target
-    return "unknown"
+    matches = {FLASHTNC_FINGERPRINTS[line.strip()] for line in lines
+               if line.strip() in FLASHTNC_FINGERPRINTS}
+    if len(matches) > 1:
+        raise ValueError("conflicting chip fingerprints")
+    return next(iter(matches), "unknown")
+
+
+def validate_hex_lines(lines: list[str], expected: str | None = None) -> str:
+    """Validate the actual transfer before sending bootloader commands."""
+    if not lines or any(not line or any(c.isspace() for c in line) for line in lines):
+        raise ValueError("empty or whitespace-containing hex record")
+    mem = build_image.parse_ihex("\n".join(lines))
+    target = classify_hex_lines(lines)
+    if target == "unknown" or (expected is not None and target != expected):
+        raise ValueError("unknown or mismatched hex target")
+    profile = build_image.TARGETS["256gp" if target == EP256 else "512gp"]
+    if any(a >= profile.hex_boot_end for a in mem):
+        raise ValueError("data beyond target program/config space")
+    if any(a not in mem for a in range(8)) or all(mem[i] == 0xFF for i in range(3)):
+        raise ValueError("missing reset vector")
+    if profile.signature_line in lines:
+        signature = bytes.fromhex(profile.signature_line[9:41])
+        if any(mem.get(profile.hex_boot_start + i) != b for i, b in enumerate(signature)):
+            raise ValueError("misplaced bootloader fingerprint")
+        entry = [mem.get(0x400 + i) for i in range(3)]
+        if None in entry or entry == [0xFF] * 3:
+            raise ValueError("missing application entry")
+    return target
 
 
 def load_hex_lines(path: pathlib.Path | str) -> list[str]:
-    """Read a hex file, check ASCII and EOF, and return lines without EOLs."""
-    hex_path = pathlib.Path(path)
-    text = hex_path.read_text(encoding="ascii")
-    lines = [line.rstrip("\r\n") for line in text.splitlines()]
-    lines = [line for line in lines if line != ""]
-    if not lines:
-        raise ValueError("hex file is empty")
-    for lineno, line in enumerate(lines, 1):
-        if not line.startswith(":"):
-            raise ValueError(f"line {lineno}: hex record does not start with ':'")
-        try:
-            raw = bytes.fromhex(line[1:])
-        except ValueError as exc:
-            raise ValueError(f"line {lineno}: not valid hex") from exc
-        if len(raw) < 5 or len(raw) != raw[0] + 5:
-            raise ValueError(f"line {lineno}: bad record length")
-        if sum(raw) & 0xFF:
-            raise ValueError(f"line {lineno}: bad checksum")
-        if line.lower() == EOF_RECORD:
-            if lineno != len(lines):
-                raise ValueError(f"line {lineno}: data after EOF record")
-    if lines[-1].lower() != EOF_RECORD:
-        raise ValueError(f"hex file does not end with {EOF_RECORD} EOF record")
+    """Read and validate a flashable ASCII Intel HEX file."""
+    text = pathlib.Path(path).read_text(encoding="ascii")
+    lines = [line for line in text.splitlines() if line]
+    validate_hex_lines(lines)
     return lines
 
 
@@ -320,6 +320,8 @@ def flash_native(
     log: Callable[[str], None] = print,
 ) -> int:
     """Enter the bootloader through the native protocol and flash lines."""
+    lines = list(lines)
+    validate_hex_lines(lines, target_hex)
     transport = host.coerce_transport(port)
     session = host.HostSession(transport, client_name=client_name)
     ack = session.handshake(timeout=hello_timeout)
@@ -371,6 +373,8 @@ def flash_legacy(
     sleep: Callable[[float], None] = time.sleep,
 ) -> int:
     """Use the stock flashtnc sequence to enter the bootloader and flash."""
+    lines = list(lines)
+    validate_hex_lines(lines, target_hex)
     transport = host.coerce_transport(port)
     channel = RawChannel(transport)
 

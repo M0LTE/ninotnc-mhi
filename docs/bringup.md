@@ -4,11 +4,11 @@ Bench checklist for an N9600A4r2 (dsPIC33EP256GP502 in a 28-pin SPDIP,
 stock bootloader v3.06 or later, ideally v3.44; or a pin-compatible
 dsPIC33EP512GP502 with stock v4.44 bootloader). Current image families
 are the v0.4.0 1200 baud AFSK AX.25 mule, the v0.4.0 C4FSK modes 1 and 3
-(9600 and 19200 bit/s IL2P+CRC), the v0.4.0 PSK modes 5, 8, 9, 10 and 11
+(19200 and 9600 bit/s IL2P+CRC), the v0.4.0 PSK modes 5, 8, 9, 10 and 11
 (QPSK and BPSK IL2P+CRC), the v0.4.0 GFSK modes 0, 2 and 4 (9600/4800
 baud AX.25 or IL2P+CRC), the v0.4.0 AFSK modes 7, 12 and 14 (1200/300
 baud IL2P+CRC or AX.25), the experimental v0.6.1 256GP OFDM-FM image
-(format 192 host TX, bounded 192-198 Z=16 codec), and the
+(first contact at 192, adaptive 192-198 Z=16 codec), and the
 offline-prepared v0.7.2 512GP OFDM-FM image (single-block
 Z=16/32/48/64 codec, adaptive drive; hardware validation pending a 512GP
 board). They keep the stock bootloader and use the
@@ -22,7 +22,7 @@ hardware bench record is in `docs/validation.md`.
 ```sh
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin firmware
 make images XC16_BIN=/opt/microchip/xc16/v2.10/bin   # all images from source
-make test
+make test XC16_BIN=/opt/microchip/xc16/v2.10/bin
 make wav direwolf-test   # optional Dire Wolf check of the AFSK hello WAV
 make qpsk-wav            # 50 ms default PSK mode 5/8/9/10/11 WAV samples
 make c4fsk-wav           # 50 ms default C4FSK mode 3/1 WAV samples
@@ -31,14 +31,14 @@ make gfsk-wav            # 50 ms default GFSK mode 0/2/4 WAV samples
 make c4fsk-rx-decode     # standalone host C4FSK RX decoder
 make afsk-rx-decode      # standalone host AFSK RX decoder
 make gfsk-rx-decode      # standalone host GFSK RX decoder
-make perf-test           # deterministic XC16 sim30 receiver cycle benchmark
-make perf-ofdm           # XC16 sim30 OFDM 512GP Z=32 clean and LDPC timing
+make perf-test XC16_BIN=/opt/microchip/xc16/v2.10/bin   # deterministic XC16 sim30 receiver cycle benchmark
+make perf-ofdm XC16_BIN=/opt/microchip/xc16/v2.10/bin   # XC16 sim30 OFDM 512GP Z=32 clean and LDPC timing
 make qpsk-rx-oracle      # host PSK RX against pdn-soundmodem fixtures
 ```
 
 Outputs:
 
-- `firmware/build/N9600A-native-v0.4.0.hex` (mule, 2394 lines)
+- `firmware/build/N9600A-native-v0.4.0.hex` (mule)
 - `firmware/build/app.elf`, `app.hex`, `app.map` (application only)
 
 Single-mode C4FSK, PSK, GFSK and AFSK images are selected at build time:
@@ -59,34 +59,19 @@ make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode12 firmware
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode14 firmware
 ```
 
-They produce `firmware/build/N9600A-mode0-v0.4.0.hex` (3676 lines),
-`mode1` (3554), `mode2` (3680), `mode3` (3554), `mode4` (3681), `mode5`
-(6425), `mode7` (4447), `mode8` (5658), `mode9` (6423), `mode10` (5659),
-`mode11` (6422), `mode12` (4446) and `mode14` (4451). `make images`
-builds the whole set (including both OFDM images) into `firmware/build/`;
-release workflow runs publish those built images as GitHub release assets
-instead of committing prebuilt binaries. The
-default `MODE` is `mule`; switching modes forces a rebuild through
-`firmware/build/.mode-$(CHIP)-$(MODE)`. `MODE=ofdm` on the default
-`CHIP=256` builds the experimental v0.6.1 OFDM image (7203 lines);
-`CHIP=512 MODE=ofdm` builds the offline-prepared v0.7.2 512GP image
-(8489 lines) using the stock v4.44 bootloader at PC `0x054400`. The
-`CHIP=512` target also builds the other single-mode images with the
-512GP linker and bootloader and `-512` filenames, e.g.
-`firmware/build/N9600A-512-native-v0.4.0.hex`; those 512GP builds are
-not hardware-validated yet.
+Each command builds `firmware/build/N9600A-mode<N>-v0.4.0.hex`.
+The default `MODE=mule` builds the native 1200 baud image. Switching
+targets rebuilds the application. `make images` clears `firmware/build/`
+and builds all 15 images for 256GP plus OFDM for 512GP. The OFDM images
+are `N9600A-ofdm-v0.6.1.hex` and `N9600A-512-ofdm-v0.7.2.hex`. Other
+`CHIP=512` builds also have the `-512` suffix and lack hardware validation.
 
-`make test` runs the AFSK loopback simulation (1047 checks), C wire, C4FSK
-TX/RX (250 checks), IL2P (5336 checks), M0LTE bounded formats 192-198
-OFDM Z=16 (884 checks), extended 512GP OFDM (1419 checks), OFDM adaptive
-selection and drive (176 checks), QPSK TX (168204), BPSK TX (288685), PSK RX
-(1662), AFSK modes (152) and GFSK modes (547) tests, image/build checks
-(16 and 7 tests) and 40 Python host/flasher tests. `make
-qpsk-rx-oracle` needs numpy and defaults to the pdn-soundmodem `samples`
-directory at `/home/tf/work124/pdn-soundmodem/samples`. To use another
-checkout, run
-`python3 tools/qpsk_rx_fixtures.py --decoder firmware/build/qpsk_rx_decode --samples <pdn>/samples`
-directly (the Makefile target does not forward `--samples`).
+`make test` runs the host C and Python suites and checks the selected
+firmware image. Run `node --test web/flasher.test.mjs` for the browser
+flasher. The optional PSK fixture runner needs NumPy and the samples
+from pdn-soundmodem. It looks in `../pdn-soundmodem/samples` by default.
+Use `make qpsk-rx-oracle PDN_SAMPLES=/path/to/pdn-soundmodem/samples`
+for another checkout.
 
 ## 2. Before flashing
 
@@ -142,10 +127,7 @@ Expected:
 - bootloader entered and answers `K` (or a `V` probe fallback if `K` is
   missed)
 - bootloader version `d` (v3.44 256GP) or `D` (v4.44 512GP)
-- expected number of hex lines accepted (2394 mule, 3676 mode 0, 3554
-  modes 1/3, 3680 mode 2, 3681 mode 4, 6425 mode 5, 4447 mode 7, 5658
-  mode 8, 6423 mode 9, 5659 mode 10, 6422 mode 11, 4446 mode 12, 4451
-  mode 14, 7203 256GP OFDM v0.6.1, 8489 512GP OFDM v0.7.2)
+- all lines accepted, matching the count printed when the image loaded
 - `Z` / firmware update successful; the TNC resets and the PKT LED (D4)
   blinks once for about 250 ms.
 
@@ -162,21 +144,26 @@ python3 tools/ninotnc_host.py --port /dev/ttyACM0 info
 python3 tools/ninotnc_host.py --port /dev/ttyACM0 meta
 ```
 
-Expected from `info`:
+The modem name is `N9600A native modem`. Expect protocol version 2,
+640-byte maximum decoded frame, 57604 Hz clock, 5000 ms lease, 400 ms
+ACK timeout and protocol features `0x07` (metadata, management/config
+and profile extensions).
 
-- modem name `N9600A native modem`, firmware `0.4.0` (all images)
-- protocol version 2; maximum frame 640, maximum datagram 512, clock
-  57604 Hz; lease 5000 ms, ACK timeout 400 ms
-- capabilities `0x0000070e`: ExactTransmitted, Cancel, ChannelBusy,
-  Congestion, Occupancy, ExpeditedFirstSlot; all other contract
-  capabilities false
-- protocol features `0x00000007`: metadata, management_config,
-  profile_extensions.
+| Image | Firmware | Maximum datagram | Contract capabilities |
+|---|---|---:|---|
+| Mule and stock-compatible modes | 0.4.0 | 512 | `0x070e` |
+| 256GP OFDM | 0.6.1 | 31 | `0x070f` (adds Adaptive) |
+| 512GP OFDM | 0.7.2 | 175 | `0x170f` (adds Adaptive and Quality) |
+
+OFDM room also depends on the destination and format. Check the
+`LINK_STATE` event before sending near the limit.
 
 Expected metadata:
 
-- firmware name/version, board `N9600A4r2`, MCU `dsPIC33EP256GP502`, Fcy
-  66360000 Hz
+- firmware name/version, board `N9600A4r2`, MCU `dsPIC33EP256GP502` or
+  `dsPIC33EP512GP502`, Fcy 66360000 Hz
+- OFDM reports adaptive formats 192–198 and mode number 0. Its
+  `0x0109` key reports the RV2 ceiling.
 - mode description: mule `1200 AFSK AX.25 (native mule)` / `AFSK Bell
   202` / `AX.25 HDLC` / 1200/1200 / carrier 0 / bandwidth 0 / mode 6;
   mode 1 `19200 C4FSK IL2P+CRC (NinoTNC mode 1)` / `C4FSK 9600 Bd` /
@@ -204,7 +191,7 @@ Expected metadata:
   HDLC` / 300/300 / carrier 1700 / limit 500 / mode 12; mode 14 `300
   AFSK IL2P+CRC (NinoTNC mode 14)` / `AFSK 300 Bd` / `IL2P+CRC` /
   300/300 / carrier 1700 / limit 500 / mode 14
-- max datagram 512, DIP switch nibble as wired, PTT state 0, rising
+- max datagram as above, DIP switch nibble as wired, PTT state 0, rising
   uptime ticks
 - PSK modes only: `0x0200 rx_freq_offset` (i32 centi-Hz; can be nonzero
   on idle noise), `0x0301 tx_preamble_ms` and `0x0303 tx_preamble_bits`
@@ -284,14 +271,14 @@ python3 tools/ninotnc_host.py --port /dev/ttyACM0 config --keyup-ms 10 --preambl
 ```
 
 Values are 0..2550 ms; `tx_preamble_ms` is accepted on all C4FSK, PSK,
-GFSK and AFSK single-mode images (mule returns Unsupported). Settings
+GFSK and AFSK single-mode images (mule and OFDM return Unsupported). Settings
 persist across sessions until reboot, apply from the next burst and
 appear in metadata. Mode-specific preamble formulas and defaults are in
 `docs/design.md` and `docs/ninotnc-profile.md`. Examples:
 mode 9 preamble 100 ms gives `tx_preamble_bits` 60 and hello airtime
 58561 ticks; `tx_keyup_ms` delays `TRANSMITTED` by that lead;
 `tx_tail_ms` keys the transmitter for that long after audio; `CHANNEL_BUSY`
-clears for the longer of `tx_tail_ms` and the fixed 100 ms own-busy tail
+stays asserted for the longer of `tx_tail_ms` and the fixed 100 ms own-busy tail
 after `TRANSMITTED` (20 ms tail gives about a 100 ms busy tail, 250 ms
 gives about 250 ms). Key-up and tail also appear in occupancy `own`. The
 TX bit/stream buffer is fixed at 768 bytes, so very large preamble

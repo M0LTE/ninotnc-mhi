@@ -10,9 +10,9 @@
 <body>
   <main>
     <header>
-      <div class="eyebrow">NinoTNC N9600A4r2 / dsPIC33EP256GP</div>
+      <div class="eyebrow">NinoTNC N9600A4r2 / 256GP and 512GP</div>
       <h1>Web flasher</h1>
-      <p class="lede">Flash NinoTNC MHI firmware over USB serial, or put the board back on stock NinoTNC v3.44. Uses the resident stock bootloader, so the bootloader stays intact.</p>
+      <p class="lede">Flash NinoTNC MHI firmware over USB serial, or restore stock v3.44 on a 256GP board. Uses the resident stock bootloader, so the bootloader stays intact.</p>
     </header>
 
     <div class="notice info">
@@ -45,7 +45,7 @@
         <h2 id="image-heading">Choose firmware</h2>
         <label for="imageSelect">Image</label>
         <select id="imageSelect">
-          <option value="stock">NinoTNC stock firmware v3.44 (restore)</option>
+          <option value="stock">NinoTNC stock v3.44 (256GP restore only)</option>
           <option value="mode0">NinoTNC mode 0, MHI v0.4.0 (9600 GFSK AX.25)</option>
           <option value="mode1">NinoTNC mode 1, MHI v0.4.0 (19200 C4FSK)</option>
           <option value="mode2">NinoTNC mode 2, MHI v0.4.0 (9600 GFSK IL2P+CRC)</option>
@@ -60,8 +60,8 @@
           <option value="mode12">NinoTNC mode 12, MHI v0.4.0 (300 AFSK AX.25)</option>
           <option value="mode14">NinoTNC mode 14, MHI v0.4.0 (300 AFSK IL2P+CRC)</option>
           <option value="mule">NinoTNC AFSK mule, MHI v0.4.0 (1200 AFSK)</option>
-          <option value="ofdm">NinoTNC OFDM-FM format 192 (192-198 codec), MHI v0.6.1</option>
-          <option value="ofdm512">NinoTNC 512GP OFDM-FM, MHI v0.7.2 (offline-prepared)</option>
+          <option value="ofdm">NinoTNC 256GP OFDM-FM (adaptive 192–198), MHI v0.6.1</option>
+          <option value="ofdm512">NinoTNC 512GP OFDM-FM, MHI v0.7.2 (hardware validation pending)</option>
           <option value="file">Local .hex file...</option>
         </select>
         <input id="fileInput" type="file" accept=".hex,text/plain" hidden>
