@@ -136,10 +136,10 @@ The single-mode image families exercise the same board hardware:
 - v0.4.0 AFSK modes 7, 12 and 14: 1200 baud Bell 202 IL2P+CRC (mode 7)
   and 300 baud 1600/1800 Hz AFSK AX.25/IL2P+CRC (modes 12/14) with
   linear-phase band-limited transmit shaping and gain-invariant receive.
-- v0.6.0 OFDM-FM (256GP): first-contact format 192 and bounded adaptive
+- v0.6.1 OFDM-FM (256GP): first-contact format 192 and bounded adaptive
   format selection over formats 192-198 on the same PWM TX and ADC RX
   path.
-- v0.7.1 OFDM-FM (512GP, offline): the same analog path with single-block
+- v0.7.2 OFDM-FM (512GP, offline): the same analog path with single-block
   Z=16/32/48/64 formats 192-198, larger single-block capacity and bounded
   adaptive drive; built and host/simulator tested, not yet run on
   hardware.

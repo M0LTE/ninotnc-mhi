@@ -2399,6 +2399,7 @@ static void m0_demap_payload_symbol(m0_rx_t *rx, uint8_t sym)
     int16_t sin_q = 0;
     int16_t step_cos = 32767;
     int16_t step_sin = 0;
+    int32_t alpha_fb = 0;
 
     if (bits == 0u || rx->payload_symbols == 0u) {
         return;
@@ -2459,6 +2460,7 @@ static void m0_demap_payload_symbol(m0_rx_t *rx, uint8_t sym)
         int32_t angle_step;
         int32_t shift;
 
+        alpha_fb = alpha_q15;
         shift = (-slope_q15 + (slope_q15 < 0 ? 100 : -100)) / 201;
         if (shift < -3) shift = -3;
         else if (shift > 3) shift = 3;
@@ -2523,6 +2525,27 @@ static void m0_demap_payload_symbol(m0_rx_t *rx, uint8_t sym)
               (int32_t)rx->rot_im * (int32_t)sn + 16384l) >> 15;
         ni = ((int32_t)rx->rot_re * (int32_t)sn +
               (int32_t)rx->rot_im * (int32_t)cs + 16384l) >> 15;
+        if (nr > 32767) nr = 32767;
+        if (nr < -32767) nr = -32767;
+        if (ni > 32767) ni = 32767;
+        if (ni < -32767) ni = -32767;
+        rx->rot_re = (int16_t)nr;
+        rx->rot_im = (int16_t)ni;
+    }
+    if (alpha_fb != 0) {
+        int16_t ac;
+        int16_t as;
+        int32_t nr;
+        int32_t ni;
+        /* Feed the common residual phase back into rot so repeated symbols
+         * cannot accumulate towards the +/-90 degree BPSK ambiguity point.
+         * The affine fit below still corrects each symbol's LLRs. */
+        m0_cordic_sincos((int32_t)(-(int64_t)alpha_fb * 20860ll),
+                         &ac, &as);
+        nr = ((int32_t)rx->rot_re * (int32_t)ac -
+              (int32_t)rx->rot_im * (int32_t)as + 16384l) >> 15;
+        ni = ((int32_t)rx->rot_re * (int32_t)as +
+              (int32_t)rx->rot_im * (int32_t)ac + 16384l) >> 15;
         if (nr > 32767) nr = 32767;
         if (nr < -32767) nr = -32767;
         if (ni > 32767) ni = 32767;

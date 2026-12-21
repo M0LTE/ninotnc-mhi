@@ -1,11 +1,11 @@
 # Reduced OFDM-FM subset: implementation plan
 
 Status: research plan, companion to ADR 0006. The host-side codec and
-experimental single-mode firmware image `N9600A-ofdm-v0.6.0.hex`
+experimental single-mode firmware image `N9600A-ofdm-v0.6.1.hex`
 implement the bounded Z=16 subset of M0LTE.OfdmFm standard formats
 192-198 on 256GP (56 carriers, `UpTo1500Hz` opening; formats 192-197
 BPSK, 198 QPSK; per-format symbol caps up to 32/28/24/24/20/16/16). The
-offline-prepared 512GP image `N9600A-512-ofdm-v0.7.1.hex` adds
+offline-prepared 512GP image `N9600A-512-ofdm-v0.7.2.hex` adds
 single-block Z=16/32/48/64 lifting with caps 136/120/104/88/80/72/64 and
 up to 186 payload / 175 datagram bytes; it has not yet been run on
 hardware. First-contact
@@ -22,7 +22,7 @@ report/prelude cases; the image is flashed and MHI TX timing, hardware
 captures, bidirectional USB loopback, adaptive selection, host adaptive
 contract, carrier offsets through about +/-125 Hz,
 identification/Clash, announcement and RV2 metadata checks pass.
-The 512GP v0.7.1 build also emits/parses the capability, Transmit and
+The 512GP v0.7.2 build also emits/parses the capability, Transmit and
 Tune items, keeps 56 per-carrier SNR measurements, drives adaptation and
 MHI RECEIVED quality (`Quality`) from the effective path SNR (lower of
 the aggregate and the per-carrier mean), implements receiver advice,
@@ -259,7 +259,7 @@ Only after fixed-format TX/RX is proven:
 
 ## M0LTE bounded formats 192-198 slice (2026-12-20)
 
-The current `MODE=ofdm` image (`N9600A-ofdm-v0.6.0.hex`) uses the
+The current `MODE=ofdm` image (`N9600A-ofdm-v0.6.1.hex`) uses the
 M0LTE.OfdmFm **standard formats 192-198** bounded to one Z=16 LDPC block;
 format 192 remains the fixed host TX format and the interoperability
 baseline.
@@ -317,7 +317,7 @@ baseline.
   format 192 offsets +5, +6, -6, +/-12, +/-25, +/-50, +/-100 and +/-120
   Hz, plus format 198 and long hello bursts at +/-100 Hz and clock
   drift + large offset combinations, are committed and decode in
-  `tests/test_ofdm.c` (882 checks); a sweep decodes through +/-120 Hz
+  `tests/test_ofdm.c` (884 checks); a sweep decodes through +/-120 Hz
   (failures at +/-129 Hz and beyond). The C encoder's
   12 kHz output resampled to 48 kHz was decoded by the M0LTE.OfdmFm
   reference `BurstFinder`/`HeaderReader`/`PayloadReceiver` for every format
@@ -330,7 +330,7 @@ baseline.
   ring/symbol buffer, 1856-byte codeword LLRs, 7728-byte check message
   array, demod workspace and the 1792-entry permutation) or the TX
   codeword, two 528-sample ISR slots and the TX permutation. Runtime
-  generation removed the large per-format tables: the rebuilt v0.6.0 map
+  generation removed the large per-format tables: the rebuilt v0.6.1 map
   reports 74808 bytes program memory, 25134 bytes static data and 3538
   bytes stack headroom (complex cyclic-prefix search overlays its
   quarter-wave scratch on the mode-local LLR scratch during search;
@@ -344,7 +344,7 @@ baseline.
   format symbol step needs Z=32 lifting: the check-message array doubles
   from 7728 to 15456 bytes before larger LLR and permutation buffers and
   cannot fit the 32 KB RAM and 3538-byte stack headroom, so multi-block
-  and longer bursts stay out of scope on 256GP. The 512GP v0.7.1 build
+  and longer bursts stay out of scope on 256GP. The 512GP v0.7.2 build
   implements the single-block Z=16/32/48/64 extension with caps
   136/120/104/88/80/72/64 and 175-byte maximum datagram; see
   `docs/design.md` and `docs/validation.md`.
@@ -420,7 +420,7 @@ baseline.
 ## Operator controls and indicators
 
 These use the existing N9600A4r2 LEDs and TX delay potentiometer without
-adding hardware. They are implemented in the v0.6.0 OFDM image.
+adding hardware. They are implemented in the v0.6.1 OFDM image.
 
 ### LED scheme
 
@@ -572,7 +572,7 @@ real adaptation:
    variable single-block sizes are implemented for formats 192-198 with
    runtime shortening/permutation and host tests. The 256GP remains
    limited to Z=16 (32/28/24/24/20/16/16 symbols, 31-byte maximum
-   datagram). The offline-prepared 512GP v0.7.1 build uses the 48 KB RAM
+   datagram). The offline-prepared 512GP v0.7.2 build uses the 48 KB RAM
    with small constants in data, OFDM tables in program memory read by
    table-read helpers, and a fixed upper data window for the work union;
    it reaches the single-block Z=16/32/48/64 caps (136/120/104/88/80/72/64
@@ -598,7 +598,7 @@ real adaptation:
    callbacks, learned From-key station binding, internal failure/requested
    reports, random station number/id selection, identification Station id
    and Clash items, delayed Clash handling, id-change peer reset/Gone and
-   For-key address announcements are implemented. The 512GP v0.7.1
+   For-key address announcements are implemented. The 512GP v0.7.2
    build emits and parses capability/Transmit-limit items (band 6
    usable to total drive 9 dB, unknown deviation, other bands unused),
    carries tuning bit 1 in identification, and keeps per-carrier linear
@@ -611,7 +611,7 @@ real adaptation:
 4. **Sender state (bounded done):** the eight-peer table tracks station/
    key, report age/format, silences, unanswered count, receiver
    recommendation/cap/path SNR and query state; LinkState is refreshed
-   with selected and recommended rates and path state. The 512GP v0.7.1
+   with selected and recommended rates and path state. The 512GP v0.7.2
    receiver keeps per-carrier SNR, drives adaptation and MHI RECEIVED
    quality from the effective path SNR, runs the Tune-item drive state
    machine and emits Quality; MHI v2 PathReport/BurstNotDecoded event

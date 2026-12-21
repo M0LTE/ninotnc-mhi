@@ -82,14 +82,14 @@ const IMAGES = {
     note: "1200 baud Bell 202 AFSK AX.25 protocol test image.",
   },
   ofdm: {
-    url: "firmware/N9600A-ofdm-v0.6.0.hex",
-    name: "NinoTNC OFDM-FM format 192, MHI v0.6.0",
+    url: "firmware/N9600A-ofdm-v0.6.1.hex",
+    name: "NinoTNC OFDM-FM format 192, MHI v0.6.1",
     note: "M0LTE.OfdmFm-compatible fixed format 192 host TX, bounded 192-198 codec with report/prelude/identification support; experimental.",
   },
   ofdm512: {
-    url: "firmware/N9600A-512-ofdm-v0.7.1.hex",
-    name: "NinoTNC 512GP OFDM-FM, MHI v0.7.1",
-    note: "512GP board only. Single-block Z=16/Z=32 192-198 codec, max datagram 80; bounded sliced decode and Transmit item; offline-prepared, not hardware-validated.",
+    url: "firmware/N9600A-512-ofdm-v0.7.2.hex",
+    name: "NinoTNC 512GP OFDM-FM, MHI v0.7.2",
+    note: "512GP board only. Single-block Z=16/Z=32/Z=48/Z=64 192-198 codec, max datagram 175; bounded sliced decode, Tune-item adaptive drive and Quality; offline-prepared, not hardware-validated.",
   },
 };
 

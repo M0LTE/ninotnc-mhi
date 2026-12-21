@@ -111,15 +111,6 @@ class ImageTests(unittest.TestCase):
             verify_image.verify(HEX_PATH, self.target.default_boot,
                                 self.target.key), [])
 
-    def test_prebuilt_hex_is_in_sync(self) -> None:
-        prebuilt = ROOT / "prebuilt" / HEX_PATH.name
-        if HEX_PATH.resolve() == prebuilt.resolve():
-            self.skipTest("running against prebuilt file itself")
-        if not prebuilt.exists():
-            self.skipTest("no prebuilt image committed for this filename")
-        self.assertEqual(prebuilt.read_text(), self.text,
-                         "prebuilt hex is stale; run make firmware and copy it")
-
     def test_application_stays_below_bootloader(self) -> None:
         # Check the lowest bootloader record is exactly at the target's
         # bootloader hex address and every application byte stays below it.

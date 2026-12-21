@@ -31,19 +31,27 @@ jobs:
             echo "Tag $tag is not a vMAJOR.MINOR.PATCH version tag" >&2
             exit 1
           fi
+      - name: Setup XC16 v2.10
+        id: xc16
+        uses: usimd/setup-xc-action@v1
+        with:
+          compiler: xc16
+          version: "2.10"
       - name: Test host code, Python tools and web flasher
         run: |
           set -euo pipefail
           make host-test
           make python-test
           node --test web/flasher.test.mjs
-      - name: Verify prebuilt images
+      - name: Build firmware images
+        run: make images XC16_BIN="${{ steps.xc16.outputs.compiler-path }}"
+      - name: Verify built images
         run: |
           set -euo pipefail
           shopt -s nullglob
-          images=(prebuilt/*.hex)
+          images=(firmware/build/N9600A*.hex)
           if [ "${#images[@]}" -eq 0 ]; then
-            echo "No prebuilt hex images found" >&2
+            echo "No firmware hex images found" >&2
             exit 1
           fi
           for image in "${images[@]}"; do
@@ -57,13 +65,14 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release
-          cp prebuilt/*.hex release/
+          cp firmware/build/N9600A*.hex release/
           (cd release && sha256sum *.hex > SHA256SUMS)
           tag="${GITHUB_REF_NAME}"
           gh api -X POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
             -f tag_name="$tag" --jq .body > release/generated-notes.md
           python3 tools/release_notes.py --tag "$tag" \
-            --repository "$GITHUB_REPOSITORY" > release/header.md
+            --repository "$GITHUB_REPOSITORY" \
+            --images-dir firmware/build > release/header.md
           {
             cat release/header.md
             echo

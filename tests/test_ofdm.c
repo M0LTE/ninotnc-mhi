@@ -1759,6 +1759,67 @@ static void test_dc_and_clock_drift(void)
     }
 }
 
+static void test_payload_phase_feedback(void)
+{
+    m0_tx_t tx;
+    rx_capture_t cap;
+    uint8_t dg[20];
+    uint32_t i;
+    uint32_t sym;
+    uint32_t total;
+    uint32_t n;
+    uint32_t rng = 10u;
+    int32_t rc = 32687; /* cos(4 deg) Q15 */
+    int32_t rs = 2286;  /* sin(4 deg) Q15 */
+
+    for (i = 0u; i < sizeof(dg); i++) {
+        dg[i] = (uint8_t)(0x41u + i);
+    }
+    CHECK(m0_tx_prepare_ex(&tx, 192u, 7u, 0u, 3u, 0x8e586cf7ul, 0ul,
+                           0x42u, NULL, dg, 20u, 0u) == 0,
+          "phase feedback prepare");
+    total = 2u + 6u + 3u + tx.payload_symbols;
+    for (sym = 0u; sym < total; sym++) {
+        if (sym < 11u) {
+            m0_tx_render_symbol(&tx, (uint16_t)sym, &burst[sym * 528u]);
+        } else {
+            uint16_t s = (uint16_t)(sym - 11u);
+            uint16_t base = (uint16_t)(s * OFDM_CARRIERS);
+            int16_t gr[OFDM_CARRIERS];
+            int16_t gi[OFDM_CARRIERS];
+            uint16_t c;
+            for (c = 0u; c < OFDM_CARRIERS; c++) {
+                int32_t v = tx.cw[tx.perm[base + c]] ? 32767 : -32767;
+                gr[c] = (int16_t)((v * rc) / 32768l);
+                gi[c] = (int16_t)((v * rs) / 32768l);
+            }
+            ofdm_tx_complex_symbol(gr, gi, &burst[sym * 528u],
+                                   tx.fft_re, tx.fft_im);
+            {
+                int32_t nc = (rc * 32687l - rs * 2286l + 16384l) >> 15;
+                int32_t ns = (rc * 2286l + rs * 32687l + 16384l) >> 15;
+                rc = nc;
+                rs = ns;
+            }
+        }
+    }
+    n = total * 528u;
+    for (i = 0u; i < n; i++) {
+        int32_t v;
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        v = (int32_t)(rng & 0xFFFFu) - 32768;
+        v = (v * 64) / 32768;
+        capture[i] = (int16_t)((int32_t)burst[i] + v);
+    }
+    decode_samples(capture, n, &cap);
+    CHECK(cap.count == 1 && cap.protocol == 0x42u &&
+          cap.len == 20u && memcmp(cap.data, dg, 20u) == 0,
+          "phase feedback decode count %d len %u",
+          cap.count, (unsigned)cap.len);
+}
+
 typedef struct {
     m0_rx_t *rx;
     int frame_count;
@@ -2005,6 +2066,7 @@ int main(void)
     test_codec_adapt_meta();
     test_identification_announcement_roundtrip();
     test_dc_and_clock_drift();
+    test_payload_phase_feedback();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

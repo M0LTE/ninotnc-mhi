@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Build the release-notes header with a linked table of prebuilt images.
+"""Build the release-notes header with a linked table of firmware images.
 
-Prints Markdown with a table linking every file in prebuilt/*.hex to its
-GitHub release download URL, plus a link for SHA256SUMS. The release
+Prints Markdown with a table linking every file in firmware/build/N9600A*.hex
+to its GitHub release download URL, plus a link for SHA256SUMS. The release
 workflow prepends the output to GitHub's generated release notes.
 """
 from __future__ import annotations
@@ -14,11 +14,11 @@ import sys
 from urllib.parse import quote
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PREBUILT = ROOT / "prebuilt"
+DEFAULT_IMAGES_DIR = ROOT / "firmware" / "build"
 
-# Exact order and descriptions for the committed firmware images. An
-# unknown prebuilt file fails loudly so a new image cannot ship without a
-# description in the release table.
+# Exact order and descriptions for the firmware images. An unknown image
+# file fails loudly so a new image cannot ship without a description in the
+# release table.
 IMAGES = {
     "N9600A-native-v0.4.0.hex": (
         "256GP",
@@ -62,26 +62,26 @@ IMAGES = {
     "N9600A-mode14-v0.4.0.hex": (
         "256GP",
         "300 baud 1600/1800 Hz AFSK, IL2P+CRC (mode 14), v0.4.0"),
-    "N9600A-ofdm-v0.6.0.hex": (
+    "N9600A-ofdm-v0.6.1.hex": (
         "256GP",
         "Experimental OFDM-FM, adaptive formats 192-198, single Z=16 block, max datagram 31"),
-    "N9600A-512-ofdm-v0.7.1.hex": (
+    "N9600A-512-ofdm-v0.7.2.hex": (
         "512GP",
         "Experimental OFDM-FM, adaptive formats 192-198, single Z=16/32/48/64 block, max datagram 175, bounded sliced decode, Tune-item adaptive drive and Quality (offline-prepared, hardware validation pending)"),
 }
 
 
-def build_notes(tag: str, repository: str) -> str:
-    present = sorted(p.name for p in PREBUILT.glob("*.hex"))
-    missing = [name for name in present if name not in IMAGES]
-    if missing:
-        raise SystemExit(
-            "prebuilt image lacks a release description: " + ", ".join(missing))
-    unexpected = [name for name in IMAGES if name not in present]
+def build_notes(tag: str, repository: str,
+                images_dir: pathlib.Path = DEFAULT_IMAGES_DIR) -> str:
+    present = sorted(p.name for p in images_dir.glob("N9600A*.hex"))
+    unexpected = [name for name in present if name not in IMAGES]
     if unexpected:
         raise SystemExit(
-            "release description lists missing prebuilt image: "
-            + ", ".join(unexpected))
+            "image lacks a release description: " + ", ".join(unexpected))
+    missing = [name for name in IMAGES if name not in present]
+    if missing:
+        raise SystemExit(
+            "release description lists missing image: " + ", ".join(missing))
 
     base = (f"https://github.com/{repository}/releases/download/"
             f"{quote(tag, safe='')}/")
@@ -108,12 +108,15 @@ def build_notes(tag: str, repository: str) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--tag", required=True, help="release tag, for example v0.7.1")
+    ap.add_argument("--tag", required=True, help="release tag, for example v0.7.2")
     ap.add_argument("--repository", default=os.environ.get(
         "GITHUB_REPOSITORY", "M0LTE/ninotnc-mhi"),
         help="GitHub owner/repo")
+    ap.add_argument("--images-dir", type=pathlib.Path,
+                    default=DEFAULT_IMAGES_DIR,
+                    help="directory containing built N9600A*.hex images")
     args = ap.parse_args(argv)
-    sys.stdout.write(build_notes(args.tag, args.repository))
+    sys.stdout.write(build_notes(args.tag, args.repository, args.images_dir))
     return 0
 
 

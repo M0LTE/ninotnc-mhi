@@ -34,8 +34,8 @@ OFDM using 192):
 | mode 11 | 0.4.0 | 2400 bit/s QPSK, 1200 baud, 1500 Hz | opaque datagram; protocol 0 AX.25 frame, non-zero wrapped | IL2P+CRC, QPSK |
 | mode 12 | 0.4.0 | 300 baud 1600/1800 Hz AFSK AX.25 | opaque datagram; protocol 0 AX.25 frame, non-zero wrapped | AX.25 HDLC + FCS, NRZI, AFSK |
 | mode 14 | 0.4.0 | 300 baud 1600/1800 Hz AFSK IL2P+CRC | opaque datagram; protocol 0 AX.25 frame, non-zero wrapped | IL2P+CRC, AFSK |
-| OFDM 256GP (experimental) | 0.6.0 | first-contact format 192; bounded adaptive selection over formats 192-198 (56 carriers, BPSK/QPSK, Z=16 caps) from training SNR and reports/preludes | opaque datagram and protocol carried natively | M0LTE.OfdmFm bounded formats 192-198; adaptive TX 192-198 |
-| OFDM 512GP (experimental, offline) | 0.7.1 | same adaptive selection over 192-198; single Z=16/32/48/64 blocks with caps 136/120/104/88/80/72/64 symbols, up to 186 payload bytes and 175 datagram bytes; Tune-item adaptive drive and per-carrier quality; prepared with `CHIP=512 MODE=ofdm`, hardware validation pending | opaque datagram and protocol carried natively | M0LTE.OfdmFm bounded single-block formats 192-198, Z=16/32/48/64 lifting |
+| OFDM 256GP (experimental) | 0.6.1 | first-contact format 192; bounded adaptive selection over formats 192-198 (56 carriers, BPSK/QPSK, Z=16 caps) from training SNR and reports/preludes | opaque datagram and protocol carried natively | M0LTE.OfdmFm bounded formats 192-198; adaptive TX 192-198 |
+| OFDM 512GP (experimental, offline) | 0.7.2 | same adaptive selection over 192-198; single Z=16/32/48/64 blocks with caps 136/120/104/88/80/72/64 symbols, up to 186 payload bytes and 175 datagram bytes; Tune-item adaptive drive and per-carrier quality; prepared with `CHIP=512 MODE=ofdm`, hardware validation pending | opaque datagram and protocol carried natively | M0LTE.OfdmFm bounded single-block formats 192-198, Z=16/32/48/64 lifting |
 
 Modes 1/3 C4FSK waveform and fixed-point engines are in
 `docs/mode-1-3.md`; mode 5/9 waveform, IL2P+CRC and fixed-point QPSK
@@ -163,11 +163,11 @@ Queue and address semantics:
 
 Capability bits set in `HELLO_ACK` are `ExactTransmitted`, `Cancel`,
 `ChannelBusy`, `Congestion`, `Occupancy` and `ExpeditedFirstSlot`
-(mask `0x070e` on the v0.4.0 images). Both OFDM images (v0.6.0 on
-256GP and v0.7.1 on 512GP) also set `Adaptive` (mask `0x070f` on
+(mask `0x070e` on the v0.4.0 images). Both OFDM images (v0.6.1 on
+256GP and v0.7.2 on 512GP) also set `Adaptive` (mask `0x070f` on
 256GP, `0x170f` on 512GP): their format, rate and datagram room vary
 per address and `LinkState` reports measured path values. The 512GP
-v0.7.1 image also sets `Quality`: `RECEIVED` carries an i16 quality
+v0.7.2 image also sets `Quality`: `RECEIVED` carries an i16 quality
 figure in 0.01 dB units converted from its effective path SNR, and the
 receiver keeps a 56-carrier SNR array from the six training symbols
 (`m0_rx_carrier_snr_q8`). The adaptation path and quality figure use
@@ -279,7 +279,7 @@ through metadata or link state; if extra guard time is needed for a
 radio, use the key-up lead (or a future separate minimum-lead extension),
 not a host-chosen fixed preamble substituted for the format's header.
 
-### OFDM-FM adaptive format selection (v0.6.0 on 256GP, v0.7.1 on 512GP)
+### OFDM-FM adaptive format selection (v0.6.1 on 256GP, v0.7.2 on 512GP)
 
 The OFDM image keeps a small learned peer table (`m0_adapt.c`) keyed
 by 6-bit station number and host link-address CRC-32 key, learning the
@@ -363,7 +363,14 @@ product is split into 12 equal chunks whose 12-point DFT recovers the
 coherent training correlation for integer FFT bin shifts -5..5. This
 extends acquisition through about +/-125 Hz (host fixtures and sweep
 through +/-120 Hz, and hardware injections at +100 and -120 Hz), with
-the same phase-step tracking for header and payload. The bounded Z=16
+the same phase-step tracking for header and payload. In each payload symbol the receiver fits a common residual phase and a
+linear timing slope from hard decisions, applies an affine correction to
+the LLRs, and moves the FFT window by an integer timing shift when needed.
+The common phase estimate is fed back into the carrier rotator after the
+timing-window rotation so residual phase error cannot accumulate towards
+the +/-90 degree BPSK ambiguity point over long bursts; the host test
+suite includes a phase-ramped noisy format-192 burst that fails without
+this feedback. The bounded Z=16
 formats remain single-block: formats 192-198 at their maximum symbols
 already use up to 384 information bits (the next +4 symbols needs a Z=32
 lifting, doubling the 7728-byte check-message array to 15456 bytes and
@@ -373,7 +380,7 @@ or longer bursts therefore remain out of scope for this image, while the
 host-visible datagram capacity to a located peer is raised from 23 to 31
 bytes (format 195, 24 symbols, 44 payload bytes).
 
-512GP extended single-block extension (v0.7.1, offline): the 512GP OFDM build uses
+512GP extended single-block extension (v0.7.2, offline): the 512GP OFDM build uses
 `firmware/src/modem/m0_ofdm_z32.c` with the extended per-format table
 (caps 136/120/104/88/80/72/64 symbols) and selects Z=16 up to 384
 information bits, Z=32 up to 768, Z=48 up to 1152 and Z=64 up to 1536,
@@ -383,9 +390,9 @@ signed four-bit nibbles scaled by 16 into the existing 16192-byte check
 buffer instead of int8 bytes. Maximum payload is 186 bytes (format 192);
 located datagram room is 171 bytes at format 192 (159 at format 195),
 to-everyone room is 175 bytes without For (169 with For), and
-`APP_MAX_DATAGRAM`/`MAX_DATAGRAM`/`HELLO_ACK` are 175. The 256GP v0.6.0
-source path, table and image remain unchanged: `CHIP=256` still compiles
-the original Z=16 `m0_ofdm.c` and the prebuilt image hash is identical.
+`APP_MAX_DATAGRAM`/`MAX_DATAGRAM`/`HELLO_ACK` are 175. `CHIP=256` compiles
+the Z=16 `m0_ofdm.c` with the original tables and caps; both receivers
+use the same per-symbol common-phase feedback.
 
 The 512GP build has 48 KB RAM but only 28 KB directly addressable
 (0x1000..0x7FFF) with the normal data model; the rest is EDS paged. The
@@ -724,7 +731,7 @@ and airtime use it.
 | `firmware/src/modem/gfsk_tx.c/.h`, `gfsk_rx.c/.h`, `gfsk_tables.inc` | fixed-point modes 0/2/4 GFSK TX/RX, G3RUH/NRZI/HDLC and IL2P integration, 57-tap low-pass tables |
 | `firmware/src/modem/kiss.c/.h` | legacy KISS codec retained for host tests only |
 | `firmware/src/modem/il2p.c/.h` | portable IL2P+CRC encoder/decoder, RS, scrambler, Hamming trailer, streaming deframer |
-| `firmware/src/modem/ofdm.c/.h`, `ofdm_tables.inc`, `m0_ofdm.c/.h` (256GP), `m0_ofdm_z32.c` (512GP), `m0_adapt.c/.h`, `m0_format_table.inc`, `m0_format_table_z32.inc`, `m0_header_*.inc`, `m0_payload_base_tables.inc`, `m0_payload_base_tables_z32.inc`, `m0_prog.h` | fixed-point 512-point Q15 FFT plus M0LTE.OfdmFm bounded formats 192-198 OFDM-FM codec (56 carriers; BPSK 192-197, QPSK 198; 256GP Z=16 caps 32/28/24/24/20/16/16; 512GP single-block Z=16/32/48/64 caps 136/120/104/88/80/72/64; runtime shortening, info-position and interleaver/permutation generation from the shared LDPC base tables; header/payload LDPC, scrambler, CRC, complex cyclic-prefix timing search, carrier-offset tracking, training-SNR measurement, streaming TX/RX, report/prelude/identification/failure callbacks, Tune-item adaptive drive with bounded clip-filter rendering) and bounded adaptive format-selection rules; integrated in the experimental `MODE=ofdm` v0.6.0 256GP image and the offline-prepared `CHIP=512 MODE=ofdm` v0.7.1 512GP image with first-contact format 192 and adaptive TX over 192-198 |
+| `firmware/src/modem/ofdm.c/.h`, `ofdm_tables.inc`, `m0_ofdm.c/.h` (256GP), `m0_ofdm_z32.c` (512GP), `m0_adapt.c/.h`, `m0_format_table.inc`, `m0_format_table_z32.inc`, `m0_header_*.inc`, `m0_payload_base_tables.inc`, `m0_payload_base_tables_z32.inc`, `m0_prog.h` | fixed-point 512-point Q15 FFT plus M0LTE.OfdmFm bounded formats 192-198 OFDM-FM codec (56 carriers; BPSK 192-197, QPSK 198; 256GP Z=16 caps 32/28/24/24/20/16/16; 512GP single-block Z=16/32/48/64 caps 136/120/104/88/80/72/64; runtime shortening, info-position and interleaver/permutation generation from the shared LDPC base tables; header/payload LDPC, scrambler, CRC, complex cyclic-prefix timing search, carrier-offset tracking, training-SNR measurement, streaming TX/RX, report/prelude/identification/failure callbacks, Tune-item adaptive drive with bounded clip-filter rendering) and bounded adaptive format-selection rules; integrated in the experimental `MODE=ofdm` v0.6.1 256GP image and the offline-prepared `CHIP=512 MODE=ofdm` v0.7.2 512GP image with first-contact format 192 and adaptive TX over 192-198 |
 | `firmware/src/modem/c4fsk_tx.c/.h`, `c4fsk_tables.inc` | fixed-point C4FSK TX modulator for modes 3 and 1, 57-tap shaping tables |
 | `firmware/src/modem/c4fsk_rx.c/.h` | fixed-point C4FSK RX for modes 3 and 1, energy gate, envelope tracker, NLMS equaliser and IL2P integration |
 | `firmware/src/modem/qpsk_tx.c/.h`, `qpsk_tx_tables.inc` | fixed-point QPSK TX modulator for modes 5, 9 and 11, RRC and carrier tables |

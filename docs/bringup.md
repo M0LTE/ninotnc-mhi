@@ -7,9 +7,9 @@ are the v0.4.0 1200 baud AFSK AX.25 mule, the v0.4.0 C4FSK modes 1 and 3
 (9600 and 19200 bit/s IL2P+CRC), the v0.4.0 PSK modes 5, 8, 9, 10 and 11
 (QPSK and BPSK IL2P+CRC), the v0.4.0 GFSK modes 0, 2 and 4 (9600/4800
 baud AX.25 or IL2P+CRC), the v0.4.0 AFSK modes 7, 12 and 14 (1200/300
-baud IL2P+CRC or AX.25), the experimental v0.6.0 256GP OFDM-FM image
+baud IL2P+CRC or AX.25), the experimental v0.6.1 256GP OFDM-FM image
 (format 192 host TX, bounded 192-198 Z=16 codec), and the
-offline-prepared v0.7.1 512GP OFDM-FM image (single-block
+offline-prepared v0.7.2 512GP OFDM-FM image (single-block
 Z=16/32/48/64 codec, adaptive drive; hardware validation pending a 512GP
 board). They keep the stock bootloader and use the
 version 2 standard-track draft native host protocol in
@@ -21,6 +21,7 @@ hardware bench record is in `docs/validation.md`.
 
 ```sh
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin firmware
+make images XC16_BIN=/opt/microchip/xc16/v2.10/bin   # all images from source
 make test
 make wav direwolf-test   # optional Dire Wolf check of the AFSK hello WAV
 make qpsk-wav            # 50 ms default PSK mode 5/8/9/10/11 WAV samples
@@ -59,15 +60,17 @@ make XC16_BIN=/opt/microchip/xc16/v2.10/bin MODE=mode14 firmware
 ```
 
 They produce `firmware/build/N9600A-mode0-v0.4.0.hex` (3676 lines),
-`mode1` (3554), `mode2` (3681), `mode3` (3554), `mode4` (3682), `mode5`
-(6425), `mode7` (4448), `mode8` (5659), `mode9` (6424), `mode10` (5659),
-`mode11` (6423), `mode12` (4446) and `mode14` (4451); prebuilt copies are
-in `prebuilt/`. The
+`mode1` (3554), `mode2` (3680), `mode3` (3554), `mode4` (3681), `mode5`
+(6425), `mode7` (4447), `mode8` (5658), `mode9` (6423), `mode10` (5659),
+`mode11` (6422), `mode12` (4446) and `mode14` (4451). `make images`
+builds the whole set (including both OFDM images) into `firmware/build/`;
+release workflow runs publish those built images as GitHub release assets
+instead of committing prebuilt binaries. The
 default `MODE` is `mule`; switching modes forces a rebuild through
 `firmware/build/.mode-$(CHIP)-$(MODE)`. `MODE=ofdm` on the default
-`CHIP=256` builds the experimental v0.6.0 OFDM image (7175 lines);
-`CHIP=512 MODE=ofdm` builds the offline-prepared v0.7.1 512GP image
-(8463 lines) using the stock v4.44 bootloader at PC `0x054400`. The
+`CHIP=256` builds the experimental v0.6.1 OFDM image (7203 lines);
+`CHIP=512 MODE=ofdm` builds the offline-prepared v0.7.2 512GP image
+(8489 lines) using the stock v4.44 bootloader at PC `0x054400`. The
 `CHIP=512` target also builds the other single-mode images with the
 512GP linker and bootloader and `-512` filenames, e.g.
 `firmware/build/N9600A-512-native-v0.4.0.hex`; those 512GP builds are
@@ -75,7 +78,7 @@ not hardware-validated yet.
 
 `make test` runs the AFSK loopback simulation (1047 checks), C wire, C4FSK
 TX/RX (250 checks), IL2P (5336 checks), M0LTE bounded formats 192-198
-OFDM Z=16 (882 checks), extended 512GP OFDM (1417 checks), OFDM adaptive
+OFDM Z=16 (884 checks), extended 512GP OFDM (1419 checks), OFDM adaptive
 selection and drive (176 checks), QPSK TX (168204), BPSK TX (288685), PSK RX
 (1662), AFSK modes (152) and GFSK modes (547) tests, image/build checks
 (16 and 7 tests) and 40 Python host/flasher tests. `make
@@ -114,14 +117,14 @@ Stock NinoTNC firmware speaks KISS and only accepts the bootloader
 escape, so first flash uses `--legacy` (or stock `flashtnc.py`):
 
 ```sh
-python3 tools/ninotnc_flash.py prebuilt/N9600A-native-v0.4.0.hex /dev/ttyACM0 --legacy
-python3 tools/ninotnc_flash.py prebuilt/N9600A-mode9-v0.4.0.hex /dev/ttyACM0 --legacy
+python3 tools/ninotnc_flash.py firmware/build/N9600A-native-v0.4.0.hex /dev/ttyACM0 --legacy
+python3 tools/ninotnc_flash.py firmware/build/N9600A-mode9-v0.4.0.hex /dev/ttyACM0 --legacy
 ```
 
 The stock updater also works unchanged:
 
 ```sh
-python3 flashtnc/flashtnc.py prebuilt/N9600A-native-v0.4.0.hex /dev/ttyACM0
+python3 flashtnc/flashtnc.py firmware/build/N9600A-native-v0.4.0.hex /dev/ttyACM0
 ```
 
 The `flashtnc/flashtnc.py` command requires a separate checkout of
@@ -138,9 +141,9 @@ Expected:
   missed)
 - bootloader version `d` (v3.44 256GP) or `D` (v4.44 512GP)
 - expected number of hex lines accepted (2394 mule, 3676 mode 0, 3554
-  modes 1/3, 3681 mode 2, 3682 mode 4, 6425 mode 5, 4448 mode 7, 5659
-  mode 8, 6424 mode 9, 5659 mode 10, 6423 mode 11, 4446 mode 12, 4451
-  mode 14, 7175 256GP OFDM, 8463 512GP OFDM)
+  modes 1/3, 3680 mode 2, 3681 mode 4, 6425 mode 5, 4447 mode 7, 5658
+  mode 8, 6423 mode 9, 5659 mode 10, 6422 mode 11, 4446 mode 12, 4451
+  mode 14, 7203 256GP OFDM v0.6.1, 8489 512GP OFDM v0.7.2)
 - `Z` / firmware update successful; the TNC resets and the PKT LED (D4)
   blinks once for about 250 ms.
 
@@ -338,13 +341,13 @@ ADC input sit at an internal 1.65 V bias). DCD (D3) should assert, PKT
 Native path from any running custom image (mule, PSK or OFDM):
 
 ```sh
-python3 tools/ninotnc_flash.py prebuilt/N9600A-mode9-v0.4.0.hex /dev/ttyACM0
+python3 tools/ninotnc_flash.py firmware/build/N9600A-mode9-v0.4.0.hex /dev/ttyACM0
 ```
 
 Legacy recovery path (also what stock `flashtnc.py` uses):
 
 ```sh
-python3 tools/ninotnc_flash.py prebuilt/N9600A-native-v0.4.0.hex /dev/ttyACM0 --legacy
+python3 tools/ninotnc_flash.py firmware/build/N9600A-native-v0.4.0.hex /dev/ttyACM0 --legacy
 ```
 
 Both should enter the bootloader (`K` or `V` probe fallback), read `d`
@@ -372,11 +375,11 @@ end to end during the latest bench session.
 
 - Single-mode images only: v0.4.0 mule 1200 AFSK AX.25, v0.4.0 modes 1
   and 3 C4FSK+IL2P+CRC, v0.4.0 modes 5, 8, 9, 10 or 11 PSK+IL2P+CRC, or
-  the experimental v0.6.0 256GP OFDM image (first-contact format 192;
+  the experimental v0.6.1 256GP OFDM image (first-contact format 192;
   bounded adaptive format selection over 192-198 with Z=16 caps from
   training SNR and reports/preludes; host contract `Adaptive` with real
   path LinkState and max datagram 31; carrier offsets through about
-  +/-125 Hz), or the offline-prepared v0.7.1 512GP OFDM image (same mode
+  +/-125 Hz), or the offline-prepared v0.7.2 512GP OFDM image (same mode
   layer with single-block Z=16/32/48/64 caps, max datagram 175 and
   adaptive drive, pending hardware validation). No multi-mode image,
   CSMA/persistence, digipeating or connected-mode AX.25 (host side) and

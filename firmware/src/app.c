@@ -274,9 +274,9 @@
 #include "modem/m0_ofdm.h"
 #include "modem/m0_adapt.h"
 #if M0_OFDM_ENABLE_Z32
-#define APP_VERSION "0.7.1"
+#define APP_VERSION "0.7.2"
 #else
-#define APP_VERSION "0.6.0"
+#define APP_VERSION "0.6.1"
 #endif
 #define APP_MODE_NAME "OFDM-FM adaptive 192-198 (56 BPSK/QPSK)"
 #define APP_MODULATION "OFDM-FM 56 BPSK/QPSK"

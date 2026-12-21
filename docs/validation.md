@@ -18,7 +18,7 @@ GFSK and AFSK engines and the single-mode images. Technical details are in
   +/-1000 and +/-500 ppm clock error, noise, long frames, two-burst reset,
   pdn-generated 57.6 kHz fixtures and state size), `tests/test_il2p.c` (5336
   checks against IL2P v0.6/M0LTE vectors and error cases),
-  `tests/test_ofdm.c` (882 checks for the M0LTE bounded formats 192-198
+  `tests/test_ofdm.c` (884 checks for the M0LTE bounded formats 192-198
   Z=16 codec, variable symbol bursts, format/report/prelude/identification/
   announcement reference and roundtrip fixtures, +5/+-6/+-12/+/-25/
   +/-50/+/-100/+/-120 Hz carrier-offset fixtures, format 198 and long
@@ -26,7 +26,7 @@ GFSK and AFSK engines and the single-mode images. Technical details are in
   calculations, reference bit vectors, streaming receiver,
   training-SNR/failure/header-fail/link metadata callbacks, reference and
   bench-capture waveform fixtures and limits), `test_ofdm_z32`
-  (`tests/test_ofdm.c` compiled with `-DM0_OFDM_ENABLE_Z32=1`, 1417
+  (`tests/test_ofdm.c` compiled with `-DM0_OFDM_ENABLE_Z32=1`, 1419
   checks for the 512GP single-block Z=16/32/48/64 codec, 136/120/104/88/
   80/72/64 symbol caps and rooms, maximum-size roundtrips, Tune/Transmit
   item parsing and bounded drive-offset rendering and peak limits, plus
@@ -46,9 +46,9 @@ GFSK and AFSK engines and the single-mode images. Technical details are in
   fixtures) and `tests/test_gfsk_modes.c` (547 checks for modes 0/2/4
   packing, NRZI/G3RUH layout, loopback, amplitude/DC, 10 ms mode-0
   preamble, long frames, two bursts and pdn fixtures).
-- `make image-test`: `tools/verify_image.py`, `tests/test_image.py` (16
+- `make image-test`: `tools/verify_image.py`, `tests/test_image.py` (15
   checks on the built hex, either target's bootloader bytes, signature
-  line, config words, prebuilt sync and both 256GP/512GP build helpers)
+  line, config words and both 256GP/512GP build helpers)
   and `tests/test_tools.py` (7 checks).
 - `make python-test`: `tests/test_ninotnc_host.py` (40 checks covering
   version 2 framing, feature negotiation, host session reliability,
@@ -285,26 +285,9 @@ Date: 2026-12-20. Board: NinoTNC N9600A4r2 on `pi@radio3`,
 dsPIC33EP256GP502 and board revision 04. The unrelated `/dev/ttyUSB0`
 CP2102 was not touched.
 
-Prebuilt images (byte-identical to the `make` outputs):
-
-| Image | Hex lines | Application bytes | SHA-256 |
-|---|---:|---:|---|
-| `prebuilt/N9600A-native-v0.4.0.hex` | 2394 | 23908 | `843728995f2859083f2bacc192709d88a4c215fa2e313140c01a1cd0ba331448` |
-| `prebuilt/N9600A-mode0-v0.4.0.hex` | 3676 | 44420 | `856c0f3f3939e00d2d292ef6dab8acd9fe9278ceb77462e98564e953e4c84c57` |
-| `prebuilt/N9600A-mode1-v0.4.0.hex` | 3554 | 42460 | `dc2f282e700acda20044574c2e87bc141f326ff63c62c50163d71868e205083d` |
-| `prebuilt/N9600A-mode2-v0.4.0.hex` | 3681 | 44492 | `316332809b575ccf71e6125f3f52bb4f19ba847fd50d6b111de550bac35ffc8c` |
-| `prebuilt/N9600A-mode3-v0.4.0.hex` | 3554 | 42460 | `83a817c91340f9798a3b36c5372a329203ab499843389eb8b138b4576efe3b67` |
-| `prebuilt/N9600A-mode4-v0.4.0.hex` | 3682 | 44508 | `36cda8cfdad27b733eea2ecd77ce3298fcb3780dbf07e9acb28207349ea3b1ff` |
-| `prebuilt/N9600A-mode5-v0.4.0.hex` | 6425 | 88384 | `0a30bd95d7cde851208f02bc1da3d1a6026acd50dcce017142ab89483674dac0` |
-| `prebuilt/N9600A-mode7-v0.4.0.hex` | 4448 | 56764 | `7e03854b9c7d6780c2b13e7cfc61ee2837837c0bebcbaebf5549b2fd5d51c8be` |
-| `prebuilt/N9600A-mode8-v0.4.0.hex` | 5659 | 76120 | `e3bee1f00e72bf5570c1da9913c2aca6007125668d304f4ae7be437d2f838677` |
-| `prebuilt/N9600A-mode9-v0.4.0.hex` | 6424 | 88364 | `d6f656b63f3c9eaf12202826cd99380b648bc3c75ce94f4b8acedb15328d96d9` |
-| `prebuilt/N9600A-mode10-v0.4.0.hex` | 5659 | 76128 | `60fdd432045e9f9bf9905a2cc6f83f2f335eb4e3c176e3f0bbec0405c0cd8f57` |
-| `prebuilt/N9600A-mode11-v0.4.0.hex` | 6423 | 88344 | `461e60372bc6fc797d261a25eb0df1a3bb56fc0b8c1739914b4f643a8aef718e` |
-| `prebuilt/N9600A-mode12-v0.4.0.hex` | 4446 | 56740 | `31a26aa5c12c027c7dc531bf6fc336576f7ab5d54c0383323705b3597bb177d4` |
-| `prebuilt/N9600A-mode14-v0.4.0.hex` | 4451 | 56816 | `2249bf501d8ae508baa8a33f46dfa34166f8c8b6e8d408ff2552923dec22bc17` |
-| `prebuilt/N9600A-ofdm-v0.6.0.hex` | 7175 | 100388 | `7e2db8b04e0ef246778ebb77d6daa966203a7c4a7fd05141a9ae247e4b7a5b88` |
-| `prebuilt/N9600A-512-ofdm-v0.7.1.hex` | 8463 | 125088 | `413d2766709263e612faf248bce4e2b2855c3e654a86d95ac92a23359eca80f8` |
+Firmware images are built from source with `make images`; CI builds and
+verifies every image and publishes them as GitHub release assets rather
+than committing binaries to the repository.
 
 The C4FSK images are 42460 application bytes, XC16 reports 31362 bytes
 program memory, 19694 bytes static data and 8978 bytes stack headroom.
@@ -322,8 +305,9 @@ The GFSK/AFSK images report: mode 0 32832 program / 19612 static / 9060
 stack; modes 2 and 4 32886/32898 program, 20196 static, 8476 stack; mode
 7 42090 program / 21816 static / 6856 stack; mode 12 42072 program /
 21232 static / 7440 stack; mode 14 42129 program / 21816 static / 6856
-stack (XC16 map bytes). All fifteen prebuilt images were rebuilt and
-verified byte-identical to `make` outputs.
+stack (XC16 map bytes). All fifteen 256GP images and the 512GP image build from source with
+`make images`; CI verifies each built image and publishes them as release
+assets.
 
 ### Flashing
 
@@ -1102,7 +1086,7 @@ and all nine live RX injections produced a matching `RECEIVED` event:
 mule, modes 1, 3, 5, 8, 9, 10, 11 and OFDM. Modes 1 and 3 injections were
 played with sign inversion to match the interface playback polarity, as
 in the earlier capture path. The board was left running
-`prebuilt/N9600A-ofdm-v0.6.0.hex`.
+`N9600A-ofdm-v0.6.0.hex`.
 
 ### GFSK and AFSK modes baseline and final pass (2026-12-20)
 
@@ -1247,7 +1231,7 @@ The static flasher in `web/` was exercised on 2026-12-20:
   (16573 lines, bootloader `d`), flashed the OFDM v0.5.0 image back from
   stock firmware, and later flashed the OFDM v0.6.0 format 192 image from
   v0.5.0 (4728 lines, bootloader `d`).
-- The Pages workflow deploys the site with stock and all sixteen prebuilt
+- The Pages workflow deploys the site with stock and all sixteen source-built
   images (mule, modes 0/1/2/3/4/5/7/8/9/10/11/12/14, 256GP OFDM and
   512GP OFDM) at
   <https://m0lte.github.io/ninotnc-mhi/>.
@@ -1257,10 +1241,13 @@ The static flasher in `web/` was exercised on 2026-12-20:
 The 512GP target and its extended single-block OFDM codec were prepared
 offline; no 512GP hardware was available for flashing or on-air checks,
 so 512GP hardware validation, calibrated spectral/level measurements and
-two-way over-air operation remain on issue #1. The 256GP v0.6.0 source
-path, build and prebuilt image stay byte-identical
-(`tests/test_image.py` and SHA-256
-`7e2db8b04e0ef246778ebb77d6daa966203a7c4a7fd05141a9ae247e4b7a5b88`).
+two-way over-air operation remain on issue #1. At the time of this pass the 256GP v0.6.0 source path, build and image
+stayed byte-identical (SHA-256
+`7e2db8b04e0ef246778ebb77d6daa966203a7c4a7fd05141a9ae247e4b7a5b88`);
+the later receiver phase-feedback fix supersedes that image with v0.6.1
+(and v0.7.2 on 512GP) as recorded below. Prebuilt binaries are no longer
+committed; CI builds them from source and publishes them as release
+assets.
 
 - **Bootloader and flasher contract:** `N9600A-v4-44.hex` from the
   upstream `flashtnc` repository (SHA-256
@@ -1275,7 +1262,7 @@ path, build and prebuilt image stay byte-identical
   the 512GP application at PC `0x000200..0x0543ff`; `make CHIP=512`
   selects the 512GP CPU, linker, `_stock_bootloader=0x54400`, bootloader
   blob and `-512` output names, while `CHIP=256` remains the default and
-  rebuilds the 256GP v0.6.0 image byte-for-byte. `tools/build_image.py`,
+  rebuilds the 256GP image from source. `tools/build_image.py`,
   `tools/verify_image.py`, `tools/extract_bootloader.py`,
   `tests/test_image.py` and `tests/test_ninotnc_host.py` cover both
   targets; the Python flasher test includes an EP512 `D` end-to-end
@@ -1291,8 +1278,9 @@ path, build and prebuilt image stay byte-identical
   198). For Z=48/64 the payload check-message buffer (16192 bytes total,
   unchanged in size) packs each message as a signed four-bit nibble
   scaled by 16 instead of int8 bytes; Z=16/32 remain int8. The 256GP
-  v0.6.0 codec source, 32/28/24/24/20/16/16 caps, 31-byte maximum
-  datagram and prebuilt hash are unchanged.
+  Z=16 codec source, 32/28/24/24/20/16/16 caps and 31-byte maximum
+  datagram are unchanged by the 512GP extension; both receivers later
+  received the common-phase feedback fix below.
 - **Bounded decode:** the payload LDPC decoder is capped at eight
   iterations (the tiny Z=9 header decoder keeps 30) and is issued one
   check row at a time by `m0_rx_service()` from the main loop, eight
@@ -1362,14 +1350,14 @@ path, build and prebuilt image stay byte-identical
   format's 136/120/104/88/80/72/64 maximum symbols, 175-byte Everyone,
   159-byte format 195 and room checks, offset/attenuation decode, bounded
   sliced decode, capability/Transmit/Tune items and adaptive-drive
-  rendering. All host tests pass: `test_ofdm.c` 882 checks,
-  `test_ofdm_z32` 1417, `test_adapt.c` 176, all other host suites, image
-  tests 16+7, Python host/flasher 40 and web flasher 3.
+  rendering. All host tests pass: `test_ofdm.c` 884 checks,
+  `test_ofdm_z32` 1419, `test_adapt.c` 176, all other host suites, image
+  tests 15+7, Python host/flasher 40 and web flasher 3.
 - **512GP memory and link map:** `make CHIP=512 MODE=ofdm firmware`
-  produces `N9600A-512-ofdm-v0.7.1.hex` (8463 hex lines, 135320 total
-  bytes, 125088 application bytes, 93333 bytes program memory, 45142
-  bytes data memory, 4010 bytes stack headroom, SHA-256
-  `413d2766709263e612faf248bce4e2b2855c3e654a86d95ac92a23359eca80f8`).
+  produces `N9600A-512-ofdm-v0.7.2.hex` (8489 hex lines, 135740 total
+  bytes, 125508 application bytes, 45142 bytes data memory, 4010 bytes
+  stack headroom, SHA-256
+  `b4aaa53ca93c7e2b3b86cb8001dcebaa89b962ad995f0d13bba7ac3415c84f81`).
   The 512GP has 48 KB RAM but only 28 KB directly addressable in the
   normal data model; the build keeps small app constants in data
   (`-mconst-in-data`), declares the OFDM read-only tables in program
@@ -1421,13 +1409,13 @@ A second NinoTNC 256GP was attached as `/dev/ttyACM1` on `pi@radio3` and cross-c
 
 Modes 1 and 3 custom receivers still fail live stock transmission as recorded in the earlier all-mode pass; mode 11 stock receive remains unverified for custom transmit (custom-to-custom mode 11 worked in both directions), and mode 12 stock receive needs repeated bursts.
 
-**Two custom OFDM instances.** Both boards were flashed with `prebuilt/N9600A-ofdm-v0.6.0.hex` and opened as separate MHI sessions (`M0LTE-1` on `/dev/ttyACM0`, `M0LTE-2` on `/dev/ttyACM1`). Broadcast and located bursts decoded in both directions, including 27-byte located and 29-byte Everyone datagrams; 28-byte located and 30-byte Everyone sends returned `TooLarge`. `LinkState` reported located format 192, rate 1273 bit/s, rooms 27/29 and path state Up; both boards reported the RV2 format cap as 192, so adaptive format changes above 192 were not exercised. The direct audio link was marginal: after a fresh boot of both boards, broadcasts decoded 4/5 in each direction and located messages decoded 4/5 from A to B and 2/5 from B to A, with retries eventually succeeding. Receiver recommendations settled at format 192, indicating the direct-cable level leaves little OFDM SNR margin. This needs cable attenuation or level adjustment before claiming reliable direct-wired OFDM operation. Both boards were left running OFDM v0.6.0 at the end of the pass.
+**Two custom OFDM instances.** Both boards were flashed with `N9600A-ofdm-v0.6.0.hex` and opened as separate MHI sessions (`M0LTE-1` on `/dev/ttyACM0`, `M0LTE-2` on `/dev/ttyACM1`). Broadcast and located bursts decoded in both directions, including 27-byte located and 29-byte Everyone datagrams; 28-byte located and 30-byte Everyone sends returned `TooLarge`. `LinkState` reported located format 192, rate 1273 bit/s, rooms 27/29 and path state Up; both boards reported the RV2 format cap as 192, so adaptive format changes above 192 were not exercised. The direct audio link was marginal: after a fresh boot of both boards, broadcasts decoded 4/5 in each direction and located messages decoded 4/5 from A to B and 2/5 from B to A, with retries eventually succeeding. Receiver recommendations settled at format 192, indicating the direct-cable level leaves little OFDM SNR margin. This needs cable attenuation or level adjustment before claiming reliable direct-wired OFDM operation. Both boards were left running OFDM v0.6.0 at the end of the pass.
 
 ### OFDM direct-cable level change and ADC diagnostic (2026-12-21)
 
 Following the marginal dual-OFDM result at SIGNALS `0100` (MIC TX range with R4 100k in series and 1x RX), switch 1 (DATA/MIC) was moved to ON on both boards, leaving switch 2 ON (1x), switch 3 OFF (AC) and switch 4 OFF (CD ignored), for SIGNALS `1100`. The TX deviation pots were not moved from their midpoint positions.
 
-A fresh boot of both boards on `prebuilt/N9600A-ofdm-v0.6.0.hex` then decoded 18 of 20 host bursts: broadcasts decoded 5/5 from A to B and 4/5 from B to A; located messages decoded 4/5 from A to B and 5/5 from B to A. The earlier `0100` run decoded 14/20. `LinkState` recommendation reached 2545 bit/s (format 198), whereas it had previously remained at 1273 bit/s (format 192).
+A fresh boot of both boards on `N9600A-ofdm-v0.6.0.hex` then decoded 18 of 20 host bursts: broadcasts decoded 5/5 from A to B and 4/5 from B to A; located messages decoded 4/5 from A to B and 5/5 from B to A. The earlier `0100` run decoded 14/20. `LinkState` recommendation reached 2545 bit/s (format 198), whereas it had previously remained at 1273 bit/s (format 192).
 
 To check whether the remaining misses were caused by level or clipping, a temporary 256GP OFDM diagnostic build was flashed to both boards. It added ADC statistics in the ADC ISR during the non-transmit receive path and exposed them through temporary metadata key `0x02fe`; it was built only in `/tmp/opencode/ninotnc-diag`, not in this repository or the prebuilt images. With the boards at SIGNALS `1100` and the pots at midpoint:
 
@@ -1438,4 +1426,12 @@ To check whether the remaining misses were caused by level or clipping, a tempor
 | B transmitting to A (4 bursts) | 926 to 934 | 375 to 420 | 4 to 5 after burst | 0 | 4/4 |
 | A transmitting to B (4 bursts) | 1043 to 1061 | 434 to 460 | 5 to 6 after burst | 0 | 4/4 |
 
-The centered 12-bit ADC range is +/-2048 counts, so the received OFDM bursts peak at about 45 to 52 percent of full scale with no clips; idle noise is about 5 to 6 counts mean absolute. The post-burst `snr_q8` metadata field read zero because the temporary read occurred after the receiver had reset its per-burst estimate. Both boards were restored to `prebuilt/N9600A-ofdm-v0.6.0.hex` after the diagnostic run. The remaining two misses in the 20-burst clean run are therefore not explained by low receive level or ADC clipping; internal adaptation query/report transmissions and channel-busy timing are the next hypothesis.
+The centered 12-bit ADC range is +/-2048 counts, so the received OFDM bursts peak at about 45 to 52 percent of full scale with no clips; idle noise is about 5 to 6 counts mean absolute. The post-burst `snr_q8` metadata field read zero because the temporary read occurred after the receiver had reset its per-burst estimate. Both boards were restored to `N9600A-ofdm-v0.6.0.hex` after the diagnostic run. The remaining two misses in the 20-burst clean run are therefore not explained by low receive level or ADC clipping; internal adaptation query/report transmissions and channel-busy timing are the next hypothesis.
+
+### OFDM receiver common-phase feedback fix (2026-12-21)
+
+The remaining direct-cable OFDM misses at SIGNALS `1100` were traced to the payload receiver's decision-directed phase tracker, not to audio level or internal transmissions. Diagnostic builds exposed the per-symbol common phase estimate, timing slope and shift, ADC drops and hard-decision bit signs through temporary metadata keys. On failed bursts the header decoded normally and the ADC peaks stayed at 45 to 52 percent of full scale with zero clips, but the common residual phase drifted linearly from about -14 to -80 degrees across the payload; at the BPSK +/-90 degree ambiguity point the phase-slope estimate jumped to approximately -1000 Q15 units, the integer timing shift moved to +3 samples, and every later symbol had roughly 33 to 43 of its 56 hard bits wrong, so the payload LDPC block failed. The slope and timing corrections were computed per symbol and applied to the LLRs, but the common phase correction was not fed back into the carrier rotator, so residual phase accumulated over long bursts.
+
+The fix feeds the per-symbol common phase estimate back into `rx->rot` after the symbol-step and timing-shift rotations in both `firmware/src/modem/m0_ofdm.c` and `firmware/src/modem/m0_ofdm_z32.c`. A deterministic host regression case in `tests/test_ofdm.c` rotates each payload symbol of a 20-byte format-192 Everyone burst by an additional 4 degrees and adds an xorshift noise sequence (seed 10, amplitude 64). The original receiver fails that case in both the Z=16 and Z=16/32/48/64 builds; with the feedback fix both pass. The OFDM suites now report 884 checks for Z=16 and 1419 checks for the extended build, and all other host, Python, image and web tests pass.
+
+On the two cross-cabled boards running the fixed v0.6.1 image at SIGNALS `1100`, the temporary diagnostic build decoded 32/32 directed bursts with common phase stable and all timing shifts zero, the clean fixed build decoded 20/20 broadcast stress bursts and 20/20 fresh dual-clean bursts (5/5 broadcasts and 5/5 located messages each way), and the final v0.6.1 image was flashed to both boards (`pi@radio3` `/dev/ttyACM0` and `/dev/ttyACM1`) and decoded 10/10 broadcast stress bursts. The phase-fix images are `N9600A-ofdm-v0.6.1.hex` (7203 hex lines, 100828 application bytes, SHA-256 `63325955c4f5cbd7e9dcb92725559f7173eaf138224b25fd2f19468344b431df`) and `N9600A-512-ofdm-v0.7.2.hex` (8489 hex lines, 125508 application bytes, SHA-256 `b4aaa53ca93c7e2b3b86cb8001dcebaa89b962ad995f0d13bba7ac3415c84f81`). The `prebuilt/` directory was removed; CI builds all images from source with `make images` and publishes them as GitHub release assets.
