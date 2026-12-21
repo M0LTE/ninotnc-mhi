@@ -60,10 +60,7 @@ standard-track direction in ADR 0007. Architecture is in
 
 A browser-based flasher is published at
 <https://m0lte.github.io/ninotnc-mhi/>. It uses Web Serial in a
-Chromium-based browser, enters the stock bootloader through the legacy
-recovery sequence (from stock or custom firmware), flashes MHI images
-built from the current source or a local Intel HEX file, and can restore
-the stock NinoTNC v3.44 image on 256GP boards. The source is in `web/` and deploys through
+Chromium-based browser. It first tries the native MHI handshake (`HELLO` then `ENTER_BOOTLOADER`) on wire versions 1 and 2, then falls back to the stock-compatible `C0 0D 37 C0` recovery sequence from stock or custom firmware. It logs raw bytes received during bootloader entry. It flashes MHI images built from the current source or a local Intel HEX file, and can restore the stock NinoTNC v3.44 image on 256GP boards. The source is in `web/` and deploys through
 `.github/workflows/pages.yml`.
 
 The baseline schematic is the published

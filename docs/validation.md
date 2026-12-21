@@ -1460,3 +1460,9 @@ Hardware checks on the two cross-cabled NinoTNC 256GP boards (`pi@radio3` `/dev/
 - The updated flasher rejected a bad-checksum image and a conflicting-fingerprint image before touching the board; `info` still showed OFDM v0.6.1 afterward. Both boards were left running post-merge OFDM v0.6.1.
 
 Still pending after these PRs: Web Serial flashing in a real browser, 512GP hardware validation, and calibrated analog/spectral/over-air checks.
+
+### Web flasher native MHI entry and raw byte diagnostics (2026-12-21)
+
+The web flasher was changed to probe the native MHI handshake on wire versions 1 and 2 before falling back to the legacy `C0 0D 37 C0` sequence, and to log raw bytes received during each bootloader entry phase. `node --test web/flasher.test.mjs` passes 10 checks, including MHI/COBS/CRC vectors from the Python host, native entry on both wire versions, legacy fallback, and a silent-link case that logs zero raw bytes at every phase.
+
+The JavaScript flasher core was exercised over a TCP serial bridge to `pi@radio3` `/dev/ttyACM0` running the post-merge OFDM v0.6.1 image (wire version 2). The native probe sent wire version 1 (no reply), then wire version 2 (`HELLO_ACK` from `N9600A native modem` firmware `0.6.1`), sent `ENTER_BOOTLOADER` (transport ACK plus bootloader `K`), read `V` as `d` and reset with `R`; `info` confirmed OFDM v0.6.1 returned. A separate legacy-path run sent `R` (no reply), three GETALL frames, `C0 0D 37 C0` (`K`), `V` (`d`) and `R`, with raw byte logs matching each phase. A real-browser Web Serial run is still required to diagnose the reported silent connection; the new raw-byte log in the deployed page will show whether the browser receives any bytes.

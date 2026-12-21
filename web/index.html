@@ -60,7 +60,7 @@
           <option value="mode12">NinoTNC mode 12, MHI v0.4.0 (300 AFSK AX.25)</option>
           <option value="mode14">NinoTNC mode 14, MHI v0.4.0 (300 AFSK IL2P+CRC)</option>
           <option value="mule">NinoTNC AFSK mule, MHI v0.4.0 (1200 AFSK)</option>
-          <option value="ofdm">NinoTNC 256GP OFDM-FM (adaptive 192–198), MHI v0.6.1</option>
+          <option value="ofdm">NinoTNC 256GP OFDM-FM (adaptive 192-198), MHI v0.6.1</option>
           <option value="ofdm512">NinoTNC 512GP OFDM-FM, MHI v0.7.2 (hardware validation pending)</option>
           <option value="file">Local .hex file...</option>
         </select>
@@ -94,7 +94,7 @@
 
     <footer>
       <p><a href="https://github.com/M0LTE/ninotnc-mhi">Source and firmware documentation</a>. Stock image source: <a href="https://github.com/ninocarrillo/flashtnc">ninocarrillo/flashtnc</a> (GPL-3.0).</p>
-      <p>Flashing uses the stock-compatible <code>C0 0D 37 C0</code> recovery entry and the NinoTNC Intel HEX bootloader protocol at 57600 baud.</p>
+      <p>Flashing tries native MHI entry when custom firmware is running, then the stock-compatible <code>C0 0D 37 C0</code> recovery sequence, then the NinoTNC Intel HEX bootloader protocol at 57600 baud.</p>
     </footer>
   </main>
   <script type="module" src="app.js"></script>

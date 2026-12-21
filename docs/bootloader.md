@@ -101,10 +101,7 @@ into an image.
 ## Web flasher
 
 A browser flasher using Web Serial is published at
-<https://m0lte.github.io/ninotnc-mhi/>. It uses the stock-compatible
-legacy entry sequence described below. The bundled stock v3.44 restore
-image is for 256GP only. For 512GP restore, choose a local stock v4.44
-file. Hardware validation of 512GP remains pending.
+<https://m0lte.github.io/ninotnc-mhi/>. It first probes the native MHI handshake on wire versions 1 and 2 and, when a custom image answers, enters through `ENTER_BOOTLOADER`; otherwise it falls back to the stock-compatible legacy entry sequence described below. It logs raw bytes received during bootloader entry. The bundled stock v3.44 restore image is for 256GP only. For 512GP restore, choose a local stock v4.44 file. Hardware validation of 512GP remains pending.
 
 Both this flasher and the Python CLI check record lengths, checksums,
 address ranges, conflicting writes, reset vector presence and chip

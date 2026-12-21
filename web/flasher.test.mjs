@@ -5,6 +5,16 @@ import {
   parseHexText,
   chipFromBootloaderVersion,
   flashParsedImage,
+  cobsEncode,
+  cobsDecode,
+  crc16X25,
+  encodeMhiHello,
+  encodeMhiFrame,
+  decodeMhiFrame,
+  MSG_HELLO,
+  MSG_HELLO_ACK,
+  MSG_ACK,
+  MSG_ENTER_BOOTLOADER,
   EP256,
   EP512,
   FlashError,
@@ -12,6 +22,11 @@ import {
 
 const FINGERPRINT = ":102800002f08b000889fbe008a9fbe008c9fbe002c";
 const FINGERPRINT_512 = ":108800002f08b000889fbe008a9fbe008c9fbe00cc";
+const HELLO_ACK_1 = "0003010201010101023104018002040204e101030e1f01020701010588139001011d134e3936303041206e6174697665206d6f64656d05302e362e31a9a800";
+const HELLO_ACK_2 = "0003020201010101023104028002040204e101030e1f01020701010588139001011d134e3936303041206e6174697665206d6f64656d05302e362e31c7d200";
+const ENTRY_ACK_1 = "00030103010201010101038e7d00";
+const ENTRY_ACK_2 = "000302030102010101010389ab00";
+const fromHex = (text) => Uint8Array.from(Buffer.from(text, "hex"));
 
 const APP = ":080000000002040000000000f2\n:0404000001020300f2";
 const HEX = `${APP}\n:020000040005f5\n${FINGERPRINT}\n:00000001ff\n`;
@@ -65,8 +80,8 @@ test("flashes a tiny image after the legacy entry and version check", async () =
   const logs = [];
   const count = await flashParsedImage(channel, image, {
     drainQuietMs: 0, drainTotalMs: 0, probeTimeoutMs: 0,
-    getallDelayMs: 0, bootTimeoutMs: 100, versionTimeoutMs: 100,
-    firstLineDelayMs: 0, responseTimeoutMs: 100,
+    helloTimeoutMs: 0, getallDelayMs: 0, bootTimeoutMs: 100,
+    versionTimeoutMs: 100, firstLineDelayMs: 0, responseTimeoutMs: 100,
     log: (m) => logs.push(m),
   });
   assert.equal(count, 5);
@@ -90,6 +105,156 @@ test("rejects ambiguous, misplaced, incomplete and overlapping records", async (
   const channel = new FakeChannel([]);
   await assert.rejects(flashParsedImage(channel, { ...parseHexText(HEX), target: EP512 }), /mismatched/);
   assert.deepEqual(channel.writes, []);
+});
+
+test("MHI framing matches the Python host vectors", () => {
+  assert.equal(crc16X25(new TextEncoder().encode("123456789")), 0x906e);
+  assert.deepEqual(cobsEncode(new Uint8Array()), fromHex("01"));
+  assert.deepEqual(cobsEncode(Uint8Array.of(0)), fromHex("0101"));
+  assert.deepEqual(cobsEncode(Uint8Array.of(0x11, 0x22)), fromHex("031122"));
+  assert.deepEqual(cobsEncode(Uint8Array.of(0x11, 0, 0x22)), fromHex("02110222"));
+  const sequence = Uint8Array.from({ length: 254 }, (_, i) => i + 1);
+  assert.deepEqual(cobsDecode(cobsEncode(sequence)), sequence);
+  assert.equal(cobsEncode(sequence).length, 255);
+
+  const hello = encodeMhiFrame(MSG_HELLO, encodeMhiHello(1), { version: 1 });
+  assert.equal(
+    Buffer.from(hello).toString("hex"),
+    "0003010101010101021406010180020701010f0b6e696e6f746e632d776562645800",
+  );
+  const hello2 = encodeMhiFrame(MSG_HELLO, encodeMhiHello(2), { version: 2 });
+  assert.equal(
+    Buffer.from(hello2).toString("hex"),
+    "0003020101010101021406020280020701010f0b6e696e6f746e632d776562078f00",
+  );
+
+  const ackFrame = fromHex(HELLO_ACK_1);
+  const decoded = decodeMhiFrame(ackFrame.slice(1, -1), 1);
+  assert.equal(decoded.type, MSG_HELLO_ACK);
+  assert.equal(decoded.version, 1);
+  assert.equal(cobsDecode(ackFrame.slice(1, -1)).length, 9 + decoded.payload.length + 2);
+});
+
+class ScriptedBoardChannel {
+  constructor(options = {}) {
+    this.mhiVersion = options.mhiVersion ?? 1;
+    this.silent = options.silent ?? false;
+    this.rx = [];
+    this.writes = [];
+    this.inFrame = false;
+    this.frame = [];
+    this.inBootloader = false;
+    this.line = "";
+  }
+
+  emit(bytes) {
+    for (const byte of bytes) this.rx.push(byte);
+  }
+
+  async write(bytes) {
+    for (const byte of bytes) this.writes.push(byte);
+    if (this.silent) return;
+    for (const byte of bytes) this.onByte(byte);
+  }
+
+  onByte(byte) {
+    if (!this.inBootloader) {
+      if (byte === 0) {
+        if (this.inFrame) {
+          if (this.frame.length) this.onFrame(Uint8Array.from(this.frame));
+          this.frame = [];
+          this.inFrame = false;
+        } else {
+          this.inFrame = true;
+          this.frame = [];
+        }
+      } else if (this.inFrame) {
+        if (this.frame.length < 657) this.frame.push(byte);
+      }
+      return;
+    }
+    if (byte === 0x56) {
+      this.emit([0x64]);
+      return;
+    }
+    if (byte === 0x0a) {
+      const line = this.line.trim().toLowerCase();
+      this.line = "";
+      this.emit([line === ":00000001ff" ? 0x5a : 0x4b]);
+      return;
+    }
+    this.line += String.fromCharCode(byte);
+  }
+
+  onFrame(frame) {
+    let message;
+    try {
+      message = decodeMhiFrame(frame, null);
+    } catch {
+      return;
+    }
+    if (message.version !== this.mhiVersion) return;
+    if (message.type === MSG_HELLO) {
+      const hello = fromHex(this.mhiVersion === 1 ? HELLO_ACK_1 : HELLO_ACK_2);
+      this.emit(hello);
+    } else if (message.type === MSG_ENTER_BOOTLOADER && message.seq === 1) {
+      this.emit(fromHex(this.mhiVersion === 1 ? ENTRY_ACK_1 : ENTRY_ACK_2));
+      this.emit([0x4b]);
+      this.inBootloader = true;
+    }
+  }
+
+  async readByte() {
+    return this.rx.length ? this.rx.shift() : null;
+  }
+
+  async drain() {
+    return 0;
+  }
+}
+
+for (const mhiVersion of [1, 2]) {
+  test(`flashes through native MHI entry on wire version ${mhiVersion}`, async () => {
+    const image = parseHexText(HEX);
+    const channel = new ScriptedBoardChannel({ mhiVersion });
+    const logs = [];
+    const count = await flashParsedImage(channel, image, {
+      drainQuietMs: 0, drainTotalMs: 0, probeTimeoutMs: 0,
+      helloTimeoutMs: 100, entryAckTimeoutMs: 100, bootTimeoutMs: 100,
+      getallDelayMs: 0, versionTimeoutMs: 100, firstLineDelayMs: 0,
+      responseTimeoutMs: 100, log: (m) => logs.push(m),
+    });
+    assert.equal(count, 5);
+    assert.ok(channel.writes.length > 0);
+    const logText = logs.join("\n");
+    assert.match(logText, new RegExp(`Probing native MHI handshake \\(wire version ${mhiVersion}\\)`));
+    assert.match(logText, /Native MHI session: N9600A native modem firmware 0\.6\.1/);
+    assert.match(logText, /ENTER_BOOTLOADER/);
+    assert.match(logText, new RegExp(`MHI HELLO wire version ${mhiVersion}: received`));
+    assert.match(logText, /Native ENTER_BOOTLOADER: received/);
+    assert.match(logText, /Bootloader version: d \(dsPIC33EP256GP\)/);
+    assert.ok(!logText.includes("using legacy bootloader entry"));
+  });
+}
+
+test("reports raw received bytes when the serial link is silent", async () => {
+  const image = parseHexText(HEX);
+  const channel = new ScriptedBoardChannel({ silent: true });
+  const logs = [];
+  await assert.rejects(flashParsedImage(channel, image, {
+    drainQuietMs: 0, drainTotalMs: 0, probeTimeoutMs: 0,
+    helloTimeoutMs: 0, entryAckTimeoutMs: 0, bootTimeoutMs: 0,
+    getallDelayMs: 0, versionTimeoutMs: 100, firstLineDelayMs: 0,
+    responseTimeoutMs: 100, log: (m) => logs.push(m),
+  }), /bootloader mode not detected/);
+  const logText = logs.join("\n");
+  assert.match(logText, /MHI HELLO wire version 1: no bytes received\./);
+  assert.match(logText, /MHI HELLO wire version 2: no bytes received\./);
+  assert.match(logText, /No native MHI response; using legacy bootloader entry\./);
+  assert.match(logText, /Probe R: no bytes received\./);
+  assert.match(logText, /GETALL flush: no bytes received\./);
+  assert.match(logText, /Waiting for bootloader K: no bytes received\./);
+  assert.match(logText, /Version probe V: no bytes received\./);
 });
 
 test("only the most recent selection can enable flashing", async (t) => {

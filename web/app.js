@@ -83,7 +83,7 @@ const IMAGES = {
   ofdm: {
     url: "firmware/N9600A-ofdm-v0.6.1.hex",
     name: "NinoTNC 256GP OFDM-FM, MHI v0.6.1",
-    note: "256GP experimental OFDM-FM. First contact uses format 192, then adapts across formats 192–198.",
+    note: "256GP experimental OFDM-FM. First contact uses format 192, then adapts across formats 192-198.",
   },
   ofdm512: {
     url: "firmware/N9600A-512-ofdm-v0.7.2.hex",
@@ -261,6 +261,7 @@ async function flash() {
     await new Promise((resolve) => setTimeout(resolve, 800));
     await disconnect();
   } catch (error) {
+    if (channel?.readError) log(`Serial input error: ${channel.readError.message}`);
     setStatus(els.progressText, error.message, "bad");
     log(`Flash failed: ${error.message}`);
     log("The board may be waiting in the bootloader. Keep it connected and flash again, or reconnect and retry.");
