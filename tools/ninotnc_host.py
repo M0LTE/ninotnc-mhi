@@ -8,7 +8,7 @@ Frame on the wire:
     0x00 + COBS(header + payload + CRC-16/X.25) + 0x00
 
 Header (9 bytes, little endian):
-    version=1, type, seq u16, ack u16, flags u8=0, len u16
+    version=2, type, seq u16, ack u16, flags u8=0, len u16
 
 The session is reliable stop-and-wait in both directions. The host sends
 reliable requests with sequence numbers starting at 1, expects modem reliable
@@ -1438,16 +1438,16 @@ class TermiosTransport:
     def read(self, max_bytes: int, timeout: float) -> bytes:
         if self._closed:
             return b""
-        try:
-            ready, _, _ = select.select([self._fd], [], [], max(0.0, timeout))
-        except (OSError, ValueError):
-            return b""
+        ready, _, _ = select.select([self._fd], [], [], max(0.0, timeout))
         if not ready:
             return b""
         try:
-            return os.read(self._fd, max_bytes)
-        except (BlockingIOError, OSError):
+            data = os.read(self._fd, max_bytes)
+        except BlockingIOError:
             return b""
+        if not data:
+            raise TransportError("end of input on file descriptor")
+        return data
 
     def close(self) -> None:
         if not self._closed:
@@ -1529,11 +1529,12 @@ class SocketTransport:
     def read(self, max_bytes: int, timeout: float) -> bytes:
         self._sock.settimeout(max(0.0, timeout))
         try:
-            return self._sock.recv(max_bytes)
+            data = self._sock.recv(max_bytes)
         except (socket.timeout, BlockingIOError):
             return b""
-        except OSError:
-            return b""
+        if not data:
+            raise TransportError("socket closed by peer")
+        return data
 
     def close(self) -> None:
         self._sock.close()
@@ -1558,16 +1559,16 @@ class FdTransport:
     def read(self, max_bytes: int, timeout: float) -> bytes:
         if self._closed:
             return b""
-        try:
-            ready, _, _ = select.select([self._fd], [], [], max(0.0, timeout))
-        except (OSError, ValueError):
-            return b""
+        ready, _, _ = select.select([self._fd], [], [], max(0.0, timeout))
         if not ready:
             return b""
         try:
-            return os.read(self._fd, max_bytes)
-        except (BlockingIOError, OSError):
+            data = os.read(self._fd, max_bytes)
+        except BlockingIOError:
             return b""
+        if not data:
+            raise TransportError("end of input on file descriptor")
+        return data
 
     def close(self) -> None:
         if not self._closed and self._owns_fd:
@@ -1686,7 +1687,9 @@ class HostSession:
         self.client_name = client_name
         self.host_max_frame = int(host_max_frame)
         self.host_features = int(host_features) & 0xFFFFFFFF
-        self._outstanding: dict[int, LinkAddress] = {}
+        # Requests are correlated by sequence, outcomes by non-unique tag.
+        self._send_tags: dict[int, int] = {}
+        self._outstanding: list[int] = []
         self._decoder = FrameDecoder(max_decoded=max_frame)
         self.event_queue: "queue.Queue[Any]" = queue.Queue()
         self._callbacks: list[Callable[[Any], Any]] = []
@@ -1790,7 +1793,11 @@ class HostSession:
     # -- low level send ------------------------------------------------------
 
     def _write(self, data: bytes) -> None:
-        self.transport.write(data)
+        try:
+            self.transport.write(data)
+        except (OSError, TransportError):
+            self._synthesize_link_closed()
+            raise
         self.last_tx_time = time.monotonic()
 
     def _send_unsequenced(self, msg_type: int, payload: bytes = b"", *,
@@ -1818,8 +1825,15 @@ class HostSession:
 
     # -- timers and input pumping -------------------------------------------
 
+    def _check_lease(self, now: float) -> None:
+        if (self.handshaken and not self.closed and self.lease_ms
+                and now - self.last_tx_time >= self.lease_ms / 1000.0):
+            self._synthesize_link_closed()
+            raise TransportError("host lease expired; call handshake() again")
+
     def _service_timers(self) -> None:
         now = time.monotonic()
+        self._check_lease(now)
         if self._pending is not None and now - self._pending.sent_at >= self.ack_timeout:
             self._write(self._pending.frame)
             self._pending.sent_at = now
@@ -1831,6 +1845,8 @@ class HostSession:
 
     def _next_timer_delay(self, now: float) -> float:
         delays: list[float] = []
+        if self.handshaken and not self.closed and self.lease_ms:
+            delays.append(max(0.0, self.last_tx_time + self.lease_ms / 1000.0 - now))
         if self._pending is not None:
             delays.append(max(0.0, self._pending.sent_at + self.ack_timeout - now))
         elif self.handshaken and not self.closed and not self.bootloader_mode:
@@ -1860,10 +1876,14 @@ class HostSession:
             wait = 0.0
             if remaining > 0.0:
                 wait = min(remaining, self._next_timer_delay(now))
-            data = self.transport.read(4096, wait)
+            try:
+                data = self.transport.read(4096, wait)
+            except (OSError, TransportError):
+                self._synthesize_link_closed()
+                raise
             if data:
                 handled_any = self._feed_bytes(data) or handled_any
-                if stop is not None and stop():
+                if time.monotonic() >= deadline or (stop is not None and stop()):
                     break
                 continue
             if time.monotonic() >= deadline:
@@ -1895,13 +1915,25 @@ class HostSession:
         msg_type = msg.type
         now = time.monotonic()
         if msg_type == MSG_HELLO_ACK:
+            if self.handshaken or self.closed:
+                return
             ack = parse_hello_ack(msg.payload)
+            if ack.selected_version != PROTOCOL_VERSION or ack.modem_max_frame < MIN_FRAME:
+                raise ProtocolError("incompatible HELLO_ACK")
             self.hello_ack = ack
             self.handshaken = True
             self.closed = False
             self.bootloader_mode = False
             self.last_rx_time = now
             self._dispatch(ack)
+            return
+        # Bytes queued before a reconnect must not consume sequence 1.
+        if not self.handshaken:
+            return
+        if self.closed:
+            if (msg_type == MSG_CLOSED and msg.seq != 0
+                    and msg.seq == self.last_acked_modem_seq):
+                self._send_ack(msg.seq)
             return
         if msg_type == MSG_ACK:
             self.last_rx_time = now
@@ -1934,11 +1966,16 @@ class HostSession:
                 self.last_parse_error = str(exc)
                 self.malformed_messages += 1
                 return
-            if isinstance(event, (Transmitted, Dropped)):
-                self._outstanding.pop(event.tag, None)
-            if isinstance(event, Closed):
-                self.closed = True
-                self._outstanding.clear()
+            if isinstance(event, SendResponse):
+                tag = self._send_tags.pop(event.corr_seq, None)
+                if tag is not None and event.result == 0:
+                    self._outstanding.append(tag)
+            elif isinstance(event, (Transmitted, Dropped)):
+                if event.tag in self._outstanding:
+                    self._outstanding.remove(event.tag)
+            elif isinstance(event, Closed):
+                self._synthesize_link_closed()
+                return
             self._dispatch(event)
             return
         if self.last_acked_modem_seq != 0 and msg.seq == self.last_acked_modem_seq:
@@ -1992,11 +2029,12 @@ class HostSession:
         """
         if not self.handshaken or self.closed:
             return
-        tags = list(self._outstanding.keys())
-        for tag in tags:
-            self._dispatch(Dropped(tag=tag, reason=3))
-        self._outstanding.clear()
         self.closed = True
+        self._pending = None
+        self._send_tags.clear()
+        outstanding, self._outstanding = self._outstanding, []
+        for tag in outstanding:
+            self._dispatch(Dropped(tag=tag, reason=3))
         self._dispatch(Closed())
 
     def _require_feature(self, bit: int, name: str) -> None:
@@ -2015,18 +2053,19 @@ class HostSession:
         if self.handshaken and not self.closed and not self.bootloader_mode:
             self._synthesize_link_closed()
         self._reset_session_state()
+        self._send_tags.clear()
         self._outstanding.clear()
         self.closed = False
         self.bootloader_mode = False
         self.handshaken = False
         self.hello_ack = None
         self._decoder.reset()
-        waiter = self._add_waiter(HelloAck)
         hello_frame = encode_frame(
             MSG_HELLO, encode_hello(name, self.host_max_frame,
                                     self.host_features))
         deadline = time.monotonic() + timeout
         next_send = time.monotonic()
+        waiter = self._add_waiter(HelloAck)
         try:
             while not waiter.done:
                 now = time.monotonic()
@@ -2046,6 +2085,7 @@ class HostSession:
             self._remove_waiter(waiter)
 
     def _require_session(self) -> None:
+        self._check_lease(time.monotonic())
         if self.bootloader_mode:
             raise RuntimeError("modem is in bootloader mode")
         if not self.handshaken or self.closed:
@@ -2072,7 +2112,13 @@ class HostSession:
         deadline = time.monotonic() + timeout
         if self._pending is not None:
             self._wait_until(lambda: self._pending is None, deadline, "pending ACK")
+            self._require_session()
+        assert self.hello_ack is not None
+        if len(payload) + MIN_FRAME > self.hello_ack.modem_max_frame:
+            raise ValueError("request exceeds modem maximum decoded frame size")
         seq = self._alloc_host_seq()
+        if msg_type == MSG_SEND:
+            self._send_tags[seq] = struct.unpack_from("<I", payload)[0]
         waiter: Optional[_Waiter] = None
         if response_cls is not None:
             if predicate is None:
@@ -2111,17 +2157,8 @@ class HostSession:
         payload = encode_send(
             datagram, to, from_, tag=tag, protocol=protocol,
             expedited=expedited, report_wanted=report_wanted)
-        key = tag & 0xFFFFFFFF
-        self._outstanding[key] = to
-        try:
-            response = self._reliable_request(
-                MSG_SEND, payload, SendResponse, timeout=timeout)
-        except Exception:
-            self._outstanding.pop(key, None)
-            raise
-        if response.result != 0:
-            self._outstanding.pop(key, None)
-        return response
+        return self._reliable_request(
+            MSG_SEND, payload, SendResponse, timeout=timeout)
 
     def set_config(self, *, keyup_ms: Optional[int] = None,
                    preamble_ms: Optional[int] = None,
@@ -2205,6 +2242,7 @@ class HostSession:
         deadline = time.monotonic() + timeout
         if self._pending is not None:
             self._wait_until(lambda: self._pending is None, deadline, "pending ACK")
+            self._require_session()
         seq = self._alloc_host_seq()
         frame = encode_frame(MSG_ENTER_BOOTLOADER, b"", seq=seq)
         self._pending = _PendingFrame(
@@ -2217,7 +2255,7 @@ class HostSession:
 
         def entered() -> bool:
             return (self._pending is None
-                    or b"K" in self._decoder.peek_buffered())
+                    or self._decoder.peek_buffered() == b"K")
 
         try:
             while not entered():
@@ -2234,7 +2272,7 @@ class HostSession:
             return leftover
         except TimeoutError:
             leftover = self._decoder.take_buffered()
-            if b"K" in leftover:
+            if leftover == b"K":
                 self._pending = None
                 self.bootloader_mode = True
                 self._decoder.reset()
@@ -2641,7 +2679,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         session = _open_cli_session(args)
         return commands[args.command](session, args)
-    except (TimeoutError, ProtocolError, TransportError, RuntimeError, OSError) as exc:
+    except (TimeoutError, ProtocolError, TransportError, RuntimeError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     finally:
