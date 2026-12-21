@@ -690,6 +690,17 @@ def decode_wire_frame(chunk: bytes) -> host.Message:
 
 
 class FramingTests(unittest.TestCase):
+    def test_matches_mhi_v2_conformance_vectors(self) -> None:
+        vectors = (
+            (host.MSG_PING, "78563412", 0, 0, "0003020401010101020407785634129dd900"),
+            (host.MSG_ACK, "", 0, 65535, "000302030103ffff010103459000"),
+            (host.MSG_CLOSE, "", 1, 0, "0004022a01010101010103eb2500"),
+        )
+        for kind, payload, seq, ack, wire in vectors:
+            with self.subTest(kind=kind):
+                self.assertEqual(host.encode_frame(kind, bytes.fromhex(payload),
+                                                   seq=seq, ack=ack), bytes.fromhex(wire))
+
     def test_crc16_x25_vector_and_residue(self) -> None:
         self.assertEqual(host.crc16_x25(b"123456789"), 0x906E)
         raw = host.encode_decoded_message(host.MSG_DROPPED, b"\x01\x02\x03", seq=7)
@@ -1025,6 +1036,21 @@ class HostSessionTests(unittest.TestCase):
             session.disconnect()
             self.assertEqual(session.drain_events(),
                              [host.Dropped(17, 3), host.Closed()])
+
+    def test_writes_do_not_extend_the_receive_lease(self) -> None:
+        transport, modem, session, _ = make_session()
+        modem.auto_transmit = False
+        session.set_identity("M0LTE")
+        session.send(b"x", host.LinkAddress.everyone(),
+                     host.LinkAddress.from_ascii("M0LTE"), tag=19)
+        session.drain_events()
+        transport.read = lambda max_bytes, timeout: b""
+        session._send_ping()
+        session.last_rx_time -= session.lease_ms / 1000.0 + 1
+        with self.assertRaises(host.TransportError):
+            session.pump()
+        self.assertEqual(session.drain_events(),
+                         [host.Dropped(19, 3), host.Closed()])
 
     def test_oversize_request_does_not_consume_sequence(self) -> None:
         transport, _, session, _ = make_session()

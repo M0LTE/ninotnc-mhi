@@ -1703,6 +1703,7 @@ class HostSession:
         self.ping_token = 0
         self.last_rx_time: Optional[float] = None
         self.last_tx_time = time.monotonic()
+        self._last_ping_time = self.last_tx_time
         self.last_parse_error: Optional[str] = None
         self.malformed_messages = 0
         self._reset_session_state()
@@ -1821,15 +1822,22 @@ class HostSession:
                 self.ping_token = 1
             token = self.ping_token
         self._send_unsequenced(MSG_PING, encode_ping(token))
+        self._last_ping_time = self.last_tx_time
         return token & 0xFFFFFFFF
 
     # -- timers and input pumping -------------------------------------------
 
     def _check_lease(self, now: float) -> None:
         if (self.handshaken and not self.closed and self.lease_ms
-                and now - self.last_tx_time >= self.lease_ms / 1000.0):
+                and now >= self._lease_deadline()):
             self._synthesize_link_closed()
             raise TransportError("host lease expired; call handshake() again")
+
+    def _lease_deadline(self) -> float:
+        last_rx = self.last_rx_time
+        if last_rx is None:
+            last_rx = self.last_tx_time
+        return min(last_rx, self.last_tx_time) + self.lease_ms / 1000.0
 
     def _service_timers(self) -> None:
         now = time.monotonic()
@@ -1839,18 +1847,22 @@ class HostSession:
             self._pending.sent_at = now
             self._pending.attempts += 1
         if (self.handshaken and not self.closed and not self.bootloader_mode
-                and self._pending is None
-                and now - self.last_tx_time >= self.heartbeat_interval):
+                and now - self._last_ping_time >= self.heartbeat_interval
+                and (self._pending is not None
+                     or now - self.last_tx_time >= self.heartbeat_interval)):
             self._send_ping()
 
     def _next_timer_delay(self, now: float) -> float:
         delays: list[float] = []
         if self.handshaken and not self.closed and self.lease_ms:
-            delays.append(max(0.0, self.last_tx_time + self.lease_ms / 1000.0 - now))
+            delays.append(max(0.0, self._lease_deadline() - now))
         if self._pending is not None:
             delays.append(max(0.0, self._pending.sent_at + self.ack_timeout - now))
-        elif self.handshaken and not self.closed and not self.bootloader_mode:
-            delays.append(max(0.0, self.last_tx_time + self.heartbeat_interval - now))
+        if self.handshaken and not self.closed and not self.bootloader_mode:
+            last_ping_due = self._last_ping_time + self.heartbeat_interval
+            if self._pending is None:
+                last_ping_due = max(last_ping_due, self.last_tx_time + self.heartbeat_interval)
+            delays.append(max(0.0, last_ping_due - now))
         if not delays:
             return 3600.0
         return min(delays)
