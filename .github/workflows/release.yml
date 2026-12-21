@@ -57,8 +57,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release
-          cp prebuilt/*.hex prebuilt/hello-world.wav release/
-          (cd release && sha256sum *.hex *.wav > SHA256SUMS)
+          cp prebuilt/*.hex release/
+          (cd release && sha256sum *.hex > SHA256SUMS)
           tag="${GITHUB_REF_NAME}"
           gh api -X POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
             -f tag_name="$tag" --jq .body > release/generated-notes.md
@@ -79,4 +79,4 @@ jobs:
           if [[ "$tag" == *-* ]]; then
             args+=(--prerelease)
           fi
-          gh release create "$tag" release/*.hex release/hello-world.wav release/SHA256SUMS "${args[@]}"
+          gh release create "$tag" release/*.hex release/SHA256SUMS "${args[@]}"

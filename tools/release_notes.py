@@ -2,9 +2,8 @@
 """Build the release-notes header with a linked table of prebuilt images.
 
 Prints Markdown with a table linking every file in prebuilt/*.hex to its
-GitHub release download URL, plus links for hello-world.wav and
-SHA256SUMS. The release workflow prepends the output to GitHub's
-generated release notes.
+GitHub release download URL, plus a link for SHA256SUMS. The release
+workflow prepends the output to GitHub's generated release notes.
 """
 from __future__ import annotations
 
@@ -102,9 +101,7 @@ def build_notes(tag: str, repository: str) -> str:
         lines.append(f"| [{name}]({base}{name}) | {target} | {description} |")
     lines += [
         "",
-        f"Also attached: [hello-world.wav]({base}hello-world.wav) (57600 Hz "
-        f"AFSK hello recording) and [SHA256SUMS]({base}SHA256SUMS) for all "
-        "release assets.",
+        f"SHA-256 checksums for all release assets: [SHA256SUMS]({base}SHA256SUMS).",
     ]
     return "\n".join(lines) + "\n"
 

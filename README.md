@@ -71,9 +71,8 @@ Pushing a `vMAJOR.MINOR.PATCH` tag runs `.github/workflows/release.yml`.
 It validates the tag, runs the host C tests, Python host/flasher tests and
 web flasher tests, verifies every committed `prebuilt/*.hex` image against
 the bootloader contract, and creates a GitHub release with a description
-table linking and describing each prebuilt image, plus `hello-world.wav`
-and a `SHA256SUMS` file. Tags with a suffix such as `-rc1` are published as
-prereleases.
+table linking and describing each prebuilt image, plus a `SHA256SUMS`
+file. Tags with a suffix such as `-rc1` are published as prereleases.
 
 ## Status
 
