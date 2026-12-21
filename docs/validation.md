@@ -1395,3 +1395,30 @@ path, build and prebuilt image stay byte-identical
   timing, ADC/PWM audio, flash/bootloader handoff, analog deviation and
   spectral limits, and over-air noisy validation remain for a 512GP
   board (issue #1).
+
+### Dual-NinoTNC cross-cable hardware test (2026-12-21)
+
+A second NinoTNC 256GP was attached as `/dev/ttyACM1` on `pi@radio3` and cross-cabled directly to the first at `/dev/ttyACM0` for audio and serial testing, without radios between them. The second board initially ran stock NinoTNC v3.44 (SW1 1111 KISS SETHW mode, SIGNALS 0100, TX delay zero, deviation midpoint). Stock modes were selected over KISS `SETHW` (command `0x06`, payload mode + 16); custom images were flashed to `/dev/ttyACM0` over the native bootloader path, and stock v3.44 was restored to `/dev/ttyACM1` over the native path before interop runs. No firmware source was changed in this pass.
+
+**Stock-versus-custom interop.** Each direction sent the standard 27-byte `HELLO>CQ: hello world` AX.25 UI frame. Stock transmit was sent over KISS and checked for a matching custom MHI `RECEIVED` event; custom transmit was sent over MHI and checked for a matching KISS data frame from stock. Two attempts were made in each direction unless noted:
+
+| Mode | Stock -> custom | Custom -> stock | Notes |
+|---:|---:|---:|---|
+| mule 6 | 2/2 | 2/2 | AFSK 1200 AX.25 |
+| 0 | 2/2 | 2/2 | GFSK 9600 AX.25 |
+| 1 | 0/2 | 2/2 | custom RX real-time drop, known C4FSK issue |
+| 2 | 2/2 | 2/2 | GFSK 9600 IL2P |
+| 3 | 0/2 | 2/2 | custom RX real-time drop, known C4FSK issue |
+| 4 | 2/2 | 2/2 | GFSK 4800 IL2P |
+| 5 | 2/2 | 2/2 | QPSK 3600 IL2P |
+| 7 | 3/3 | 3/3 | AFSK 1200 IL2P |
+| 8 | 2/2 | 2/2 | BPSK 300 IL2P |
+| 9 | 2/2 | 2/2 | QPSK 600 IL2P |
+| 10 | 2/2 | 2/2 | BPSK 1200 IL2P |
+| 11 | 3/3 | 0/5 | stock RX also failed 0/4 queued bursts; custom-to-custom mode 11 decoded both ways |
+| 12 | 3/3 | 2/5 | stock RX decoded only after three earlier bursts, matching its known warm-up sensitivity |
+| 14 | 2/2 | 2/2 | AFSK 300 IL2P |
+
+Modes 1 and 3 custom receivers still fail live stock transmission as recorded in the earlier all-mode pass; mode 11 stock receive remains unverified for custom transmit (custom-to-custom mode 11 worked in both directions), and mode 12 stock receive needs repeated bursts.
+
+**Two custom OFDM instances.** Both boards were flashed with `prebuilt/N9600A-ofdm-v0.6.0.hex` and opened as separate MHI sessions (`M0LTE-1` on `/dev/ttyACM0`, `M0LTE-2` on `/dev/ttyACM1`). Broadcast and located bursts decoded in both directions, including 27-byte located and 29-byte Everyone datagrams; 28-byte located and 30-byte Everyone sends returned `TooLarge`. `LinkState` reported located format 192, rate 1273 bit/s, rooms 27/29 and path state Up; both boards reported the RV2 format cap as 192, so adaptive format changes above 192 were not exercised. The direct audio link was marginal: after a fresh boot of both boards, broadcasts decoded 4/5 in each direction and located messages decoded 4/5 from A to B and 2/5 from B to A, with retries eventually succeeding. Receiver recommendations settled at format 192, indicating the direct-cable level leaves little OFDM SNR margin. This needs cable attenuation or level adjustment before claiming reliable direct-wired OFDM operation. Both boards were left running OFDM v0.6.0 at the end of the pass.
