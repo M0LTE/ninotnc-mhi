@@ -28,7 +28,7 @@ typedef struct {
     uint8_t cur;           /* partial byte, LSB first */
     uint8_t fbits;         /* bits in cur, 0..7 */
     uint8_t ones;          /* consecutive 1 bits seen */
-    uint8_t flag_wait_zero;
+    uint8_t in_frame;
     uint8_t overflow;
 } hdlc_rx_t;
 
@@ -52,10 +52,10 @@ void hdlc_rx_rebind(hdlc_rx_t *rx, uint8_t *buf, uint16_t cap);
 /* Feed one HDLC data bit (after NRZI decoding). Returns 1 when a flag
  * closed a frame that contained at least one complete byte. The bytes are
  * in rx->buf[0..rx->frame_len), and rx->frame_len is set. The caller should
- * validate the FCS. Partial bits preceding a flag are discarded.
+ * validate the FCS. Partial frames and aborts are discarded.
  *
  * The decoder resets automatically for the next frame; to switch buffers
- * call hdlc_rx_init() with the next destination before feeding more bits. */
+ * call hdlc_rx_rebind() with the next destination before feeding more bits. */
 uint8_t hdlc_rx_bit(hdlc_rx_t *rx, uint8_t bit);
 
 #endif /* HELLO_HDLC_H */

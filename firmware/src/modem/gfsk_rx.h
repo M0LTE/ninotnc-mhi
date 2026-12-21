@@ -25,7 +25,7 @@
 #define GFSK_RX_MODE2 2u
 #define GFSK_RX_MODE4 4u
 #define GFSK_RX_FILTER_TAPS 57u
-#define GFSK_RX_MAX_FRAME AX25_MAX_FRAME
+#define GFSK_RX_MAX_FRAME (AX25_MAX_FRAME + 2u) /* optional protocol wrapper */
 
 typedef enum {
     GFSK_RX_OK = 0,

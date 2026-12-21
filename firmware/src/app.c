@@ -3411,7 +3411,7 @@ static void service_ofdm_rx(void)
         if (g_psk_adc_tail >= PSK_ADC_RING_SIZE) {
             g_psk_adc_tail = 0u;
         }
-        sum_abs += (uint32_t)(sample < 0 ? -sample : sample);
+        sum_abs += (uint32_t)(sample < 0 ? -(int32_t)sample : sample);
         count++;
         if (g_ofdm_rx_ready != 0u && tx_busy == 0u
 #if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
@@ -4844,7 +4844,7 @@ void __attribute__((interrupt, no_auto_psv)) _AD1Interrupt(void)
         return;
     }
 #endif
-    sample = (int16_t)(((int32_t)ADC1BUF0 - 2048) << 4);
+    sample = (int16_t)(((int32_t)ADC1BUF0 - 2048) * 16L);
 #if APP_MODE == 192
     /* Decimate 57.6 kHz ADC samples to 12 kHz in the ISR so the receiver
      * ring stores 1024 12 kHz samples (85 ms) instead of 1024 raw samples

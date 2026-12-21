@@ -490,12 +490,12 @@ int c4fsk_rx_push_sample(c4fsk_rx_t *rx, int16_t sample)
 
     delta = filtered - (int32_t)rx->prev_filtered;
     if (rx->upsample == 1u) {
-        c4fsk_rx_point(rx, filtered << 8);
+        c4fsk_rx_point(rx, filtered * 256L);
     } else {
         int32_t half_delta = (delta >= 0) ? (delta >> 1) : -((-delta) >> 1);
         int32_t mid = (int32_t)rx->prev_filtered + half_delta;
-        c4fsk_rx_point(rx, mid << 8);
-        c4fsk_rx_point(rx, filtered << 8);
+        c4fsk_rx_point(rx, mid * 256L);
+        c4fsk_rx_point(rx, filtered * 256L);
     }
     rx->prev_filtered = filtered;
     return C4FSK_RX_OK;

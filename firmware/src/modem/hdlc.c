@@ -105,7 +105,7 @@ void hdlc_rx_init(hdlc_rx_t *rx, uint8_t *buf, uint16_t cap)
     rx->cur = 0u;
     rx->fbits = 0u;
     rx->ones = 0u;
-    rx->flag_wait_zero = 0u;
+    rx->in_frame = 0u;
     rx->overflow = 0u;
 }
 
@@ -122,8 +122,7 @@ void hdlc_rx_rebind(hdlc_rx_t *rx, uint8_t *buf, uint16_t cap)
 
 static void push_data_bit(hdlc_rx_t *rx, uint8_t bit)
 {
-    if (rx->buf == 0 || rx->len >= rx->cap) {
-        rx->overflow = 1u;
+    if (!rx->in_frame || rx->overflow) {
         return;
     }
     if (bit) {
@@ -131,7 +130,13 @@ static void push_data_bit(hdlc_rx_t *rx, uint8_t bit)
     }
     rx->fbits++;
     if (rx->fbits == 8u) {
-        rx->buf[rx->len++] = rx->cur;
+        /* Only complete bytes consume capacity. Six speculative flag
+         * bits may follow the very last byte of a full buffer. */
+        if (rx->buf == 0 || rx->len >= rx->cap) {
+            rx->overflow = 1u;
+        } else {
+            rx->buf[rx->len++] = rx->cur;
+        }
         rx->cur = 0u;
         rx->fbits = 0u;
     }
@@ -152,31 +157,29 @@ uint8_t hdlc_rx_bit(hdlc_rx_t *rx, uint8_t bit)
             rx->ones++;
         }
         if (rx->ones == 6u) {
-            uint8_t complete = (uint8_t)(rx->len > 0u && !rx->overflow &&
-                                         rx->buf != 0);
-            if (complete) {
-                rx->frame_len = rx->len;
-            }
-            /* The flag's leading zero and its five 1 bits may sit in the
-             * partial byte; complete bytes already in buf are the frame.
-             * Discard the partial byte. */
-            reset_accumulator(rx);
-            rx->flag_wait_zero = 1u;
-            return complete;
+            /* The next bit distinguishes a flag from an abort. */
+            return 0u;
         }
         if (rx->ones >= 7u) {
             /* Seven or more 1 bits: abort/idle, not a valid flag. */
             reset_accumulator(rx);
-            rx->flag_wait_zero = 0u;
+            rx->in_frame = 0u;
             return 0u;
         }
         push_data_bit(rx, 1u);
     } else {
-        if (rx->flag_wait_zero) {
-            /* Terminating zero of the 01111110 flag. */
-            rx->flag_wait_zero = 0u;
+        if (rx->ones == 6u) {
+            /* The leading zero and five ones of 01111110 are still in
+             * cur. A valid frame ends on a byte boundary before them. */
+            uint8_t complete = (uint8_t)(rx->len > 0u && !rx->overflow &&
+                                         rx->fbits == 6u && rx->cur == 0x3eu);
+            if (complete) {
+                rx->frame_len = rx->len;
+            }
+            reset_accumulator(rx);
+            rx->in_frame = 1u;
             rx->ones = 0u;
-            return 0u;
+            return complete;
         }
         if (rx->ones >= 7u) {
             /* First zero after an idle/abort run of ones: resynchronise. */

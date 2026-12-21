@@ -28,7 +28,7 @@
 #define AFSK_RX_MODE12 12u
 #define AFSK_RX_MODE14 14u
 #define AFSK_RX_LPF_TAPS 97u
-#define AFSK_RX_MAX_FRAME AX25_MAX_FRAME
+#define AFSK_RX_MAX_FRAME (AX25_MAX_FRAME + 2u) /* optional protocol wrapper */
 
 typedef enum {
     AFSK_RX_OK = 0,

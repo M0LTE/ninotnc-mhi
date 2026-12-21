@@ -212,6 +212,18 @@ static void test_packing(void)
 
 static void test_loopback(void)
 {
+    {
+        uint8_t wrapped[AX25_MAX_PAYLOAD + 2u];
+        capture_t full;
+        uint16_t j;
+        for (j = 0u; j < sizeof(wrapped); j++) wrapped[j] = (uint8_t)j;
+        wrapped[0] = 0xffu;
+        CHECK(loopback(GFSK_TX_MODE0, wrapped, sizeof(wrapped), 50u, 1000, 0,
+                       &full, 0) == 1 && full.lens[0] == sizeof(wrapped) &&
+              !memcmp(full.frames[0], wrapped, sizeof(wrapped)),
+              "maximum wrapped datagram with FCS");
+    }
+
     uint8_t frame[600];
     uint8_t expected[600];
     uint16_t flen;

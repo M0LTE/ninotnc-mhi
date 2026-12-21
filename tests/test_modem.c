@@ -252,6 +252,25 @@ static void test_hdlc_codec(void)
         }
     }
 
+    /* At capacity, the six speculative bits of a closing flag do not
+     * belong to the data buffer. Wait for its zero to rule out abort. */
+    memset(frame, 0xff, sizeof(frame));
+    nbits = (uint16_t)hdlc_encode(frame, sizeof(frame), bits, sizeof(bits), 1u, 1u);
+    for (trial = 0; trial < 3; trial++) {
+        hdlc_rx_init(&rx, out, (uint16_t)(sizeof(out) - (trial == 1)));
+        got = 0;
+        for (i = 0; i < nbits; i++) {
+            uint8_t b = (uint8_t)((bits[i >> 3] >> (i & 7u)) & 1u);
+            if (trial == 2 && i == nbits - 1u) b = 1u;
+            got += hdlc_rx_bit(&rx, b);
+        }
+        CHECK(got == (trial == 0), "HDLC capacity/abort trial %d", trial);
+        if (got) {
+            CHECK(rx.frame_len == sizeof(frame) && !memcmp(out, frame, sizeof(frame)),
+                  "full HDLC buffer round trip");
+        }
+    }
+
     /* Back-to-back frames sharing one closing/opening flag. */
     {
         uint8_t f1[32];
