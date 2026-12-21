@@ -151,6 +151,16 @@ export class WebSerialChannel {
       parity: "none",
       flowControl: "none",
     });
+    if (typeof this.port.setSignals === "function") {
+      try {
+        await this.port.setSignals({
+          dataTerminalReady: true,
+          requestToSend: true,
+        });
+      } catch {
+        // Some serial drivers reject modem control line requests.
+      }
+    }
     this.reader = this.port.readable.getReader();
     this.writer = this.port.writable.getWriter();
     this._reading = this._readLoop();
@@ -189,6 +199,7 @@ export class WebSerialChannel {
   async write(bytes) {
     if (this.closed) throw new FlashError("serial port is closed");
     const data = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes);
+    await this.writer.ready;
     await this.writer.write(data);
   }
 
