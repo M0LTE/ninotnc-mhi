@@ -3,11 +3,11 @@
 #include <string.h>
 
 /* Linear SNR thresholds (Q8, 256 = 0 dB) for formats 192..198. */
-static const uint16_t m0_adapt_need_q8[7] = {
+static const M0_OFDM_PROG_CONST uint16_t m0_adapt_need_q8[7] = {
     1400u, 1500u, 1600u, 1700u, 1800u, 1900u, 2000u
 };
 
-static const uint16_t m0_adapt_query_wait_ms[M0_ADAPT_QUERY_MAX] = {
+static const M0_OFDM_PROG_CONST uint16_t m0_adapt_query_wait_ms[M0_ADAPT_QUERY_MAX] = {
     2000u, 4000u, 8000u, 16000u, 32000u, 60000u
 };
 
@@ -294,7 +294,7 @@ uint8_t m0_adapt_recommend(uint16_t snr_q8, uint8_t cap)
         }
     }
     for (f = M0_ADAPT_FIRST_FORMAT; f <= limit; f++) {
-        if (snr_q8 >= m0_adapt_need_q8[f - M0_ADAPT_FIRST_FORMAT]) {
+        if (snr_q8 >= M0_PRD_U16(m0_adapt_need_q8, f - M0_ADAPT_FIRST_FORMAT)) {
             best = f;
         } else {
             break;
@@ -306,6 +306,11 @@ uint8_t m0_adapt_recommend(uint16_t snr_q8, uint8_t cap)
 static void peer_clear(m0_peer_t *p)
 {
     memset(p, 0, sizeof(*p));
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+    p->tune_sent_high = 0xFFu;
+    p->sent_bar_offset = 0xFFu;
+    p->drive_bar_offset = 0xFFu;
+#endif
 }
 
 static void peer_expire(m0_peer_t *p, uint32_t now_ms)
@@ -695,7 +700,7 @@ void m0_adapt_query_sent(m0_adapt_t *a, m0_peer_t *p, uint32_t now_ms)
     if (p->tx_query_count < M0_ADAPT_QUERY_MAX) {
         p->tx_query_count++;
     }
-    wait = m0_adapt_query_wait_ms[p->tx_query_count - 1u];
+    wait = M0_PRD_U16(m0_adapt_query_wait_ms, p->tx_query_count - 1u);
     if (a != NULL) {
         wait = (uint16_t)(wait + (uint16_t)(rng_next(a) % 1001ul));
     }
@@ -731,3 +736,462 @@ void m0_adapt_no_answer(m0_peer_t *p)
         p->tx_silences++;
     }
 }
+
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+#define M0_ADAPT_BAR_MS 600000ul
+#define M0_ADAPT_BAR_MAX_MS 86400000ul
+#define M0_ADAPT_TUNE_BACKOFF_MS 60000ul
+#define M0_ADAPT_TUNE_BACKOFF_MAX_MS 3600000ul
+#define M0_ADAPT_DRIVE_HOLD_BURSTS 10u
+#define M0_ADAPT_DRIVE_EARLY_PACE 4u
+#define M0_ADAPT_DRIVE_EARLY_WINDOW 20u
+#define M0_ADAPT_DRIVE_LATE_PACE 20u
+#define M0_ADAPT_DRIVE_GAIN_CDB 50
+#define M0_ADAPT_DRIVE_UNDO_BURSTS 5u
+#define M0_ADAPT_SENDER_TRIALS_BAR 16u
+
+static uint8_t m0_time_before(uint32_t now, uint32_t until)
+{
+    return (uint8_t)((int32_t)(now - until) < 0);
+}
+
+static uint32_t m0_bar_ms(uint8_t count)
+{
+    uint32_t ms = M0_ADAPT_BAR_MS;
+    uint8_t i;
+    for (i = 0u; i < count && ms < M0_ADAPT_BAR_MAX_MS; i++) {
+        ms <<= 1;
+    }
+    return (ms > M0_ADAPT_BAR_MAX_MS) ? M0_ADAPT_BAR_MAX_MS : ms;
+}
+
+static uint8_t m0_peer_max_drive(const m0_peer_t *p, uint8_t format)
+{
+    uint8_t limit;
+    (void)format;
+    if (p == NULL || !p->transmit_valid || p->transmit_len < 4u) {
+        return M0_ADAPT_DRIVE_MAX;
+    }
+    limit = (uint8_t)((p->transmit_item[3] >> 4) & 0x0Fu);
+    if (limit == 15u || limit < 6u) {
+        return 0u;
+    }
+    limit = (uint8_t)(limit - 6u);
+    return (limit > M0_ADAPT_DRIVE_MAX) ? M0_ADAPT_DRIVE_MAX : limit;
+}
+
+uint8_t m0_adapt_tune_decode(uint8_t tune_byte, m0_tune_t *out)
+{
+    uint8_t used = (uint8_t)(tune_byte & 0x0Fu);
+    uint8_t high = (uint8_t)(tune_byte >> 4);
+    m0_tune_t local;
+
+    if (out == NULL) {
+        out = &local;
+    }
+    out->used = (used <= M0_ADAPT_DRIVE_MAX) ? used : 0u;
+    out->advised_valid = 0u;
+    out->advised = 0u;
+    out->barred = 0u;
+    if (high <= M0_ADAPT_DRIVE_MAX) {
+        out->advised_valid = 1u;
+        out->advised = high;
+    } else if (high >= 4u && high <= 7u) {
+        out->advised_valid = 1u;
+        out->advised = (uint8_t)(high - 4u);
+        out->barred = 1u;
+    }
+    return 1u;
+}
+
+uint8_t m0_adapt_tune_encode(uint8_t used_offset, uint8_t advised_valid,
+                             uint8_t advised, uint8_t barred)
+{
+    uint8_t used;
+    uint8_t high;
+
+    used = (used_offset > M0_ADAPT_DRIVE_MAX) ? M0_ADAPT_DRIVE_MAX :
+           used_offset;
+    if (advised_valid != 0u) {
+        if (advised > M0_ADAPT_DRIVE_MAX) {
+            advised = M0_ADAPT_DRIVE_MAX;
+        }
+        high = (uint8_t)(advised + ((barred != 0u) ? 4u : 0u));
+    } else {
+        high = (barred != 0u) ? 4u : M0_ADAPT_TUNE_NONE;
+    }
+    return (uint8_t)(used | (uint8_t)(high << 4));
+}
+
+void m0_adapt_heard_tune(m0_peer_t *p, uint8_t tune_byte,
+                         uint8_t addressed_to_us, uint32_t now)
+{
+    m0_tune_t tune;
+    uint8_t old;
+
+    if (p == NULL) {
+        return;
+    }
+    (void)m0_adapt_tune_decode(tune_byte, &tune);
+    p->tune_heard = 1u;
+    p->tune_sent_since_heard = 0u;
+    p->tune_give_up_until = 0ul;
+    p->tune_backoff_count = 0u;
+    if (addressed_to_us == 0u) {
+        return;
+    }
+    old = p->advised_valid ? p->advised_offset : 0u;
+    if (tune.advised_valid != 0u) {
+        if (tune.advised > old) {
+            p->sent_trials = 0u;
+            if (p->sent_format != 0u) {
+                p->sent_bar_until = 0ul;
+                p->sent_bar_offset = 0xFFu;
+                p->sent_bar_count = 0u;
+            }
+        } else if (tune.advised <= old &&
+                   p->sent_trials >= M0_ADAPT_SENDER_TRIALS_BAR &&
+                   p->sent_format != 0u) {
+            p->sent_bar_offset = (uint8_t)(old + 1u);
+            p->sent_bar_until = (uint32_t)(now +
+                                           m0_bar_ms(p->sent_bar_count));
+            if (p->sent_bar_count < 255u) {
+                p->sent_bar_count++;
+            }
+            p->sent_trials = 0u;
+        }
+        p->advised_valid = 1u;
+        p->advised_offset = tune.advised;
+        p->advised_barred = tune.barred;
+    } else {
+        p->advised_barred = tune.barred;
+    }
+}
+
+uint8_t m0_adapt_can_tune(const m0_peer_t *p, uint8_t own_station,
+                          uint8_t peer_station, uint32_t now)
+{
+    if (p == NULL || peer_station == 0u || peer_station > 63u) {
+        return 0u;
+    }
+    if (p->tune_heard != 0u) {
+        return 1u;
+    }
+    if (own_station == 0u || own_station >= peer_station ||
+        !p->heard_once) {
+        return 0u;
+    }
+    return (uint8_t)!m0_time_before(now, p->tune_give_up_until);
+}
+
+static uint8_t m0_trials_barred_for(const m0_peer_t *p, uint32_t now)
+{
+    if (p == NULL || !p->drive_advice_valid) {
+        return 0u;
+    }
+    if (m0_time_before(now, p->drive_bar_until) &&
+        p->drive_bar_offset == (uint8_t)(p->drive_advice + 1u)) {
+        return 1u;
+    }
+    return 0u;
+}
+
+uint8_t m0_adapt_tune_for(m0_peer_t *p, uint8_t own_station, uint8_t dest,
+                          uint8_t format, uint8_t used_offset_db,
+                          uint32_t now, uint8_t *tune_byte)
+{
+    uint8_t barred;
+    uint8_t high;
+
+    (void)format;
+    if (p == NULL || tune_byte == NULL || dest == 0u ||
+        dest > 63u) {
+        return 0u;
+    }
+    if (!m0_adapt_can_tune(p, own_station, dest, now)) {
+        return 0u;
+    }
+    barred = m0_trials_barred_for(p, now);
+    if (p->drive_advice_valid) {
+        high = (uint8_t)(p->drive_advice +
+                         ((barred != 0u) ? 4u : 0u));
+    } else {
+        high = (barred != 0u) ? 4u : M0_ADAPT_TUNE_NONE;
+    }
+    if (used_offset_db == 0u) {
+        if (!p->tune_heard && own_station > dest) {
+            return 0u;
+        }
+        if (!p->drive_advice_valid && barred == 0u) {
+            return 0u;
+        }
+        if (p->tune_bursts_since_sent < 8u &&
+            high == p->tune_sent_high) {
+            return 0u;
+        }
+    }
+    *tune_byte = m0_adapt_tune_encode(used_offset_db,
+                                      p->drive_advice_valid,
+                                      p->drive_advice, barred);
+    return 1u;
+}
+
+void m0_adapt_tune_sent(m0_peer_t *p, uint8_t tune_byte, uint32_t now)
+{
+    uint32_t wait;
+    uint8_t i;
+
+    if (p == NULL) {
+        return;
+    }
+    p->tune_sent_high = (uint8_t)(tune_byte >> 4);
+    p->tune_bursts_since_sent = 0u;
+    if (p->tune_sent_since_heard < 255u) {
+        p->tune_sent_since_heard++;
+    }
+    if (p->tune_sent_since_heard >= 3u) {
+        p->tune_sent_since_heard = 0u;
+        wait = M0_ADAPT_TUNE_BACKOFF_MS;
+        for (i = 0u; i < p->tune_backoff_count &&
+                    wait < M0_ADAPT_TUNE_BACKOFF_MAX_MS; i++) {
+            wait <<= 1;
+        }
+        if (wait > M0_ADAPT_TUNE_BACKOFF_MAX_MS) {
+            wait = M0_ADAPT_TUNE_BACKOFF_MAX_MS;
+        }
+        p->tune_give_up_until = (uint32_t)(now + wait);
+        if (p->tune_backoff_count < 255u) {
+            p->tune_backoff_count++;
+        }
+    }
+}
+
+uint8_t m0_adapt_drive_choose(const m0_peer_t *p, uint8_t format,
+                              uint32_t now, uint8_t *trial)
+{
+    uint8_t advice;
+    uint8_t target;
+    uint8_t pace;
+    uint8_t is_trial = 0u;
+
+    if (trial != NULL) {
+        *trial = 0u;
+    }
+    if (p == NULL || !p->advised_valid) {
+        return 0u;
+    }
+    advice = p->advised_offset;
+    if (advice > M0_ADAPT_DRIVE_MAX) {
+        advice = M0_ADAPT_DRIVE_MAX;
+    }
+    if (p->advised_barred != 0u) {
+        return advice;
+    }
+    target = (uint8_t)(advice + 1u);
+    if (target <= M0_ADAPT_DRIVE_MAX &&
+        p->sent_format == format &&
+        p->sent_format_held >= M0_ADAPT_DRIVE_HOLD_BURSTS &&
+        p->sent_since_settled > 0u) {
+        pace = (p->sent_since_settled <= M0_ADAPT_DRIVE_EARLY_WINDOW) ?
+               M0_ADAPT_DRIVE_EARLY_PACE : M0_ADAPT_DRIVE_LATE_PACE;
+        if ((p->sent_since_settled % pace) == 0u &&
+            !(m0_time_before(now, p->sent_bar_until) &&
+              p->sent_bar_offset == target)) {
+            is_trial = 1u;
+        }
+    }
+    if (is_trial != 0u) {
+        if (trial != NULL) {
+            *trial = 1u;
+        }
+        return target;
+    }
+    return advice;
+}
+
+void m0_adapt_drive_sent(m0_peer_t *p, uint8_t format, uint8_t offset_db,
+                         uint8_t trial, uint32_t now)
+{
+    (void)offset_db;
+    (void)now;
+    if (p == NULL) {
+        return;
+    }
+    if (p->sent_format == format) {
+        if (p->sent_format_held < 255u) {
+            p->sent_format_held++;
+        }
+    } else {
+        p->sent_format = format;
+        p->sent_format_held = 1u;
+        p->sent_since_settled = 0u;
+    }
+    if (p->sent_format_held >= M0_ADAPT_DRIVE_HOLD_BURSTS &&
+        p->sent_since_settled < 65535u) {
+        p->sent_since_settled++;
+    }
+    if (trial != 0u && p->sent_trials < 255u) {
+        p->sent_trials++;
+    }
+    if (p->tune_bursts_since_sent < 255u) {
+        p->tune_bursts_since_sent++;
+    }
+}
+
+static void m0_drive_finish_trial(m0_peer_t *p, uint8_t format,
+                                  int16_t current_cdb, uint32_t now)
+{
+    int16_t baseline;
+    int32_t gain;
+    uint8_t max;
+    uint8_t advice = p->drive_advice;
+
+    baseline = (int16_t)(((int32_t)p->drive_trial_before_cdb +
+                          (int32_t)current_cdb) / 2);
+    gain = (int32_t)p->drive_trial_cdb - (int32_t)baseline;
+    p->drive_trial_pending = 0u;
+    if (gain >= M0_ADAPT_DRIVE_GAIN_CDB) {
+        if (p->drive_gain_run < 255u) {
+            p->drive_gain_run++;
+        }
+        p->drive_miss_run = 0u;
+        if (p->drive_gain_run >= 2u) {
+            max = m0_peer_max_drive(p, format);
+            if (p->drive_trial_offset <= max &&
+                p->drive_trial_offset > advice) {
+                p->drive_advice = p->drive_trial_offset;
+                p->drive_advice_bursts = p->drive_bursts;
+                p->drive_bar_offset = 0xFFu;
+                p->drive_bar_until = 0ul;
+                p->drive_bar_count = 0u;
+            }
+            p->drive_gain_run = 0u;
+            p->drive_miss_run = 0u;
+        }
+    } else {
+        if (p->drive_miss_run < 255u) {
+            p->drive_miss_run++;
+        }
+        if (p->drive_miss_run >= 2u) {
+            p->drive_bar_offset = p->drive_trial_offset;
+            p->drive_bar_until = (uint32_t)(now +
+                                            m0_bar_ms(p->drive_bar_count));
+            if (p->drive_bar_count < 255u) {
+                p->drive_bar_count++;
+            }
+            p->drive_miss_run = 0u;
+        }
+    }
+}
+
+void m0_adapt_drive_heard_decoded(m0_peer_t *p, uint8_t format,
+                                  uint8_t used_offset_db, int16_t quality_cdb,
+                                  uint32_t now)
+{
+    uint8_t advice;
+    uint8_t max;
+    uint8_t trial;
+
+    if (p == NULL) {
+        return;
+    }
+    if (p->drive_bursts < 65535u) {
+        p->drive_bursts++;
+    }
+    if (!p->drive_advice_valid) {
+        p->drive_advice_valid = 1u;
+        p->drive_advice = 0u;
+        p->drive_advice_bursts = p->drive_bursts;
+    }
+    advice = p->drive_advice;
+    max = m0_peer_max_drive(p, format);
+    trial = (uint8_t)((used_offset_db == (uint8_t)(advice + 1u) &&
+                       used_offset_db <= max &&
+                       !(m0_time_before(now, p->drive_bar_until) &&
+                         p->drive_bar_offset == used_offset_db)) ? 1u : 0u);
+    if (p->drive_trial_pending != 0u) {
+        if (format == p->drive_trial_format && trial == 0u) {
+            m0_drive_finish_trial(p, format, quality_cdb, now);
+            advice = p->drive_advice;
+        } else {
+            p->drive_trial_pending = 0u;
+        }
+    }
+    if (trial != 0u && p->drive_format == format &&
+        p->drive_offset == advice && p->drive_last_valid != 0u) {
+        p->drive_trial_pending = 1u;
+        p->drive_trial_offset = used_offset_db;
+        p->drive_trial_format = format;
+        p->drive_trial_cdb = quality_cdb;
+        p->drive_trial_before_cdb = p->drive_last_cdb;
+    }
+    p->drive_format = format;
+    p->drive_offset = used_offset_db;
+    p->drive_last_cdb = quality_cdb;
+    p->drive_last_valid = 1u;
+}
+
+void m0_adapt_drive_heard_failed(m0_peer_t *p, uint8_t format,
+                                 int16_t quality_cdb, uint32_t now)
+{
+    (void)format;
+    (void)now;
+    if (p == NULL) {
+        return;
+    }
+    if (p->drive_bursts < 65535u) {
+        p->drive_bursts++;
+    }
+    p->drive_trial_pending = 0u;
+    if (p->drive_advice_valid && p->drive_advice > 0u &&
+        (uint16_t)(p->drive_bursts - p->drive_advice_bursts) <
+            M0_ADAPT_DRIVE_UNDO_BURSTS) {
+        if (!p->drive_last_valid ||
+            (int32_t)quality_cdb >=
+                ((int32_t)p->drive_last_cdb - 200)) {
+            p->drive_advice--;
+            p->drive_gain_run = 0u;
+            p->drive_miss_run = 0u;
+            p->drive_bar_offset = 0xFFu;
+            p->drive_bar_until = 0ul;
+            p->drive_bar_count = 0u;
+        }
+    }
+}
+
+uint8_t m0_adapt_drive_advice(const m0_peer_t *p)
+{
+    if (p == NULL || !p->drive_advice_valid) {
+        return 0u;
+    }
+    return p->drive_advice;
+}
+
+uint8_t m0_adapt_drive_advised(const m0_peer_t *p, uint8_t *valid)
+{
+    if (valid != NULL) {
+        *valid = (p != NULL && p->advised_valid) ? 1u : 0u;
+    }
+    if (p == NULL || !p->advised_valid) {
+        return 0u;
+    }
+    return p->advised_offset;
+}
+
+uint8_t m0_adapt_drive_barred(const m0_peer_t *p, uint32_t now)
+{
+    uint8_t advice;
+    if (p == NULL || !p->advised_valid) {
+        return 0u;
+    }
+    if (p->advised_barred != 0u) {
+        return 1u;
+    }
+    advice = p->advised_offset;
+    return (uint8_t)((m0_time_before(now, p->sent_bar_until) &&
+                      p->sent_bar_offset == (uint8_t)(advice + 1u)) ? 1u :
+                     0u);
+}
+
+
+#endif

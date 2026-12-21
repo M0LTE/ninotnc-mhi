@@ -6,8 +6,9 @@ implement the bounded Z=16 subset of M0LTE.OfdmFm standard formats
 192-198 on 256GP (56 carriers, `UpTo1500Hz` opening; formats 192-197
 BPSK, 198 QPSK; per-format symbol caps up to 32/28/24/24/20/16/16). The
 offline-prepared 512GP image `N9600A-512-ofdm-v0.7.1.hex` adds
-single-block Z=16/Z=32 lifting with caps 68/60/52/44/40/36/32 and up to
-80 datagram bytes; it has not yet been run on hardware. First-contact
+single-block Z=16/32/48/64 lifting with caps 136/120/104/88/80/72/64 and
+up to 186 payload / 175 datagram bytes; it has not yet been run on
+hardware. First-contact
 TX uses format 192; the mode layer measures training SNR, recommends
 formats, exchanges report/prelude recommendations, runs bounded query
 retry/backoff, negotiates random station numbers/ids with identification
@@ -21,14 +22,17 @@ report/prelude cases; the image is flashed and MHI TX timing, hardware
 captures, bidirectional USB loopback, adaptive selection, host adaptive
 contract, carrier offsets through about +/-125 Hz,
 identification/Clash, announcement and RV2 metadata checks pass.
-The 512GP v0.7.1 build also emits/parses the capability and Transmit
-items, keeps 56 per-carrier SNR measurements, drives adaptation and MHI
-RECEIVED quality (`Quality`) from the effective path SNR (lower of the
-aggregate and the per-carrier mean), and bounds its Z=32 payload decoder
-to eight row-sliced iterations. Calibrated spectral/level measurements,
-adaptive drive, MHI v2 path-report/burst-not-decoded events, multi-block
-bursts (beyond the 512GP single-block Z=32 caps), 512GP hardware
-validation and two-way over-air operation remain pending.
+The 512GP v0.7.1 build also emits/parses the capability, Transmit and
+Tune items, keeps 56 per-carrier SNR measurements, drives adaptation and
+MHI RECEIVED quality (`Quality`) from the effective path SNR (lower of
+the aggregate and the per-carrier mean), implements receiver advice,
+paired trials, bars and sender trials/backoff with a bounded one-pass
+clip-filter renderer for drive offsets 1..3, and bounds its payload
+decoder (Z=16/32/48/64, nibble-packed check messages above Z=32) to
+eight row-sliced iterations. Calibrated spectral/level measurements,
+MHI v2 path-report/burst-not-decoded events, multi-block bursts beyond
+the 512GP single-block Z=64 limit, 512GP hardware validation and two-way
+over-air operation remain pending.
 No OFDM code is part of the delivered v0.4.0 mule, C4FSK or PSK mode
 images. This is a single-mode spike, separate from the mule and the
 NinoTNC C4FSK/PSK modes.
@@ -340,9 +344,9 @@ baseline.
   format symbol step needs Z=32 lifting: the check-message array doubles
   from 7728 to 15456 bytes before larger LLR and permutation buffers and
   cannot fit the 32 KB RAM and 3538-byte stack headroom, so multi-block
-  and longer bursts stay out of scope on 256GP. The 512GP Z=32 build
-  now implements the next single-block step with the same Z=16/Z=32
-  codec, caps 68/60/52/44/40/36/32 and 80-byte maximum datagram; see
+  and longer bursts stay out of scope on 256GP. The 512GP v0.7.1 build
+  implements the single-block Z=16/32/48/64 extension with caps
+  136/120/104/88/80/72/64 and 175-byte maximum datagram; see
   `docs/design.md` and `docs/validation.md`.
 - **Adaptive format selection and negotiation (mode-layer):** the
   receiver estimates linear SNR from the six training symbols and
@@ -407,12 +411,11 @@ baseline.
   Hz decoded in 1 to 3 USB playback attempts each. The board was left
   with Speaker 17 (-19.5 dB), Mic Capture 0 dB, AGC off and Mic Playback
   off; `/dev/ttyUSB0` was untouched.
-- **Still open:** adaptive drive, calibrated level/deviation
-  measurements, burst lengths above the per-format Z=16 caps and
-  multiple LDPC blocks,
-  sounding bursts, MHI v2 path-report/burst-not-decoded event encodings,
-  reply-wait measurement, and two-way over-air operation with a second
-  M0LTE peer.
+- **Still open:** calibrated level/deviation measurements, 512GP hardware
+  and over-air validation, burst lengths beyond the single-block Z=64
+  caps / multiple LDPC blocks, sounding bursts, MHI v2
+  path-report/burst-not-decoded event encodings, reply-wait measurement,
+  and two-way over-air operation with a second M0LTE peer.
 
 ## Operator controls and indicators
 
@@ -565,20 +568,22 @@ The bounded 192-198 codec, report/prelude/identification layer and
 reference cross-decode are in place. The next gates are station state and
 real adaptation:
 
-1. **Burst sizes and blocks (bounded done; 512GP Z=32 prepared):**
+1. **Burst sizes and blocks (bounded done; 512GP Z=64 offline):**
    variable single-block sizes are implemented for formats 192-198 with
    runtime shortening/permutation and host tests. The 256GP remains
    limited to Z=16 (32/28/24/24/20/16/16 symbols, 31-byte maximum
    datagram). The offline-prepared 512GP v0.7.1 build uses the 48 KB RAM
-   with `-mconst-in-data` and a fixed upper data window to fit the Z=32
-   check-message/LLR/permutation buffers and reaches the single-block
-   Z=32 caps (68/60/52/44/40/36/32 symbols, 91 payload bytes, 80-byte
-   maximum datagram). The Z=32 payload decoder is capped at eight
-   iterations and runs as eight-row check-row slices from the main loop
-   (11.54 ms first measured slice; about 240 ms capped bad-block CPU
-   instead of 888 ms), draining the ADC ring while pending. Hardware
-   validation remains open. Multi-block bursts beyond that single-block
-   limit still need more RAM.
+   with small constants in data, OFDM tables in program memory read by
+   table-read helpers, and a fixed upper data window for the work union;
+   it reaches the single-block Z=16/32/48/64 caps (136/120/104/88/80/72/64
+   symbols, 186 payload bytes, 175-byte maximum datagram), with Z=48/64
+   check messages packed as signed nibbles scaled by 16. The payload
+   decoder is capped at eight iterations and runs as eight-row
+   check-row slices from the main loop (14.11 ms Z=32 or 26.29 ms Z=64
+   measured slice; 288.3 ms or 700.2 ms capped bad-block CPU), draining
+   the ADC ring while pending. Hardware validation remains open.
+   Multi-block bursts beyond that single-block limit still need more
+   RAM or a different buffer plan.
 2. **Format table (bounded done, adaptive selection done):** formats
    192-198 (BPSK and QPSK, per-format Z=16 caps) are selected by the
    header format field; the firmware estimates training SNR, recommends
@@ -594,19 +599,23 @@ real adaptation:
    reports, random station number/id selection, identification Station id
    and Clash items, delayed Clash handling, id-change peer reset/Gone and
    For-key address announcements are implemented. The 512GP v0.7.1
-   build emits and parses capability/Transmit-limit items (band 6 at
-   its 6 dB drive, unknown deviation, other bands unused), and keeps
-   per-carrier linear SNR from the training symbols and drives
-   adaptation and MHI RECEIVED quality from the effective path SNR
-   (lower of aggregate and per-carrier mean). Still needed: drive
-   adaptation.
+   build emits and parses capability/Transmit-limit items (band 6
+   usable to total drive 9 dB, unknown deviation, other bands unused),
+   carries tuning bit 1 in identification, and keeps per-carrier linear
+   SNR from the training symbols and drives adaptation and MHI RECEIVED
+   quality from the effective path SNR (lower of aggregate and
+   per-carrier mean). Adaptive drive is implemented: Tune item tag 6,
+   receiver advice/trial comparisons/bars/undo, sender trials after a
+   format hold with 16-trial bars and 3-item backoff, and bounded
+   one-pass per-symbol clip-filter rendering for offsets 1..3.
 4. **Sender state (bounded done):** the eight-peer table tracks station/
    key, report age/format, silences, unanswered count, receiver
    recommendation/cap/path SNR and query state; LinkState is refreshed
    with selected and recommended rates and path state. The 512GP v0.7.1
    receiver keeps per-carrier SNR, drives adaptation and MHI RECEIVED
-   quality from the effective path SNR, and emits Quality; MHI v2
-   PathReport/BurstNotDecoded event types remain open.
+   quality from the effective path SNR, runs the Tune-item drive state
+   machine and emits Quality; MHI v2 PathReport/BurstNotDecoded event
+   types remain open.
 5. **Capabilities and metadata:** metadata is updated (20 OFDM items);
    the OFDM image sets `Adaptive` (mask `0x0000070f`) with tested real
    LinkState values. `ReplyWait`, `PathReport` and `BurstNotDecoded` stay

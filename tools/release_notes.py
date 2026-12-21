@@ -67,7 +67,7 @@ IMAGES = {
         "Experimental OFDM-FM, adaptive formats 192-198, single Z=16 block, max datagram 31"),
     "N9600A-512-ofdm-v0.7.1.hex": (
         "512GP",
-        "Experimental OFDM-FM, adaptive formats 192-198, single Z=16/Z=32 block, bounded sliced decode, capability and Transmit items, max datagram 80 (offline-prepared, hardware validation pending)"),
+        "Experimental OFDM-FM, adaptive formats 192-198, single Z=16/32/48/64 block, max datagram 175, bounded sliced decode, Tune-item adaptive drive and Quality (offline-prepared, hardware validation pending)"),
 }
 
 

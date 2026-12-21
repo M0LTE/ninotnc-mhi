@@ -4,7 +4,7 @@ This document records the NinoTNC-specific profile and the exact wire
 behaviour implemented by firmware v0.4.0 (mule, C4FSK modes 3 and 1,
 PSK modes 5, 8, 9, 10 and 11, GFSK modes 0, 2 and 4 and AFSK modes 7, 12
 and 14), the experimental v0.6.0 OFDM-FM adaptive formats 192-198
-256GP image, the offline-prepared v0.7.1 512GP Z=16/Z=32 OFDM-FM image,
+256GP image, the offline-prepared v0.7.1 512GP Z=16/32/48/64 OFDM-FM image,
 and the Python host tools. It is a **device profile implementing the version
 2 standard-track draft**, not a published standard. The generic MHI encoding
 and session rules are in the modem-host repository
@@ -71,14 +71,19 @@ direction is ADR 0007.
   maximum TX format reported at `0x0109`, and the LED scheme distinguishes
   data, report/identification/announcement and failure traffic.
 - Firmware v0.7.1 experimental OFDM-FM (512GP, offline prepared): the
-  same adaptive mode layer and formats 192-198 with single-block Z=16
-  and Z=32 lifting (M0LTE.OfdmFm `LinkLdpcTables.SelectLifting`), symbol
-  caps 68/60/52/44/40/36/32, up to 91 payload bytes and `MAX_DATAGRAM`
-  80 (76 to a located peer at format 192, 80 to Everyone without For,
-  74 for an unlocated For burst). It uses the stock v4.44 bootloader
-  fingerprint and answers bootloader version `D`; MCU metadata reports
-  `dsPIC33EP512GP502`. The 512GP image is built and host-tested but has
-  not yet been flashed or exercised on hardware.
+  same adaptive mode layer and formats 192-198 with single-block
+  Z=16/32/48/64 lifting (M0LTE.OfdmFm `LinkLdpcTables.SelectLifting`),
+  symbol caps 136/120/104/88/80/72/64, up to 186 payload bytes and
+  `MAX_DATAGRAM` 175 (171 to a located peer at format 192, 175 to
+  Everyone without For, 169 for an unlocated For burst). It adds
+  identification tuning capability bit 1 (`0x0002`), Tune item tag 6,
+  bounded adaptive drive with receiver advice/trials/bars and sender
+  trials/backoff plus a one-pass clip-filter renderer for drive offsets
+  1..3, and per-carrier path SNR driving MHI `Quality`. It uses the
+  stock v4.44 bootloader fingerprint and answers bootloader version `D`;
+  MCU metadata reports `dsPIC33EP512GP502`. The 512GP image is built,
+  host-tested and simulator-tested but has not yet been flashed or
+  exercised on hardware.
 - Mode is fixed at build time; it is not reported in the HELLO handshake.
   It appears in metadata (mode name, rates, format/mode number) and in
   link-state/transmitted values.
@@ -125,22 +130,35 @@ but this is a property of these profiles, not of the host interface:
   chosen format: on 256GP v0.6.0 at most 31 datagram bytes to a located
   peer at format 195's 24 symbols (30 at format 198, 27 at format 192),
   29 to Everyone without For, and 23 for an unlocated first-contact For
-  burst; on 512GP v0.7.1 the Z=16/Z=32 single-block caps carry 76
-  datagram bytes to a located peer at format 192 (70 at format 195), 80
-  to Everyone without For, and 74 for an unlocated first-contact For
-  burst. The v0.7.1 build also emits its capability word in preludes
-  when report-wanted is set and a Transmit item (band 6 at the formats'
-  6 dB drive, unknown calibrated deviation, all other bands not used)
-  in identification bursts and to-one data/announcement bursts when it
-  fits without dropping a datagram; received Transmit items are parsed
-  and retained per peer. The receiver keeps per-carrier linear SNR for
-  all 56 carriers and reports the effective path SNR (lower of aggregate
-  and per-carrier mean) as `RECEIVED` quality in 0.01 dB units
-  (`Quality` capability set), using the same path SNR for adaptation. The Z=32 payload
+  burst; on 512GP v0.7.1 the Z=16/32/48/64 single-block caps carry 171
+  datagram bytes to a located peer at format 192 (159 at format 195),
+  175 to Everyone without For, and 169 for an unlocated first-contact
+  For burst. The v0.7.1 build emits capability word revision 0 in
+  report-wanted preludes, tuning bit 1 in identification bursts, a
+  Transmit item (band 6 usable to total drive 9 dB, unknown calibrated
+  deviation, all other bands not used) in identification, announcement
+  and fitting to-one data bursts, and Tune item tag 6 (one byte: low
+  nibble used drive offset 0..3, high nibble advice 0..3 or 4..7 with
+  no-trials, or 15 none) when required; received Transmit and Tune items
+  are parsed and retained per peer. The receiver keeps per-carrier linear
+  SNR for all 56 carriers and reports the effective path SNR (lower of
+  aggregate and per-carrier mean) as `RECEIVED` quality in 0.01 dB units
+  (`Quality` capability set), using the same path SNR for adaptation and
+  drive trials. Adaptive drive advice begins at offset 0, rises one
+  decibel after two paired trial gains of at least 0.5 dB, bars an
+  offset for 10 minutes doubling to 24 hours after two misses, and
+  lowers one decibel on an opening-healthy failure within five bursts
+  of a rise; the sender tries no-data trials after a format holds ten
+  bursts (pace one in four early, one in twenty later; eight-symbol
+  trial cap), bars a drive after sixteen unraised trials and backs off
+  Tune offers after three unanswered items (60 s doubling to one hour).
+  Offsets 1..3 use a bounded one-pass per-symbol clip-filter and fixed
+  conservative peak scale; offset 0 is unchanged. The payload LDPC
   decoder is capped at eight iterations and issued check-row slices from
-  the main loop so a noisy block cannot block the 12 kHz ring. 0 ms key-up / 20 ms tail apply. The receiver accepts bounded
+  the main loop so a noisy block cannot block the 12 kHz ring. 0 ms
+  key-up / 20 ms tail apply. The receiver accepts bounded
   formats 192-198 data bursts within their symbol caps (Z=16 only on
-  256GP, Z=16/Z=32 on 512GP), measures training
+  256GP, Z=16/32/48/64 on 512GP), measures training
   SNR, updates a small learned peer table, sends internal report bursts
   for failures, report requests and unanswered-query retry/backoff,
   answers For items for its own host address keys with announcements,
@@ -152,7 +170,7 @@ but this is a property of these profiles, not of the host interface:
   defined and are not advertised. The receiver's cyclic-prefix fractional
   estimate and 12-chunk DFT fallback decode offsets through about
   +/-125 Hz (both targets stay single-block; 256GP limits bursts to the
-  per-format Z=16 caps and 512GP to the Z=16/Z=32 single-block caps).
+  per-format Z=16 caps and 512GP to the Z=16/32/48/64 single-block caps).
 - **Mule timing:** 300 ms silent key-up lead, 20 ms tail; preamble
   setting Unsupported (fixed 16 HDLC opening flags and 2 tail flags).
   Metadata: 19 items.
@@ -198,7 +216,7 @@ metadata request/response (section 9 of the MHI wire protocol, <https://github.c
 | 0x0104 | u32 | all | symbol rate, baud |
 | 0x0105 | u32 | all | carrier centre, Hz (0 for mule/baseband; 1700 for modes 7/12/14; 1500/1650 for PSK) |
 | 0x0106 | u32 | all | occupied bandwidth limit, Hz (0 mule, 3000 modes 5/7, 500 modes 8/9/12/14, 2400 modes 10/11, 10000 modes 3/4, 20000 modes 0/1/2, 1500 OFDM) |
-| 0x0107 | u16 | all | maximum datagram bytes (512; 31 for 256GP OFDM v0.6.0; 80 for 512GP OFDM v0.7.1) |
+| 0x0107 | u16 | all | maximum datagram bytes (512; 31 for 256GP OFDM v0.6.0; 175 for 512GP OFDM v0.7.1) |
 | 0x0108 | u16 | all | NinoTNC mode number (6 mule; 0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12 or 14 single-mode; 0 for OFDM) |
 | 0x0109 | u16 | OFDM only | maximum TX format selected by RV2 (192..198) |
 | 0x0200 | i32 | PSK only | last tracked RX carrier offset, 0.01 Hz units (omitted on C4FSK) |

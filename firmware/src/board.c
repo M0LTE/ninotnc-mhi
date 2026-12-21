@@ -13,11 +13,11 @@ extern void stock_bootloader(void);
 void board_init_clock(void)
 {
 #if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
-    /* The 512GP Z=32 OFDM build compiles with -mconst-in-data, so the
-     * upper 32 KB read/write data windows are free. Map both to the upper
+    /* The 512GP OFDM build maps both upper 32 KB data windows to the upper
      * RAM page (page 1) once, before any access to the work union that the
-     * linker may place above 0x8000. Code uses ordinary direct 16-bit data
-     * addressing throughout; no EDS pointer qualifiers are used. */
+     * linker may place above 0x8000. Small constants stay in data and the
+     * OFDM read-only tables live in program memory, read with table-read
+     * helpers (m0_prog.h). No EDS pointer qualifiers are used. */
     DSRPAG = 1;
     DSWPAG = 1;
 #endif

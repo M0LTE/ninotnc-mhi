@@ -1,5 +1,5 @@
 /* Every fourth sample of the complex analytic first training symbol. */
-static const int16_t m0_training_prefilter_re[132] = {
+static const M0_OFDM_PROG_CONST int16_t m0_training_prefilter_re[132] = {
     700, -836, 341, -464, -350, 1147, 247, 494, -601, -609, 518, 234,
     -111, -680, -130, -850, 824, 630, -21, 187, 412, -360, -235, 234,
     -596, -564, 523, 301, 89, -34, -373, 356, 269, -527, 523, -338,
@@ -12,7 +12,7 @@ static const int16_t m0_training_prefilter_re[132] = {
     230, -726, -108, -142, 1263, -356, -366, -479, 775, -655, 134, 403,
     283, -107, -219, 337, -556, 383, 117, -677, 700, -836, 341, -464,
 };
-static const int16_t m0_training_prefilter_im[132] = {
+static const M0_OFDM_PROG_CONST int16_t m0_training_prefilter_im[132] = {
     -2, 428, -707, 696, -1392, -34, 214, 573, 715, -524, -344, 387,
     498, 43, -127, -468, -1195, 616, -25, 99, 196, 689, -409, 390,
     249, -549, -662, 339, -39, 391, -256, -301, 451, -18, -244, 661,

@@ -24,11 +24,7 @@ static int checks = 0;
     } \
 } while (0)
 
-#if M0_OFDM_ENABLE_Z32
-#define CAPTURE_MAX 60000u
-#else
-#define CAPTURE_MAX 40000u
-#endif
+#define CAPTURE_MAX (M0_OFDM_BURST_SAMPLES + 2000u)
 static int16_t burst[M0_OFDM_BURST_SAMPLES];
 static int16_t capture[CAPTURE_MAX];
 
@@ -41,7 +37,7 @@ typedef struct {
     uint8_t addressing;
     uint8_t destination;
     uint16_t len;
-    uint8_t data[128];
+    uint8_t data[192];
     int report_count;
     uint8_t report_sender;
     uint8_t report_destination;
@@ -65,6 +61,11 @@ typedef struct {
     uint8_t ident_clash_valid;
     uint8_t ident_clash_number;
     uint32_t ident_clash_id;
+#if M0_OFDM_ENABLE_Z32
+    m0_rx_t *rx;
+    uint8_t has_tune;
+    uint8_t tune_item;
+#endif
 } rx_capture_t;
 
 static void rx_cb(void *user, uint32_t from_key, uint32_t for_key,
@@ -111,6 +112,10 @@ static void link_cb(void *user, uint8_t sender, uint8_t destination,
     cap->link_flags = flags;
     cap->link_recommended = recommended_format;
     cap->link_capability = capability;
+#if M0_OFDM_ENABLE_Z32
+    cap->has_tune = m0_rx_has_tune_item(cap->rx);
+    cap->tune_item = m0_rx_tune_item(cap->rx);
+#endif
 }
 
 static void ident_cb(void *user, uint8_t sender, const uint8_t *callsign,
@@ -129,6 +134,10 @@ static void ident_cb(void *user, uint8_t sender, const uint8_t *callsign,
     cap->ident_clash_valid = clash_valid;
     cap->ident_clash_number = clash_number;
     cap->ident_clash_id = clash_id;
+#if M0_OFDM_ENABLE_Z32
+    cap->has_tune = m0_rx_has_tune_item(cap->rx);
+    cap->tune_item = m0_rx_tune_item(cap->rx);
+#endif
     if (callsign_len <= sizeof(cap->ident_callsign)) {
         memcpy(cap->ident_callsign, callsign, callsign_len);
     }
@@ -141,6 +150,9 @@ static void decode_samples(const int16_t *samples, uint32_t n,
     uint32_t i;
 
     memset(cap, 0, sizeof(*cap));
+#if M0_OFDM_ENABLE_Z32
+    cap->rx = &rx;
+#endif
     m0_rx_init(&rx, rx_cb, cap);
     m0_rx_set_report_callback(&rx, report_cb);
     m0_rx_set_link_callback(&rx, link_cb);
@@ -148,7 +160,7 @@ static void decode_samples(const int16_t *samples, uint32_t n,
     for (i = 0u; i < n; i++) {
         m0_rx_push_sample(&rx, samples[i]);
     }
-    for (i = 0u; i < 1200u; i++) {
+    for (i = 0u; i < 3000u; i++) {
         m0_rx_push_sample(&rx, 0);
     }
 }
@@ -573,7 +585,7 @@ static void test_variable_sizes(void)
 static void test_limits(void)
 {
     m0_tx_t tx;
-    uint8_t big[96];
+    uint8_t big[192];
     uint32_t n = 0ul;
     uint32_t key = 0x12345678ul;
     uint16_t i;
@@ -583,27 +595,27 @@ static void test_limits(void)
         big[i] = (uint8_t)i;
     }
 #if M0_OFDM_ENABLE_Z32
-    /* Format 192 at 68 symbols carries 91 payload bytes: the largest
-     * to-everyone For room is 74, without For 80, to-one 76 with the
-     * worst-case capability prelude. */
-    CHECK(m0_link_datagram_room(192u, 0u, 1u) == 74u,
+    /* Format 192 at 136 symbols (single Z=64 block) carries 186 payload bytes:
+     * the largest to-everyone For room is 169, without For 175, to-one
+     * 171 with the worst-case capability prelude. */
+    CHECK(m0_link_datagram_room(192u, 0u, 1u) == 169u,
           "Z32 For room");
-    CHECK(m0_link_datagram_room(192u, 0u, 0u) == 80u,
+    CHECK(m0_link_datagram_room(192u, 0u, 0u) == 175u,
           "Z32 everyone room");
-    CHECK(m0_link_datagram_room(192u, 1u, 0u) == 76u,
+    CHECK(m0_link_datagram_room(192u, 1u, 0u) == 171u,
           "Z32 to-one room");
-    CHECK(m0_tx_prepare(&tx, 1u, 0u, 0u, key, key, 0x10u, big, 74u) == 0,
-          "Z32 74-byte For burst should fit");
-    CHECK(m0_tx_prepare(&tx, 1u, 0u, 0u, key, key, 0x10u, big, 75u) != 0,
-          "Z32 75-byte For burst should not fit");
-    CHECK(m0_tx_prepare(&tx, 1u, 0u, 0u, key, 0ul, 0x10u, big, 80u) == 0,
-          "Z32 80-byte everyone burst should fit");
-    CHECK(m0_tx_prepare(&tx, 1u, 0u, 0u, key, 0ul, 0x10u, big, 81u) != 0,
-          "Z32 81-byte everyone burst should not fit");
-    CHECK(m0_tx_prepare(&tx, 1u, 7u, 0u, key, 0ul, 0x10u, big, 78u) == 0,
-          "Z32 78-byte to-one burst should fit");
-    CHECK(m0_tx_prepare(&tx, 1u, 7u, 0u, key, 0ul, 0x10u, big, 79u) != 0,
-          "Z32 79-byte to-one burst should not fit");
+    CHECK(m0_tx_prepare(&tx, 1u, 0u, 0u, key, key, 0x10u, big, 169u) == 0,
+          "Z32 169-byte For burst should fit");
+    CHECK(m0_tx_prepare(&tx, 1u, 0u, 0u, key, key, 0x10u, big, 170u) != 0,
+          "Z32 170-byte For burst should not fit");
+    CHECK(m0_tx_prepare(&tx, 1u, 0u, 0u, key, 0ul, 0x10u, big, 175u) == 0,
+          "Z32 175-byte everyone burst should fit");
+    CHECK(m0_tx_prepare(&tx, 1u, 0u, 0u, key, 0ul, 0x10u, big, 176u) != 0,
+          "Z32 176-byte everyone burst should not fit");
+    CHECK(m0_tx_prepare(&tx, 1u, 7u, 0u, key, 0ul, 0x10u, big, 173u) == 0,
+          "Z32 173-byte to-one burst should fit");
+    CHECK(m0_tx_prepare(&tx, 1u, 7u, 0u, key, 0ul, 0x10u, big, 174u) != 0,
+          "Z32 174-byte to-one burst should not fit");
 #else
     /* To everyone with a For item: 40 - 15 - 2 = 23 bytes. */
     CHECK(m0_tx_prepare(&tx, 1u, 0u, 0u, key, key, 0x10u, big, 23u) == 0,
@@ -651,13 +663,13 @@ static void test_reference_multiformat_fixtures(void)
           !m0_format_supported(191u) && !m0_format_supported(199u),
           "format support table");
 #if M0_OFDM_ENABLE_Z32
-    CHECK(m0_format_max_symbols(192u) == 68u &&
-          m0_format_max_symbols(193u) == 60u &&
-          m0_format_max_symbols(194u) == 52u &&
-          m0_format_max_symbols(195u) == 44u &&
-          m0_format_max_symbols(196u) == 40u &&
-          m0_format_max_symbols(197u) == 36u &&
-          m0_format_max_symbols(198u) == 32u, "Z32 format symbol maxima");
+    CHECK(m0_format_max_symbols(192u) == 136u &&
+          m0_format_max_symbols(193u) == 120u &&
+          m0_format_max_symbols(194u) == 104u &&
+          m0_format_max_symbols(195u) == 88u &&
+          m0_format_max_symbols(196u) == 80u &&
+          m0_format_max_symbols(197u) == 72u &&
+          m0_format_max_symbols(198u) == 64u, "Z32 format symbol maxima");
     CHECK(m0_format_constellation_bits(197u) == 1u &&
           m0_format_constellation_bits(198u) == 2u, "format constellations");
     CHECK(m0_format_info_bits(193u, 12u) == 152u &&
@@ -665,25 +677,28 @@ static void test_reference_multiformat_fixtures(void)
           m0_format_info_bits(193u, 60u) == 760u &&
           m0_format_info_bits(192u, 68u) == 760u &&
           m0_format_info_bits(198u, 32u) == 752u &&
-          m0_format_info_bits(193u, 64u) == 0u, "Z32 format info bits");
-    CHECK(m0_format_capacity(192u) == 91u &&
-          m0_format_capacity(194u) == 89u &&
-          m0_format_capacity(195u) == 85u &&
-          m0_format_capacity(197u) == 89u &&
-          m0_format_capacity(198u) == 90u &&
+          m0_format_info_bits(192u, 136u) == 1520u &&
+          m0_format_info_bits(198u, 64u) == 1504u &&
+          m0_format_info_bits(193u, 124u) == 0u, "Z32 format info bits");
+    CHECK(m0_format_capacity(192u) == 186u &&
+          m0_format_capacity(192u) == 186u &&
+          m0_format_capacity(194u) == 182u &&
+          m0_format_capacity(195u) == 174u &&
+          m0_format_capacity(197u) == 183u &&
+          m0_format_capacity(198u) == 184u &&
           m0_format_capacity(199u) == 0u, "Z32 format capacities");
-    CHECK(m0_link_datagram_room(192u, 1u, 0u) == 76u &&
-          m0_link_datagram_room(194u, 1u, 0u) == 74u &&
-          m0_link_datagram_room(195u, 1u, 0u) == 70u &&
-          m0_link_datagram_room(197u, 1u, 0u) == 74u &&
-          m0_link_datagram_room(198u, 1u, 0u) == 75u &&
-          m0_link_datagram_room(192u, 0u, 1u) == 74u &&
-          m0_link_datagram_room(192u, 0u, 0u) == 80u,
+    CHECK(m0_link_datagram_room(192u, 1u, 0u) == 171u &&
+          m0_link_datagram_room(194u, 1u, 0u) == 167u &&
+          m0_link_datagram_room(195u, 1u, 0u) == 159u &&
+          m0_link_datagram_room(197u, 1u, 0u) == 168u &&
+          m0_link_datagram_room(198u, 1u, 0u) == 169u &&
+          m0_link_datagram_room(192u, 0u, 1u) == 169u &&
+          m0_link_datagram_room(192u, 0u, 0u) == 175u,
           "Z32 datagram rooms");
-    CHECK(m0_link_burst_room(192u, 1u, 0u) == 78u &&
-          m0_link_burst_room(195u, 1u, 0u) == 72u &&
-          m0_link_burst_room(192u, 0u, 1u) == 76u &&
-          m0_link_burst_room(192u, 0u, 0u) == 82u,
+    CHECK(m0_link_burst_room(192u, 1u, 0u) == 173u &&
+          m0_link_burst_room(195u, 1u, 0u) == 161u &&
+          m0_link_burst_room(192u, 0u, 1u) == 171u &&
+          m0_link_burst_room(192u, 0u, 0u) == 177u,
           "Z32 burst rooms");
 #else
     CHECK(m0_format_max_symbols(192u) == 32u &&
@@ -972,7 +987,7 @@ static void test_report_and_prelude_roundtrip(void)
          * 44 bytes on Z16; 44 symbols, 85 bytes on Z32) and therefore
          * the largest to-one datagram within the bounded Z16 subset. */
 #if M0_OFDM_ENABLE_Z32
-        CHECK(m0_link_datagram_room(195u, 1u, 0u) == 70u,
+        CHECK(m0_link_datagram_room(195u, 1u, 0u) == 159u,
               "format 195 room Z32");
 #else
         CHECK(m0_link_datagram_room(195u, 1u, 0u) == 31u,
@@ -1046,7 +1061,7 @@ static void test_z32_capacity_roundtrip(void)
 {
     static const uint8_t formats[7] = { 192u, 193u, 194u, 195u, 196u, 197u, 198u };
     uint32_t key = 0x5a17c0deul;
-    uint8_t msg[96];
+    uint8_t msg[192];
     uint32_t n = 0ul;
     rx_capture_t cap;
     uint16_t i;
@@ -1063,7 +1078,7 @@ static void test_z32_capacity_roundtrip(void)
         m0_tx_t tx;
         char tag[64];
 
-        CHECK(room >= 73u, "Z32 fmt %u room %u", (unsigned)fmt,
+        CHECK(room >= 160u, "Z32 fmt %u room %u", (unsigned)fmt,
               (unsigned)room);
         CHECK(m0_tx_prepare_ex(&tx, fmt, 1u, 0u, 4u, key, 0ul, 0x55u,
                                NULL, msg, room, 0u) == 0,
@@ -1071,7 +1086,8 @@ static void test_z32_capacity_roundtrip(void)
         CHECK(tx.payload_symbols == maxsym,
               "Z32 fmt %u chose %u want %u", (unsigned)fmt,
               (unsigned)tx.payload_symbols, (unsigned)maxsym);
-        CHECK(tx.info_bits > 384u, "Z32 fmt %u info %u", (unsigned)fmt,
+        CHECK(tx.info_bits > 768u && tx.info_bits <= M0_OFDM_MAX_INFO_BITS,
+              "Z32 fmt %u info %u", (unsigned)fmt,
               (unsigned)tx.info_bits);
         CHECK(m0_ofdm_encode_burst_format_ex(fmt, 1u, 0u, 4u, key, 0ul,
                                              0x55u, NULL, msg, room, 0u,
@@ -1091,54 +1107,58 @@ static void test_z32_capacity_roundtrip(void)
         static int16_t saved[M0_OFDM_BURST_SAMPLES];
         uint32_t i2;
         CHECK(m0_ofdm_encode_burst_format_ex(192u, 1u, 0u, 7u, key, 0ul,
-                                             0x66u, NULL, msg, 80u, 0u,
+                                             0x66u, NULL, msg, 175u, 0u,
                                              saved, M0_OFDM_BURST_SAMPLES,
                                              &n) == 0,
-              "Z32 80-byte everyone encode");
-        CHECK(n == 79ul * M0_OFDM_SYMBOL_SAMPLES,
-              "Z32 80-byte samples %lu", (unsigned long)n);
+              "Z32 175-byte single-block everyone encode");
+        CHECK(n == 147ul * M0_OFDM_SYMBOL_SAMPLES,
+              "Z32 175-byte samples %lu", (unsigned long)n);
         decode_samples(saved, n, &cap);
-        CHECK(cap.count == 1 && cap.addressing == 1u && cap.len == 80u &&
-              memcmp(cap.data, msg, 80u) == 0,
-              "Z32 80-byte everyone decode count %d len %u",
+        CHECK(cap.count == 1 && cap.addressing == 1u && cap.len == 175u &&
+              memcmp(cap.data, msg, 175u) == 0,
+              "Z32 175-byte everyone decode count %d len %u",
               cap.count, (unsigned)cap.len);
         memset(capture, 0, sizeof(capture));
         for (i2 = 0u; i2 < n; i2++) {
             capture[97u + i2] = (int16_t)((int32_t)saved[i2] / 2);
         }
         decode_samples(capture, 97u + n, &cap);
-        CHECK(cap.count == 1 && cap.addressing == 1u && cap.len == 80u &&
-              memcmp(cap.data, msg, 80u) == 0,
-              "Z32 80-byte offset/attenuated decode count %d len %u",
+        CHECK(cap.count == 1 && cap.addressing == 1u && cap.len == 175u &&
+              memcmp(cap.data, msg, 175u) == 0,
+              "Z32 175-byte offset/attenuated decode count %d len %u",
               cap.count, (unsigned)cap.len);
     }
     {
         m0_tx_t tx;
-        uint8_t pre_msg[96];
+        uint8_t pre_msg[192];
         for (i = 0u; i < sizeof(pre_msg); i++) {
             pre_msg[i] = (uint8_t)(i ^ 0xA5u);
         }
-        CHECK(m0_link_datagram_room(195u, 1u, 0u) == 70u,
+        CHECK(m0_link_datagram_room(195u, 1u, 0u) == 159u,
               "Z32 fmt195 room");
         CHECK(m0_tx_prepare_ex(&tx, 195u, 1u, 9u, 0u, key, 0ul, 0x44u,
-                               NULL, pre_msg, 72u, 0u) == 0,
-              "Z32 72-byte fmt195 fits");
-        CHECK(tx.payload_symbols == 44u &&
-              tx.info_bits == 712u,
+                               NULL, pre_msg, 159u, 0u) == 0,
+              "Z32 159-byte fmt195 fits");
+        CHECK(tx.payload_symbols == 88u &&
+              tx.info_bits == 1424u,
               "Z32 fmt195 max symbols %u info %u",
               (unsigned)tx.payload_symbols, (unsigned)tx.info_bits);
         CHECK(m0_tx_prepare_ex(&tx, 195u, 1u, 9u, 0u, key, 0ul, 0x44u,
-                               NULL, pre_msg, 73u, 0u) != 0,
-              "Z32 73-byte fmt195 rejected");
+                               NULL, pre_msg, 160u, 0u) == 0 &&
+              tx.payload_symbols == 88u,
+              "Z32 160-byte fmt195 fits raw layout");
+        CHECK(m0_tx_prepare_ex(&tx, 195u, 1u, 9u, 0u, key, 0ul, 0x44u,
+                               NULL, pre_msg, 162u, 0u) != 0,
+              "Z32 162-byte fmt195 rejected");
         CHECK(m0_ofdm_encode_burst_format_ex(195u, 1u, 9u, 0u, key, 0ul,
-                                             0x44u, NULL, pre_msg, 72u, 0u,
+                                             0x44u, NULL, pre_msg, 159u, 0u,
                                              burst, M0_OFDM_BURST_SAMPLES,
                                              &n) == 0,
-              "Z32 72-byte fmt195 encode");
+              "Z32 159-byte fmt195 encode");
         decode_samples(burst, n, &cap);
-        CHECK(cap.count == 1 && cap.destination == 9u && cap.len == 72u &&
-              memcmp(cap.data, pre_msg, 72u) == 0,
-              "Z32 72-byte fmt195 decode count %d len %u",
+        CHECK(cap.count == 1 && cap.destination == 9u && cap.len == 159u &&
+              memcmp(cap.data, pre_msg, 159u) == 0,
+              "Z32 159-byte fmt195 decode count %d len %u",
               cap.count, (unsigned)cap.len);
     }
 }
@@ -1157,6 +1177,8 @@ typedef struct {
     uint8_t tx_item[6];
     uint8_t band6;
     uint8_t band0;
+    uint8_t has_tune;
+    uint8_t tune_item;
     uint16_t carrier_min;
     uint16_t carrier_max;
     uint32_t carrier_sum;
@@ -1213,6 +1235,8 @@ static void txcap_link_cb(void *user, uint8_t sender, uint8_t destination,
     }
     c->band6 = m0_rx_transmit_band_limit(c->rx, 6u);
     c->band0 = m0_rx_transmit_band_limit(c->rx, 0u);
+    c->has_tune = m0_rx_has_tune_item(c->rx);
+    c->tune_item = m0_rx_tune_item(c->rx);
 }
 
 static void txcap_ident_cb(void *user, uint8_t sender,
@@ -1251,7 +1275,7 @@ static void decode_txcap(const int16_t *samples, uint32_t n, txcap_t *c)
     for (i = 0u; i < n; i++) {
         m0_rx_push_sample(&rx, samples[i]);
     }
-    for (i = 0u; i < 1200u; i++) {
+    for (i = 0u; i < 3000u; i++) {
         m0_rx_push_sample(&rx, 0);
     }
 }
@@ -1294,12 +1318,12 @@ static void test_z32_transmit_items(void)
     /* A full-size located datagram still fits: the optional Transmit item
      * is omitted rather than dropping the datagram. */
     {
-        uint8_t full[96];
+        uint8_t full[192];
         for (i = 0u; i < sizeof(full); i++) {
             full[i] = (uint8_t)(i * 3u);
         }
         CHECK(m0_ofdm_encode_burst_format_ex(192u, 5u, 7u, 4u, 0x12345678ul,
-                                             0ul, 0x44u, &pre, full, 76u, 0u,
+                                             0ul, 0x44u, &pre, full, 171u, 0u,
                                              coded, M0_OFDM_BURST_SAMPLES,
                                              &n) == 0,
               "Z32 full datagram with item encodes");
@@ -1384,6 +1408,212 @@ static void test_z32_carrier_quality(void)
     CHECK(cdb >= 2402 && cdb <= 2412, "centidb 24 dB got %d", (int)cdb);
     CHECK(m0_snr_q8_to_centidb(0u) == 0, "centidb zero");
 }
+
+#if M0_OFDM_ENABLE_Z32
+static uint32_t render_tx_offset(m0_tx_t *tx, uint8_t offset_db,
+                                 int16_t *out)
+{
+    uint16_t sym;
+    uint16_t total = (uint16_t)(M0_OFDM_LEAD_SYMBOLS +
+                                M0_OFDM_TRAINING_SYMBOLS +
+                                M0_OFDM_HEADER_SYMBOLS +
+                                tx->payload_symbols);
+
+    m0_tx_set_drive_offset(tx, offset_db);
+    for (sym = 0u; sym < total; sym++) {
+        m0_tx_render_symbol(tx, sym,
+                            &out[(uint32_t)sym * M0_OFDM_SYMBOL_SAMPLES]);
+    }
+    return (uint32_t)total * M0_OFDM_SYMBOL_SAMPLES;
+}
+
+static void test_z32_drive_and_tune(void)
+{
+    static const uint8_t msg[12] = {
+        'D', 'R', 'I', 'V', 'E', 'T', 'U', 'N', 'E', '0', '1', '2'
+    };
+    static const uint8_t callsign[7] = { 'M', '0', 'L', 'T', 'E', '-', '2' };
+    static const uint8_t item[6] = { 0xFFu, 0xFFu, 0xFFu, 0x9Fu,
+                                     0x00u, 0x00u };
+    static int16_t coded[M0_OFDM_BURST_SAMPLES];
+    static int16_t saved[M0_OFDM_BURST_SAMPLES];
+    uint8_t full[192];
+    uint8_t data[192];
+    uint32_t n = 0ul;
+    uint32_t n2 = 0ul;
+    uint32_t i;
+    m0_prelude_t pre;
+    m0_tx_t tx;
+    rx_capture_t cap;
+    txcap_t tc;
+
+    for (i = 0u; i < sizeof(full); i++) {
+        full[i] = (uint8_t)(0x20u + ((i * 13u) % 90u));
+        data[i] = (uint8_t)(0x30u + ((i * 7u) % 70u));
+    }
+
+    /* Tune item tag 6 travels in a located data burst and in an announcement. */
+    memset(&pre, 0, sizeof(pre));
+    pre.has_transmit = 1u;
+    memcpy(pre.transmit_item, item, 6u);
+    pre.has_tune = 1u;
+    pre.tune_item = 0x32u;
+    CHECK(m0_ofdm_encode_burst_format_ex(192u, 5u, 7u, 3u, 0x12345678ul,
+                                         0ul, 0x44u, &pre, msg, 12u, 0u,
+                                         coded, M0_OFDM_BURST_SAMPLES,
+                                         &n) == 0, "Z32 tune data encode");
+    decode_samples(coded, n, &cap);
+    CHECK(cap.count == 1 && cap.link_count == 1 &&
+          cap.has_tune == 1u && cap.tune_item == 0x32u &&
+          cap.link_capability == 0u,
+          "Z32 tune data frame %d link %d has %u item %02x cap %04x",
+          cap.count, cap.link_count, (unsigned)cap.has_tune,
+          (unsigned)cap.tune_item, (unsigned)cap.link_capability);
+    memset(&pre, 0, sizeof(pre));
+    pre.has_recommended = 1u;
+    pre.recommended_format = 195u;
+    pre.has_tune = 1u;
+    pre.tune_item = 0x40u;
+    CHECK(m0_ofdm_encode_announcement(192u, 7u, 34u, 4u, 0xb97c7fb1ul,
+                                      &pre, coded, M0_OFDM_BURST_SAMPLES,
+                                      &n) == 0, "Z32 tune announcement");
+    decode_txcap(coded, n, &tc);
+    CHECK(tc.frames == 0 && tc.links == 1 &&
+          tc.has_tune == 1u && tc.tune_item == 0x40u,
+          "Z32 tune announcement links %d has %u item %02x",
+          tc.links, (unsigned)tc.has_tune, (unsigned)tc.tune_item);
+    memset(coded, 0, sizeof(coded));
+
+    /* A full located datagram omits the Tune item instead of dropping data. */
+    memset(&pre, 0, sizeof(pre));
+    pre.has_transmit = 1u;
+    memcpy(pre.transmit_item, item, 6u);
+    pre.has_tune = 1u;
+    pre.tune_item = 0x10u;
+    CHECK(m0_tx_prepare_ex(&tx, 192u, 5u, 7u, 4u, 0x12345678ul, 0ul,
+                           0x44u, &pre, full, 171u, 0u) == 0,
+          "Z32 full datagram with tune prepares");
+    CHECK(tx.tune_included == 0u, "Z32 full datagram tunes included %u",
+          (unsigned)tx.tune_included);
+    CHECK(m0_ofdm_encode_burst_format_ex(192u, 5u, 7u, 5u, 0x12345678ul,
+                                         0ul, 0x44u, &pre, full, 171u, 0u,
+                                         coded, M0_OFDM_BURST_SAMPLES,
+                                         &n) == 0, "Z32 full tune data encode");
+    decode_samples(coded, n, &cap);
+    CHECK(cap.count == 1 && cap.len == 171u && cap.has_tune == 0u &&
+          memcmp(cap.data, full, 171u) == 0,
+          "Z32 full datagram tune omitted frame %d len %u has %u",
+          cap.count, (unsigned)cap.len, (unsigned)cap.has_tune);
+
+    /* Identification carries capability feature tuning bit 1. */
+    CHECK(m0_ofdm_encode_identification_ex(8u, 2u, callsign, 7u,
+                                           M0_OFDM_IDENT_CAPABILITY_WORD,
+                                           1u, 0x11223344ul, 0u, 0u, 0ul,
+                                           item, coded, M0_OFDM_BURST_SAMPLES,
+                                           &n) == 0,
+          "Z32 ident tuning capability encode");
+    decode_samples(coded, n, &cap);
+    CHECK(cap.ident_count == 1 && cap.ident_capability == 0x0002u &&
+          cap.ident_id_valid == 1u && cap.ident_id == 0x11223344ul,
+          "Z32 ident tuning capability count %d cap %04x",
+          cap.ident_count, (unsigned)cap.ident_capability);
+
+    /* Offset 0 must stay byte-identical to the original encoder. */
+    CHECK(m0_ofdm_encode_burst_format_ex(192u, 1u, 0u, 7u, 0x3ccb0a96ul,
+                                         0ul, 0x55u, NULL, data, 175u, 0u,
+                                         coded, M0_OFDM_BURST_SAMPLES,
+                                         &n2) == 0, "Z32 drive baseline encode");
+    CHECK(m0_tx_prepare_ex(&tx, 192u, 1u, 0u, 7u, 0x3ccb0a96ul, 0ul,
+                           0x55u, NULL, data, 175u, 0u) == 0,
+          "Z32 drive baseline prepare");
+    n = render_tx_offset(&tx, 0u, saved);
+    CHECK(n == n2 && memcmp(saved, coded, n * sizeof(int16_t)) == 0,
+          "Z32 offset 0 differs from baseline");
+
+    /* Offsets 1..3 are clip-filtered, bounded and decode at the largest burst. */
+    for (i = 1u; i <= 3u; i++) {
+        int32_t peak = 0;
+        uint16_t sym;
+        uint16_t total;
+        CHECK(m0_tx_prepare_ex(&tx, 192u, 1u, 0u, 7u, 0x3ccb0a96ul, 0ul,
+                               0x55u, NULL, data, 175u, 0u) == 0,
+              "Z32 drive offset prepare %lu", (unsigned long)i);
+        n = render_tx_offset(&tx, (uint8_t)i, saved);
+        CHECK(n == n2, "Z32 drive offset samples %lu", (unsigned long)i);
+        total = (uint16_t)(M0_OFDM_LEAD_SYMBOLS +
+                           M0_OFDM_TRAINING_SYMBOLS +
+                           M0_OFDM_HEADER_SYMBOLS + tx.payload_symbols);
+        for (sym = M0_OFDM_LEAD_SYMBOLS; sym < total; sym++) {
+            uint32_t base = (uint32_t)sym * M0_OFDM_SYMBOL_SAMPLES;
+            uint16_t j;
+            for (j = 0u; j < M0_OFDM_SYMBOL_SAMPLES; j++) {
+                int32_t v = saved[base + j];
+                if (v < 0) v = -v;
+                if (v > peak) peak = v;
+            }
+            for (j = 0u; j < OFDM_CP_SAMPLES; j++) {
+                if (saved[base + j] !=
+                    saved[base + OFDM_FFT_SIZE + j]) {
+                    CHECK(0, "Z32 offset %lu CP %u sym %u",
+                          (unsigned long)i, (unsigned)j, (unsigned)sym);
+                    break;
+                }
+            }
+        }
+        CHECK(peak <= 1410 && peak > 1200,
+              "Z32 offset %lu peak %ld", (unsigned long)i, (long)peak);
+        if (i == 3u) {
+            decode_samples(saved, n, &cap);
+            CHECK(cap.count == 1 && cap.addressing == 1u &&
+                  cap.len == 175u && memcmp(cap.data, data, 175u) == 0,
+                  "Z32 offset 3 decode count %d len %u",
+                  cap.count, (unsigned)cap.len);
+        }
+    }
+
+    /* Every supported format's longest burst stays within the peak limit. */
+    {
+        uint8_t fmt;
+        for (fmt = 192u; fmt <= 198u; fmt++) {
+            uint8_t off;
+            uint16_t room = (uint16_t)(m0_format_capacity(fmt) - 11u);
+            for (off = 1u; off <= 3u; off++) {
+                int32_t peak = 0;
+                uint32_t k;
+                CHECK(m0_tx_prepare_ex(&tx, fmt, 1u, 0u, 7u,
+                                       0x3ccb0a96ul, 0ul, 0x55u, NULL,
+                                       data, room, 0u) == 0,
+                      "Z32 fmt %u offset %u prepare", (unsigned)fmt,
+                      (unsigned)off);
+                n = render_tx_offset(&tx, off, saved);
+                for (k = (uint32_t)M0_OFDM_LEAD_SYMBOLS *
+                         M0_OFDM_SYMBOL_SAMPLES; k < n; k++) {
+                    int32_t v = saved[k];
+                    if (v < 0) v = -v;
+                    if (v > peak) peak = v;
+                }
+                CHECK(peak <= 1410,
+                      "Z32 fmt %u offset %u peak %ld", (unsigned)fmt,
+                      (unsigned)off, (long)peak);
+            }
+        }
+    }
+
+    /* A report is not driven above its own drive. */
+    CHECK(m0_tx_prepare_report(&tx, 1u, 7u, 195u, 0u, 0u, 0u) == 0,
+          "Z32 report prepare");
+    m0_tx_set_drive_offset(&tx, 3u);
+    CHECK(tx.drive_offset == 0u, "Z32 report drive %u",
+          (unsigned)tx.drive_offset);
+    CHECK(m0_tx_prepare_ex(&tx, 192u, 1u, 0u, 7u, 0x3ccb0a96ul, 0ul,
+                           0x55u, NULL, data, 12u, 0u) == 0,
+          "Z32 invalid offset prepare");
+    m0_tx_set_drive_offset(&tx, 4u);
+    CHECK(tx.drive_offset == 0u, "Z32 offset 4 clamped %u",
+          (unsigned)tx.drive_offset);
+    (void)n2;
+}
+#endif
 
 static void test_z32_decode_slicing(void)
 {
@@ -1610,7 +1840,7 @@ static void decode_meta(const int16_t *samples, uint32_t n,
     for (i = 0u; i < n; i++) {
         m0_rx_push_sample(&rx, samples[i]);
     }
-    for (i = 0u; i < 1200u; i++) {
+    for (i = 0u; i < 3000u; i++) {
         m0_rx_push_sample(&rx, 0);
     }
 }
@@ -1762,6 +1992,7 @@ int main(void)
     test_reference_z32_max_fixture();
     test_z32_capacity_roundtrip();
     test_z32_transmit_items();
+    test_z32_drive_and_tune();
     test_z32_carrier_quality();
     test_z32_decode_slicing();
 #endif

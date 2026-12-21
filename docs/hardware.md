@@ -140,8 +140,9 @@ The single-mode image families exercise the same board hardware:
   format selection over formats 192-198 on the same PWM TX and ADC RX
   path.
 - v0.7.1 OFDM-FM (512GP, offline): the same analog path with single-block
-  Z=16/Z=32 formats 192-198 and larger single-block capacity; built and
-  host-tested, not yet run on hardware.
+  Z=16/32/48/64 formats 192-198, larger single-block capacity and bounded
+  adaptive drive; built and host/simulator tested, not yet run on
+  hardware.
 
 The host interface is the native binary protocol, not KISS;
 see `docs/design.md`, the MHI wire protocol in `packet-net/modem-host`

@@ -9,8 +9,9 @@ are the v0.4.0 1200 baud AFSK AX.25 mule, the v0.4.0 C4FSK modes 1 and 3
 baud AX.25 or IL2P+CRC), the v0.4.0 AFSK modes 7, 12 and 14 (1200/300
 baud IL2P+CRC or AX.25), the experimental v0.6.0 256GP OFDM-FM image
 (format 192 host TX, bounded 192-198 Z=16 codec), and the
-offline-prepared v0.7.1 512GP OFDM-FM image (single-block Z=16/Z=32
-codec; hardware validation pending a 512GP board). They keep the stock bootloader and use the
+offline-prepared v0.7.1 512GP OFDM-FM image (single-block
+Z=16/32/48/64 codec, adaptive drive; hardware validation pending a 512GP
+board). They keep the stock bootloader and use the
 version 2 standard-track draft native host protocol in
 the modem-host repo (`docs/wire-format.md`, <https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md>) and
 `docs/ninotnc-profile.md`. The latest
@@ -66,7 +67,7 @@ default `MODE` is `mule`; switching modes forces a rebuild through
 `firmware/build/.mode-$(CHIP)-$(MODE)`. `MODE=ofdm` on the default
 `CHIP=256` builds the experimental v0.6.0 OFDM image (7175 lines);
 `CHIP=512 MODE=ofdm` builds the offline-prepared v0.7.1 512GP image
-(6968 lines) using the stock v4.44 bootloader at PC `0x054400`. The
+(8463 lines) using the stock v4.44 bootloader at PC `0x054400`. The
 `CHIP=512` target also builds the other single-mode images with the
 512GP linker and bootloader and `-512` filenames, e.g.
 `firmware/build/N9600A-512-native-v0.4.0.hex`; those 512GP builds are
@@ -74,8 +75,8 @@ not hardware-validated yet.
 
 `make test` runs the AFSK loopback simulation (1047 checks), C wire, C4FSK
 TX/RX (250 checks), IL2P (5336 checks), M0LTE bounded formats 192-198
-OFDM Z=16 (882 checks), Z=16/Z=32 OFDM (1098 checks), OFDM adaptive
-selection (126 checks), QPSK TX (168204), BPSK TX (288685), PSK RX
+OFDM Z=16 (882 checks), extended 512GP OFDM (1417 checks), OFDM adaptive
+selection and drive (176 checks), QPSK TX (168204), BPSK TX (288685), PSK RX
 (1662), AFSK modes (152) and GFSK modes (547) tests, image/build checks
 (16 and 7 tests) and 40 Python host/flasher tests. `make
 qpsk-rx-oracle` needs numpy and defaults to the pdn-soundmodem `samples`
@@ -139,7 +140,7 @@ Expected:
 - expected number of hex lines accepted (2394 mule, 3676 mode 0, 3554
   modes 1/3, 3681 mode 2, 3682 mode 4, 6425 mode 5, 4448 mode 7, 5659
   mode 8, 6424 mode 9, 5659 mode 10, 6423 mode 11, 4446 mode 12, 4451
-  mode 14, 7175 256GP OFDM, 6968 512GP OFDM)
+  mode 14, 7175 256GP OFDM, 8463 512GP OFDM)
 - `Z` / firmware update successful; the TNC resets and the PKT LED (D4)
   blinks once for about 250 ms.
 
@@ -376,8 +377,8 @@ end to end during the latest bench session.
   training SNR and reports/preludes; host contract `Adaptive` with real
   path LinkState and max datagram 31; carrier offsets through about
   +/-125 Hz), or the offline-prepared v0.7.1 512GP OFDM image (same mode
-  layer with single-block Z=16/Z=32 caps and max datagram 80, pending
-  hardware validation). No multi-mode image,
+  layer with single-block Z=16/32/48/64 caps, max datagram 175 and
+  adaptive drive, pending hardware validation). No multi-mode image,
   CSMA/persistence, digipeating or connected-mode AX.25 (host side) and
   no KISS host API.
 - TX timing key-up/tail/preamble is set through the host protocol; RV2 is

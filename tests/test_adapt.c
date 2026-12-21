@@ -403,6 +403,246 @@ static void test_query_rules(void)
     CHECK(m0_adapt_path_state(p) == 0u, "path failed heard");
 }
 
+#if M0_OFDM_ENABLE_Z32
+static void test_drive_tune_codec(void)
+{
+    m0_tune_t t;
+
+    CHECK(m0_adapt_tune_decode(0x32u, &t) == 1u &&
+          t.used == 2u && t.advised_valid == 1u &&
+          t.advised == 3u && t.barred == 0u, "tune decode advice");
+    CHECK(m0_adapt_tune_decode(0x4Fu, &t) == 1u &&
+          t.used == 0u && t.advised_valid == 1u &&
+          t.advised == 0u && t.barred == 1u, "tune decode barred low clamp");
+    CHECK(m0_adapt_tune_decode(0xFAu, &t) == 1u &&
+          t.used == 0u && t.advised_valid == 0u &&
+          t.barred == 0u, "tune decode none");
+    CHECK(m0_adapt_tune_decode(0x8Au, &t) == 1u &&
+          t.used == 0u && t.advised_valid == 0u &&
+          t.barred == 0u, "tune decode invalid high ignored");
+    CHECK(m0_adapt_tune_encode(2u, 1u, 3u, 0u) == 0x32u,
+          "tune encode advice");
+    CHECK(m0_adapt_tune_encode(3u, 1u, 1u, 1u) == 0x53u,
+          "tune encode barred");
+    CHECK(m0_adapt_tune_encode(0u, 0u, 0u, 0u) == 0xF0u,
+          "tune encode none");
+    CHECK(m0_adapt_tune_encode(0u, 0u, 0u, 1u) == 0x40u,
+          "tune encode no advice barred");
+    CHECK(m0_adapt_tune_encode(7u, 1u, 9u, 0u) == 0x33u,
+          "tune encode clamp");
+}
+
+static void test_drive_receiver_rules(void)
+{
+    m0_adapt_t a;
+    m0_peer_t *p;
+    uint32_t now = 1000ul;
+
+    m0_adapt_init(&a);
+    p = m0_adapt_peer(&a, 7u, now);
+    CHECK(p != NULL && p->drive_advice_valid == 0u,
+          "drive advice starts absent");
+    m0_adapt_drive_heard_decoded(p, 192u, 0u, 1000, now);
+    CHECK(p->drive_advice_valid == 1u && p->drive_advice == 0u,
+          "drive first decoded advice 0");
+
+    /* Two paired trial gains raise the advice one decibel. */
+    m0_adapt_drive_heard_decoded(p, 192u, 1u, 2000, now + 100ul);
+    CHECK(p->drive_trial_pending == 1u, "drive first trial pending");
+    m0_adapt_drive_heard_decoded(p, 192u, 0u, 1000, now + 200ul);
+    CHECK(p->drive_advice == 0u && p->drive_gain_run == 1u &&
+          p->drive_trial_pending == 0u, "drive first gain run %u",
+          (unsigned)p->drive_gain_run);
+    m0_adapt_drive_heard_decoded(p, 192u, 1u, 2000, now + 300ul);
+    m0_adapt_drive_heard_decoded(p, 192u, 0u, 1000, now + 400ul);
+    CHECK(p->drive_advice == 1u && p->drive_advice_bursts > 0u &&
+          p->drive_gain_run == 0u, "drive advice raised %u",
+          (unsigned)p->drive_advice);
+
+    /* Two misses bar the next offset for ten minutes. */
+    m0_adapt_drive_heard_decoded(p, 192u, 1u, 3000, now + 500ul);
+    m0_adapt_drive_heard_decoded(p, 192u, 2u, 3000, now + 600ul);
+    m0_adapt_drive_heard_decoded(p, 192u, 1u, 3000, now + 700ul);
+    CHECK(p->drive_miss_run == 1u, "drive first miss %u",
+          (unsigned)p->drive_miss_run);
+    m0_adapt_drive_heard_decoded(p, 192u, 2u, 3000, now + 800ul);
+    m0_adapt_drive_heard_decoded(p, 192u, 1u, 3000, now + 900ul);
+    CHECK(p->drive_bar_offset == 2u &&
+          p->drive_bar_until >= now + 600000ul &&
+          p->drive_miss_run == 0u, "drive bar offset %u until %lu",
+          (unsigned)p->drive_bar_offset,
+          (unsigned long)p->drive_bar_until);
+    /* A high-quality trial while the offset is barred is not measured. */
+    m0_adapt_drive_heard_decoded(p, 192u, 2u, 9000, now + 1000ul);
+    CHECK(p->drive_trial_pending == 0u && p->drive_advice == 1u,
+          "drive barred trial ignored");
+
+    /* A healthy opening failure soon after a rise takes one decibel back. */
+    m0_adapt_init(&a);
+    p = m0_adapt_peer(&a, 8u, now);
+    m0_adapt_drive_heard_decoded(p, 192u, 0u, 1000, now);
+    m0_adapt_drive_heard_decoded(p, 192u, 1u, 2000, now + 10ul);
+    m0_adapt_drive_heard_decoded(p, 192u, 0u, 1000, now + 20ul);
+    m0_adapt_drive_heard_decoded(p, 192u, 1u, 2000, now + 30ul);
+    m0_adapt_drive_heard_decoded(p, 192u, 0u, 1000, now + 40ul);
+    CHECK(p->drive_advice == 1u, "drive rise before failure");
+    m0_adapt_drive_heard_failed(p, 192u, 950, now + 50ul);
+    CHECK(p->drive_advice == 0u, "drive failure undo %u",
+          (unsigned)p->drive_advice);
+
+    /* A much weaker opening leaves the drive alone. */
+    m0_adapt_init(&a);
+    p = m0_adapt_peer(&a, 9u, now);
+    m0_adapt_drive_heard_decoded(p, 192u, 0u, 1000, now);
+    m0_adapt_drive_heard_decoded(p, 192u, 1u, 2000, now + 10ul);
+    m0_adapt_drive_heard_decoded(p, 192u, 0u, 1000, now + 20ul);
+    m0_adapt_drive_heard_decoded(p, 192u, 1u, 2000, now + 30ul);
+    m0_adapt_drive_heard_decoded(p, 192u, 0u, 1000, now + 40ul);
+    m0_adapt_drive_heard_failed(p, 192u, 500, now + 50ul);
+    CHECK(p->drive_advice == 1u, "drive weak failure keeps advice %u",
+          (unsigned)p->drive_advice);
+
+    /* The peer's Transmit band 6 limit caps the advice offset. */
+    m0_adapt_init(&a);
+    p = m0_adapt_peer(&a, 10u, now);
+    p->transmit_valid = 1u;
+    p->transmit_len = 4u;
+    p->transmit_item[3] = 0x7Fu; /* band 6 limit 7 dB = 1 dB offset */
+    m0_adapt_drive_heard_decoded(p, 192u, 0u, 1000, now);
+    m0_adapt_drive_heard_decoded(p, 192u, 2u, 5000, now + 10ul);
+    CHECK(p->drive_trial_pending == 0u, "drive over cap not a trial");
+    m0_adapt_drive_heard_decoded(p, 192u, 0u, 1000, now + 20ul);
+    m0_adapt_drive_heard_decoded(p, 192u, 1u, 2000, now + 30ul);
+    CHECK(p->drive_trial_pending == 1u, "drive within cap trial");
+    m0_adapt_drive_heard_decoded(p, 192u, 0u, 1000, now + 40ul);
+    m0_adapt_drive_heard_decoded(p, 192u, 1u, 2000, now + 50ul);
+    CHECK(p->drive_trial_pending == 1u, "drive second trial pending");
+    m0_adapt_drive_heard_decoded(p, 192u, 0u, 1000, now + 60ul);
+    CHECK(p->drive_advice == 1u, "drive capped rise %u",
+          (unsigned)p->drive_advice);
+    p->transmit_item[3] = 0x1Fu; /* cap 1 dB below format drive -> 0 */
+    m0_adapt_drive_heard_decoded(p, 192u, 0u, 1000, now + 70ul);
+    m0_adapt_drive_heard_decoded(p, 192u, 1u, 9000, now + 80ul);
+    CHECK(p->drive_trial_pending == 0u, "drive unavailable band no trial");
+}
+
+static void test_drive_sender_rules(void)
+{
+    m0_adapt_t a;
+    m0_peer_t *p;
+    uint8_t byte = 0u;
+    uint8_t trial = 0u;
+    uint8_t off;
+    uint32_t now = 1000ul;
+    uint8_t i;
+
+    m0_adapt_init(&a);
+    p = m0_adapt_peer(&a, 5u, now);
+    CHECK(m0_adapt_can_tune(p, 1u, 5u, now) == 0u,
+          "lower cannot tune before heard");
+    m0_adapt_bind(&a, p, 5u, 0x11223344ul, now);
+    CHECK(m0_adapt_can_tune(p, 1u, 5u, now) == 1u,
+          "lower can tune after heard");
+    CHECK(m0_adapt_can_tune(p, 8u, 5u, now) == 0u, "higher waits for tune item");
+    CHECK(m0_adapt_tune_for(p, 1u, 5u, 192u, 0u, now, &byte) == 0u,
+          "no tune item before advice");
+
+    /* First Tune item from the peer gives advice 1 and starts the exchange. */
+    m0_adapt_heard_tune(p, 0x10u, 1u, now);
+    CHECK(p->tune_heard == 1u && p->advised_valid == 1u &&
+          p->advised_offset == 1u && p->advised_barred == 0u,
+          "heard tune advice 1");
+    off = m0_adapt_drive_choose(p, 192u, now, &trial);
+    CHECK(off == 1u && trial == 0u, "drive choose advice %u trial %u",
+          (unsigned)off, (unsigned)trial);
+    for (i = 0u; i < 13u; i++) {
+        m0_adapt_drive_sent(p, 192u, 1u, 0u, now + (uint32_t)i);
+    }
+    off = m0_adapt_drive_choose(p, 192u, now + 20ul, &trial);
+    CHECK(off == 2u && trial == 1u, "drive trial due off %u trial %u",
+          (unsigned)off, (unsigned)trial);
+    off = m0_adapt_drive_choose(p, 193u, now + 20ul, &trial);
+    CHECK(off == 1u && trial == 0u, "drive format change reset");
+
+    /* Our own advice to the peer appears in the Tune item. */
+    m0_adapt_drive_heard_decoded(p, 192u, 0u, 1000, now + 30ul);
+    CHECK(p->drive_advice_valid == 1u && p->drive_advice == 0u,
+          "sender receiver advice 0");
+    CHECK(m0_adapt_tune_for(p, 1u, 5u, 192u, 0u, now + 30ul, &byte) == 1u &&
+          byte == 0x00u, "tune news advice 0 byte %02x", (unsigned)byte);
+    m0_adapt_tune_sent(p, byte, now + 30ul);
+    CHECK(p->tune_sent_high == 0u && p->tune_bursts_since_sent == 0u,
+          "tune sent state");
+    m0_adapt_drive_sent(p, 192u, 1u, 0u, now + 40ul);
+    CHECK(m0_adapt_tune_for(p, 1u, 5u, 192u, 0u, now + 40ul, &byte) == 0u,
+          "unchanged tune item suppressed");
+    CHECK(m0_adapt_tune_for(p, 1u, 5u, 192u, 1u, now + 40ul, &byte) == 1u &&
+          byte == 0x01u, "driven burst carries tune %02x", (unsigned)byte);
+    for (i = 0u; i < 8u; i++) {
+        m0_adapt_drive_sent(p, 192u, 1u, 0u, now + 50ul + (uint32_t)i);
+    }
+    CHECK(m0_adapt_tune_for(p, 1u, 5u, 192u, 0u, now + 60ul, &byte) == 1u &&
+          byte == 0x00u, "tune item repeat after eight");
+    m0_adapt_tune_sent(p, byte, now + 60ul);
+
+    /* A receiver bar makes the high nibble carry no-trials. */
+    p->drive_bar_offset = 1u;
+    p->drive_bar_until = now + 600000ul;
+    CHECK(m0_adapt_tune_for(p, 1u, 5u, 192u, 0u, now + 70ul, &byte) == 1u &&
+          byte == 0x40u, "tune barred byte %02x", (unsigned)byte);
+
+    /* An incoming no-trials form stops trials after the hold. */
+    m0_adapt_heard_tune(p, 0x40u, 1u, now + 80ul);
+    CHECK(p->advised_offset == 0u && p->advised_barred == 1u,
+          "incoming barred advice");
+    p->sent_format = 192u;
+    p->sent_format_held = 12u;
+    p->sent_since_settled = 4u;
+    off = m0_adapt_drive_choose(p, 192u, now + 90ul, &trial);
+    CHECK(off == 0u && trial == 0u && m0_adapt_drive_barred(p, now + 90ul) == 1u,
+          "barred sender no trial");
+
+    /* Sixteen unraised trials bar that drive on the sender. */
+    m0_adapt_init(&a);
+    p = m0_adapt_peer(&a, 6u, now);
+    m0_adapt_bind(&a, p, 6u, 0x55667788ul, now);
+    m0_adapt_heard_tune(p, 0x10u, 1u, now);
+    p->sent_format = 192u;
+    p->sent_format_held = 12u;
+    p->sent_since_settled = 4u;
+    p->sent_trials = 16u;
+    m0_adapt_heard_tune(p, 0x10u, 1u, now + 100ul);
+    CHECK(p->sent_trials == 0u && p->sent_bar_offset == 2u &&
+          p->sent_bar_until >= now + 600000ul,
+          "sender trial bar offset %u until %lu",
+          (unsigned)p->sent_bar_offset,
+          (unsigned long)p->sent_bar_until);
+    off = m0_adapt_drive_choose(p, 192u, now + 110ul, &trial);
+    CHECK(off == 1u && trial == 0u, "sender bar stops trial");
+
+    /* Three unanswered items back off, doubling, then resume. */
+    m0_adapt_init(&a);
+    p = m0_adapt_peer(&a, 9u, 1000ul);
+    m0_adapt_bind(&a, p, 9u, 0xaabbccddul, 1000ul);
+    m0_adapt_drive_heard_decoded(p, 192u, 0u, 1000, 1100ul);
+    for (i = 0u; i < 3u; i++) {
+        CHECK(m0_adapt_tune_for(p, 1u, 9u, 192u, 1u,
+                                1200ul + (uint32_t)i, &byte) == 1u,
+              "backoff tune %u", (unsigned)i);
+        m0_adapt_tune_sent(p, byte, 1200ul + (uint32_t)i);
+    }
+    CHECK(m0_adapt_can_tune(p, 1u, 9u, 1202ul) == 0u &&
+          p->tune_give_up_until >= 61200ul,
+          "backoff gives up until %lu",
+          (unsigned long)p->tune_give_up_until);
+    CHECK(m0_adapt_can_tune(p, 1u, 9u, 61202ul) == 1u,
+          "backoff expires");
+    m0_adapt_heard_tune(p, 0xF0u, 0u, 62000ul);
+    CHECK(p->tune_heard == 1u && p->tune_give_up_until == 0ul,
+          "heard tune clears backoff");
+}
+#endif
+
 int main(void)
 {
     test_format_helpers();
@@ -411,6 +651,11 @@ int main(void)
     test_receiver_rules();
     test_sender_rules();
     test_query_rules();
+#if M0_OFDM_ENABLE_Z32
+    test_drive_tune_codec();
+    test_drive_receiver_rules();
+    test_drive_sender_rules();
+#endif
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

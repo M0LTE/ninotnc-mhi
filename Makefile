@@ -94,6 +94,9 @@ APP_MODE_DEF := 192
 ifeq ($(CHIP),512)
 FW_VERSION := 0.7.1
 TARGET_DEFS += -DM0_OFDM_ENABLE_Z32=1
+# The OFDM tables are marked __prog__ in m0_prog.h so the compiler manages
+# PSV page selection while the upper data window maps the work union; small
+# constants elsewhere stay in data.
 APP_CFLAGS_EXTRA := -mconst-in-data
 OFDM_CODEC_SRC := firmware/src/modem/m0_ofdm_z32.c
 else
@@ -284,7 +287,7 @@ $(BUILD_DIR)/test_ofdm_z32: $(OFDM_TEST_SOURCES)
 $(BUILD_DIR)/test_adapt: tests/test_adapt.c firmware/src/modem/m0_adapt.c \
 		firmware/src/modem/m0_adapt.h
 	@mkdir -p $(BUILD_DIR)
-	$(CC) -O2 -Wall -Wextra -Ifirmware/src -o $@ tests/test_adapt.c \
+	$(CC) -O2 -Wall -Wextra -DM0_OFDM_ENABLE_Z32=1 -Ifirmware/src -o $@ tests/test_adapt.c \
 		firmware/src/modem/m0_adapt.c
 
 $(BUILD_DIR)/test_qpsk_tx: tests/test_qpsk_tx.c firmware/src/modem/qpsk_tx.c \

@@ -2805,6 +2805,10 @@ static void ofdm_rx_link_callback(void *user, uint8_t sender,
     uint32_t key;
     uint8_t own;
     uint8_t rec;
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+    m0_tune_t tune;
+    uint8_t used_offset = 0u;
+#endif
 
     (void)capability;
     if (sender == 0u || sender > 63u) {
@@ -2832,9 +2836,24 @@ static void ofdm_rx_link_callback(void *user, uint8_t sender,
             p->transmit_item[ti] = rx->transmit_item[ti];
         }
     }
+    if (m0_rx_has_tune_item(rx) != 0u) {
+        uint8_t tb = m0_rx_tune_item(rx);
+        (void)m0_adapt_tune_decode(tb, &tune);
+        used_offset = tune.used;
+        m0_adapt_heard_tune(p, tb,
+                            (uint8_t)((own != 0u && destination == own) ?
+                                      1u : 0u),
+                            now);
+    }
 #endif
 #if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
     m0_adapt_heard_decoded(p, rx->format, m0_rx_path_snr_q8(rx), now);
+    if (own != 0u && destination == own &&
+        m0_adapt_can_tune(p, own, sender, now) != 0u) {
+        m0_adapt_drive_heard_decoded(
+            p, rx->format, used_offset,
+            m0_snr_q8_to_centidb(m0_rx_path_snr_q8(rx)), now);
+    }
 #else
     m0_adapt_heard_decoded(p, rx->format, m0_rx_snr_q8(rx), now);
 #endif
@@ -2895,6 +2914,12 @@ static void ofdm_rx_fail_callback(void *user, uint8_t sender,
     }
 #if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
     m0_adapt_heard_failed(p, format, m0_rx_path_snr_q8(rx), now);
+    if (own != 0u && destination == own &&
+        m0_adapt_can_tune(p, own, sender, now) != 0u) {
+        m0_adapt_drive_heard_failed(
+            p, format,
+            m0_snr_q8_to_centidb(m0_rx_path_snr_q8(rx)), now);
+    }
 #else
     m0_adapt_heard_failed(p, format, m0_rx_snr_q8(rx), now);
 #endif
@@ -2992,6 +3017,9 @@ static void ofdm_rx_identification_callback(void *user, uint8_t sender,
                 for (ti = 0u; ti < irx->transmit_item_len; ti++) {
                     p->transmit_item[ti] = irx->transmit_item[ti];
                 }
+            }
+            if (m0_rx_has_tune_item(irx) != 0u) {
+                m0_adapt_heard_tune(p, m0_rx_tune_item(irx), 0u, now);
             }
         }
     }
@@ -3126,7 +3154,7 @@ static uint8_t ofdm_start_ident_tx(void)
     if (m0_tx_prepare_identification_ex(&g_ofdm_work.tx.tx, own,
                                         burst_number, g_identity,
                                         g_identity_len,
-                                        M0_OFDM_CAPABILITY_WORD, 1u,
+                                        M0_OFDM_IDENT_CAPABILITY_WORD, 1u,
                                         m0_adapt_own_id(&g_ofdm_adapt),
                                         clash_valid, clash_number,
                                         clash_id,
@@ -3168,6 +3196,10 @@ static uint8_t ofdm_start_announce_tx(void)
         uint8_t format = M0_OFDM_FORMAT;
         uint8_t f;
         uint8_t prepared = 0u;
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+        uint8_t tune_byte = 0u;
+        uint8_t tune_due = 0u;
+#endif
 
         if (!g_ofdm_announce[i].pending) {
             continue;
@@ -3195,6 +3227,16 @@ static uint8_t ofdm_start_announce_tx(void)
                 prelude.has_recommended = 1u;
                 prelude.recommended_format = rec;
             }
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+            if (m0_adapt_tune_for(p,
+                                  m0_adapt_own_station(&g_ofdm_adapt),
+                                  req.dest, format, 0u, g_uptime_ms,
+                                  &tune_byte) != 0u) {
+                prelude.has_tune = 1u;
+                prelude.tune_item = tune_byte;
+                tune_due = 1u;
+            }
+#endif
         }
         f = format;
         for (;;) {
@@ -3217,6 +3259,12 @@ static uint8_t ofdm_start_announce_tx(void)
         }
         g_burst_counter++;
         if (p != NULL && p->station == req.dest) {
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+            if (tune_due != 0u &&
+                g_ofdm_work.tx.tx.tune_included != 0u) {
+                m0_adapt_tune_sent(p, tune_byte, g_uptime_ms);
+            }
+#endif
             m0_adapt_sent(p, 0u,
                           (uint16_t)((M0_OFDM_LEAD_SYMBOLS +
                                       M0_OFDM_TRAINING_SYMBOLS +
@@ -3475,6 +3523,12 @@ static void tx_kickoff(void)
         uint8_t prepared = 0u;
         m0_prelude_t prelude;
         m0_peer_t *peer = NULL;
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+        uint8_t drive_offset = 0u;
+        uint8_t drive_trial = 0u;
+        uint8_t tune_due = 0u;
+        uint8_t tune_byte = 0u;
+#endif
 
         uint8_t sender = m0_adapt_own_station(&g_ofdm_adapt);
         memset(&prelude, 0, sizeof(prelude));
@@ -3510,6 +3564,70 @@ static void tx_kickoff(void)
                     prelude.has_recommended = 1u;
                     prelude.recommended_format = rec;
                 }
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+                drive_offset = m0_adapt_drive_choose(peer, format,
+                                                     g_uptime_ms,
+                                                     &drive_trial);
+                if (drive_trial != 0u &&
+                    m0_adapt_tune_for(peer, sender, destination,
+                                      format, drive_offset, g_uptime_ms,
+                                      &tune_byte) != 0u) {
+                    uint8_t saved_wanted = prelude.report_wanted;
+                    uint8_t saved_cap = prelude.has_capability;
+                    uint8_t trial_ok = 0u;
+
+                    prelude.report_wanted = 0u;
+                    prelude.has_capability = 0u;
+                    prelude.has_transmit = 0u;
+                    prelude.has_tune = 1u;
+                    prelude.tune_item = tune_byte;
+                    if (m0_tx_prepare_announcement(
+                            &g_ofdm_work.tx.tx, format, sender,
+                            destination, burst_number, from_key,
+                            &prelude, 0u) == 0 &&
+                        g_ofdm_work.tx.tx.payload_symbols <= 8u &&
+                        g_ofdm_work.tx.tx.tune_included != 0u) {
+                        trial_ok = 1u;
+                    } else {
+                        prelude.has_tune = 0u;
+                        prelude.has_transmit = 1u;
+                        prelude.report_wanted = saved_wanted;
+                        prelude.has_capability = saved_cap;
+                        if (drive_offset > 0u) {
+                            drive_offset--;
+                        }
+                        drive_trial = 0u;
+                    }
+                    if (trial_ok != 0u) {
+                        m0_tx_set_drive_offset(&g_ofdm_work.tx.tx,
+                                               drive_offset);
+                        m0_adapt_tune_sent(peer, tune_byte,
+                                           g_uptime_ms);
+                        m0_adapt_drive_sent(peer, format,
+                                            drive_offset, 1u,
+                                            g_uptime_ms);
+                        g_burst_counter++;
+                        ofdm_tx_begin_symbols((uint16_t)(
+                            M0_OFDM_LEAD_SYMBOLS +
+                            M0_OFDM_TRAINING_SYMBOLS +
+                            M0_OFDM_HEADER_SYMBOLS +
+                            g_ofdm_work.tx.tx.payload_symbols));
+                        ofdm_start_internal_common(
+                            format, ofdm_wire_rate_bps(format), 3u);
+                        return;
+                    }
+                } else if (drive_trial != 0u && drive_offset > 0u) {
+                    drive_offset--;
+                    drive_trial = 0u;
+                }
+                if (m0_adapt_tune_for(peer, sender, destination,
+                                      format, drive_offset, g_uptime_ms,
+                                      &tune_byte) != 0u) {
+                    prelude.has_tune = 1u;
+                    prelude.tune_item = tune_byte;
+                    tune_due = 1u;
+                }
+#endif
                 have_prelude = 1u;
                 to_key = 0ul;
             }
@@ -3545,6 +3663,15 @@ static void tx_kickoff(void)
             return;
         }
         if (peer != NULL && destination != 0u) {
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+            m0_tx_set_drive_offset(&g_ofdm_work.tx.tx, drive_offset);
+            if (tune_due != 0u &&
+                g_ofdm_work.tx.tx.tune_included != 0u) {
+                m0_adapt_tune_sent(peer, tune_byte, g_uptime_ms);
+            }
+            m0_adapt_drive_sent(peer, format, drive_offset, 0u,
+                                g_uptime_ms);
+#endif
             m0_adapt_sent(peer, have_prelude ? report_wanted : 0u,
                           (uint16_t)((M0_OFDM_LEAD_SYMBOLS +
                                       M0_OFDM_TRAINING_SYMBOLS +

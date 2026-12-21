@@ -26,14 +26,17 @@ GFSK and AFSK engines and the single-mode images. Technical details are in
   calculations, reference bit vectors, streaming receiver,
   training-SNR/failure/header-fail/link metadata callbacks, reference and
   bench-capture waveform fixtures and limits), `test_ofdm_z32`
-  (`tests/test_ofdm.c` compiled with `-DM0_OFDM_ENABLE_Z32=1`, 1098 checks
-  for the 512GP single-block Z=16/Z=32 codec, enlarged symbol caps and
-  rooms, maximum-size roundtrips and an M0LTE reference format-192
-  68-symbol fixture), `tests/test_adapt.c` (126  checks for adaptive format helpers, peer learning and expiry, key/
+  (`tests/test_ofdm.c` compiled with `-DM0_OFDM_ENABLE_Z32=1`, 1417
+  checks for the 512GP single-block Z=16/32/48/64 codec, 136/120/104/88/
+  80/72/64 symbol caps and rooms, maximum-size roundtrips, Tune/Transmit
+  item parsing and bounded drive-offset rendering and peak limits, plus
+  an M0LTE reference format-192 68-symbol fixture), `tests/test_adapt.c`
+  (176 checks for adaptive format helpers, peer learning and expiry, key/
   placeholder binding, random station selection, id-change Clash
   handling, receiver recommendation/step/cap rules, report and prelude
-  sender rules, ageing, silence fallback, query retry/backoff, path state
-  and format clamping),
+  sender rules, ageing, silence fallback, query retry/backoff, path state,
+  format clamping, Tune item codec, receiver drive advice/trial/bar/undo
+  rules and sender trial/bar/backoff rules),
   `tests/test_qpsk_tx.c` (168204 checks),
   `tests/test_bpsk_tx.c` (288685 checks), `tests/test_qpsk_rx.c` (1662
   checks across QPSK modes 5/9/11 and BPSK modes 8/10, including a
@@ -54,8 +57,8 @@ GFSK and AFSK engines and the single-mode images. Technical details are in
 
 `make perf-test` runs the deterministic XC16 sim30 benchmark over all
 thirteen PSK, C4FSK, GFSK and AFSK receiver modes (see below);
-`make perf-ofdm` runs the 512GP OFDM Z=32 clean burst and worst-case
-LDPC cycle benchmark.
+`make perf-ofdm` runs the 512GP OFDM clean burst, Z=32/Z=64 worst-case
+LDPC and slice, and TX symbol render benchmarks.
 `make qpsk-rx-oracle` runs the fixed-point PSK receiver against WAV
 fixtures from a pdn-soundmodem `samples` directory. `make c4fsk-wav`,
 `make afsk-wav` and `make gfsk-wav` generate the mode 3/1, 7/12/14 and
@@ -286,7 +289,7 @@ Prebuilt images (byte-identical to the `make` outputs):
 
 | Image | Hex lines | Application bytes | SHA-256 |
 |---|---:|---:|---|
-| `prebuilt/N9600A-native-v0.4.0.hex` | 2394 | 23908 | `df102e5962b7f46ca7f1a6b3b9a781afee24eed8ed94e0785a24aa1a51a38b8b` |
+| `prebuilt/N9600A-native-v0.4.0.hex` | 2394 | 23908 | `843728995f2859083f2bacc192709d88a4c215fa2e313140c01a1cd0ba331448` |
 | `prebuilt/N9600A-mode0-v0.4.0.hex` | 3676 | 44420 | `856c0f3f3939e00d2d292ef6dab8acd9fe9278ceb77462e98564e953e4c84c57` |
 | `prebuilt/N9600A-mode1-v0.4.0.hex` | 3554 | 42460 | `dc2f282e700acda20044574c2e87bc141f326ff63c62c50163d71868e205083d` |
 | `prebuilt/N9600A-mode2-v0.4.0.hex` | 3681 | 44492 | `316332809b575ccf71e6125f3f52bb4f19ba847fd50d6b111de550bac35ffc8c` |
@@ -301,6 +304,7 @@ Prebuilt images (byte-identical to the `make` outputs):
 | `prebuilt/N9600A-mode12-v0.4.0.hex` | 4446 | 56740 | `31a26aa5c12c027c7dc531bf6fc336576f7ab5d54c0383323705b3597bb177d4` |
 | `prebuilt/N9600A-mode14-v0.4.0.hex` | 4451 | 56816 | `2249bf501d8ae508baa8a33f46dfa34166f8c8b6e8d408ff2552923dec22bc17` |
 | `prebuilt/N9600A-ofdm-v0.6.0.hex` | 7175 | 100388 | `7e2db8b04e0ef246778ebb77d6daa966203a7c4a7fd05141a9ae247e4b7a5b88` |
+| `prebuilt/N9600A-512-ofdm-v0.7.1.hex` | 8463 | 125088 | `413d2766709263e612faf248bce4e2b2855c3e654a86d95ac92a23359eca80f8` |
 
 The C4FSK images are 42460 application bytes, XC16 reports 31362 bytes
 program memory, 19694 bytes static data and 8978 bytes stack headroom.
@@ -1201,10 +1205,11 @@ Final bounded OFDM build additions and verification:
   therefore not implemented. Host-visible capacity is raised to 31
   datagram bytes for a located peer at format 195 (44 payload bytes,
   24 symbols), with tests for the 31-byte fit and 32-byte rejection.
-- **Tests:** `tests/test_ofdm.c` is 882 checks and `tests/test_adapt.c`
-  is 126 checks; `tests/test_ninotnc_host.py` is 39 tests with adaptive
+- **Tests:** at that 256GP build `tests/test_ofdm.c` was 882 checks and
+  `tests/test_adapt.c` was 126 checks (now 176 with the 512GP drive
+  tests); `tests/test_ninotnc_host.py` is 40 tests with adaptive
   LinkState/report-wanted parsing and formatting coverage; all host,
-  image (13 + 7), Python and web flasher (3) checks pass.
+  image (16 + 7), Python and web flasher (3) checks pass.
 - **Image and hardware check:** final image has 7175 hex lines, 100388
   application bytes in the hex, 74808 bytes program memory, 25134 bytes
   static data and 3538 bytes stack headroom, SHA-256
@@ -1247,14 +1252,15 @@ The static flasher in `web/` was exercised on 2026-12-20:
   512GP OFDM) at
   <https://m0lte.github.io/ninotnc-mhi/>.
 
-### 512GP target preparation and Z=32 single-block OFDM (2026-12-21)
+### 512GP extended single-block bursts and adaptive drive (2026-12-21)
 
-The 512GP target and a larger single-block OFDM codec were prepared
-offline; no 512GP hardware was available for flashing or on-air checks.
-The initial v0.7.0 image was superseded the same day by v0.7.1, which
-bounds the Z=32 payload decoder and adds the over-air capability and
-Transmit items while leaving the 256GP v0.6.0 source path and image
-byte-identical.
+The 512GP target and its extended single-block OFDM codec were prepared
+offline; no 512GP hardware was available for flashing or on-air checks,
+so 512GP hardware validation, calibrated spectral/level measurements and
+two-way over-air operation remain on issue #1. The 256GP v0.6.0 source
+path, build and prebuilt image stay byte-identical
+(`tests/test_image.py` and SHA-256
+`7e2db8b04e0ef246778ebb77d6daa966203a7c4a7fd05141a9ae247e4b7a5b88`).
 
 - **Bootloader and flasher contract:** `N9600A-v4-44.hex` from the
   upstream `flashtnc` repository (SHA-256
@@ -1267,96 +1273,125 @@ byte-identical.
   `0x000a`, matching the flashtnc 512GP fingerprint, and the stock
   bootloader answers `D`. `firmware/linker/p33EP512GP502_app.gld` caps
   the 512GP application at PC `0x000200..0x0543ff`; `make CHIP=512`
-  selects the 512GP CPU, linker, `_stock_bootloader=0x54400`,
-  bootloader blob and `-512` output names, while `CHIP=256` remains the
-  default and rebuilds the 256GP v0.6.0 image byte-for-byte with its
-  unchanged SHA-256
-  `7e2db8b04e0ef246778ebb77d6daa966203a7c4a7fd05141a9ae247e4b7a5b88`.
-  `tools/build_image.py`, `tools/verify_image.py`,
-  `tools/extract_bootloader.py`, `tests/test_image.py` and
-  `tests/test_ninotnc_host.py` cover both targets; the Python flasher
-  test includes an EP512 `D` end-to-end transfer.
-- **Z=32 codec:** the 512GP OFDM source `m0_ofdm_z32.c` uses tables
-  generated from the M0LTE.OfdmFm protograph and Z=32 shifts (`rows=98`,
-  506 edges) and the extended format table. It selects Z=16 for up to
-  384 info bits and Z=32 up to 768 info bits, matching the reference
-  `SelectLifting`, with single-block symbol caps 68/60/52/44/40/36/32
-  for formats 192-198. Maximum payload is 91 bytes (format 192/193,
-  760 info bits); maximum datagram room is 80 bytes to Everyone without
-  For (74 with For), 76 to a located peer at format 192 (70 at format
-  195) because the worst-case capability prelude reserves four bytes and
-  an optional Transmit item is omitted rather than dropping a datagram.
-  The 256GP v0.6.0 codec source, its 32/28/24/24/20/16/16 caps,
-  31-byte maximum datagram and prebuilt hash are unchanged.
-- **Bounded decode:** the Z=32 payload LDPC decoder is capped at eight
-  iterations (the tiny Z=9 header decoder keeps 30). It is issued one
+  selects the 512GP CPU, linker, `_stock_bootloader=0x54400`, bootloader
+  blob and `-512` output names, while `CHIP=256` remains the default and
+  rebuilds the 256GP v0.6.0 image byte-for-byte. `tools/build_image.py`,
+  `tools/verify_image.py`, `tools/extract_bootloader.py`,
+  `tests/test_image.py` and `tests/test_ninotnc_host.py` cover both
+  targets; the Python flasher test includes an EP512 `D` end-to-end
+  transfer.
+- **Extended single-block codec:** `m0_ofdm_z32.c` uses the M0LTE.OfdmFm
+  protograph and Z=16/32/48/64 shifts (`rows=98`, 506 edges) with
+  `SelectLifting` matching thresholds: Z=16 up to 384 info bits, Z=32 up
+  to 768, Z=48 up to 1152 and Z=64 up to 1536. The extended format table
+  caps formats 192-198 at 136/120/104/88/80/72/64 payload symbols;
+  maximum payload is 186 bytes (format 192), maximum datagram is 175
+  bytes to Everyone without For, 169 with For, and 171 to a located peer
+  at format 192 (159 at format 195, 168 at format 197, 169 at format
+  198). For Z=48/64 the payload check-message buffer (16192 bytes total,
+  unchanged in size) packs each message as a signed four-bit nibble
+  scaled by 16 instead of int8 bytes; Z=16/32 remain int8. The 256GP
+  v0.6.0 codec source, 32/28/24/24/20/16/16 caps, 31-byte maximum
+  datagram and prebuilt hash are unchanged.
+- **Bounded decode:** the payload LDPC decoder is capped at eight
+  iterations (the tiny Z=9 header decoder keeps 30) and is issued one
   check row at a time by `m0_rx_service()` from the main loop, eight
   rows per service call; `service_ofdm_rx()` drains the ADC ring while
-  it is pending and discards samples during the bounded decode window,
-  so a bad block can no longer block the ring or UART service. Host
-  tests exercise the row-sliced API directly and verify delivery after
-  the bounded decode. Eight iterations at the format-192 payload AWGN
-  threshold recovered nearly all of the 30-iteration performance, while
-  the shared header/training floor is more than 10 dB above that
-  threshold; over-air noisy-frame validation remains part of issue #1.
-- **Capability and Transmit items:** the 512GP v0.7.1 image sends the
-  capability word (revision 0, no optional flags) in report-wanted
-  preludes and identification bursts, and a six-byte Transmit item
-  (tag 4: band 0-7 nibbles with only band 6 usable at its 6 dB format
-  drive, calibrated deviation unknown) in identification bursts,
-  announcements and to-one data bursts when it fits without dropping the
-  datagram. Received Transmit items are parsed from data and
-  identification bursts, exposed by `m0_rx_has_transmit_item()` and
-  `m0_rx_transmit_band_limit()`, and retained in the peer table.
-  Host tests cover emission, omission on a full datagram, identification
-  and announcement encoding, and parsed band limits.
+  pending and discards samples during the bounded decode window. Host
+  tests exercise the row-sliced API and verify delivery after bounded
+  decode. At the format-192 maximum-burst AWGN threshold the eight
+  iterations recover delivery; a deterministic additive Gaussian sweep
+  decoded all seven formats' maximum bursts at 6 dB time-domain SNR,
+  format 192 (175 bytes) and format 198 (173 bytes) down to 5 dB, and
+  failed both at 4 dB. Over-air noisy-frame validation remains part of
+  issue #1.
+- **Capability, Transmit and Tune items:** the 512GP image sends
+  capability word revision 0 (`0x0000`) in report-wanted data preludes
+  and tuning capability bit 1 (`0x0002`) in identification bursts. Its
+  six-byte Transmit item (tag 4: band 0-7 nibbles) marks only band 6
+  usable to total drive 9 dB (6 dB format drive plus 3 dB adaptive
+  offset), all other bands not used, calibrated deviation unknown; it is
+  emitted in identification, announcement and fitting to-one data
+  bursts and parsed into the peer table. Tune item tag 6 carries one byte
+  (low nibble used offset 0..3, high nibble advice 0..3, 4..7 for the
+  same advice with no-trials, 15 none) in fitting to-one data bursts,
+  announcements and eight-symbol no-data trial bursts; received Tune
+  items are parsed from data and identification bursts and update peer
+  state. Host tests cover emission, full-datagram omission without
+  dropping the datagram, announcement and identification encoding, and
+  field parsing.
+- **Adaptive drive:** `m0_adapt.c` implements receiver advice starting at
+  offset 0 on first decoded data to this station, trial pairing on
+  opening path SNR in 0.01 dB, two gains of at least 0.5 dB raising one
+  decibel up to the sender's Transmit band-6 limit, two misses barring
+  an offset for 10 minutes doubling to 24 hours, and an opening-healthy
+  failure within five bursts of a rise taking one decibel back. The
+  sender tries trials after the format has held ten bursts at pace one in
+  four for the first twenty then one in twenty, only in a selected data
+  turn and only when the no-data trial fits eight payload symbols
+  (formats 196-198; lower formats fall back to the advised burst); it
+  bars a drive after sixteen unraised trials and backs off Tune items
+  after three unanswered offers with 60 s doubling to one hour. A
+  no-trials high nibble is honored and a receiver bar is signaled when
+  the next offset is barred. Offset 0 rendering is byte-identical to the
+  original encoder. Offsets 1..3 render each non-lead data symbol with a
+  bounded one-pass clip at the 1410 sample-unit peak limit, 512-point
+  scaled forward FFT, carrier mask bins 9..64, scaled inverse FFT,
+  cyclic-prefix copy and fixed conservative Q15 scaling; host tests
+  verify all seven formats' maximum bursts stay at or below peak 1410,
+  CP consistency, offset-0 identity and offset-3 decode of a 175-byte
+  burst. The reference renderer uses four passes on a prebuilt buffer;
+  one pass is used here so the driven symbol fits the real-time TX
+  budget. On these restricted formats offset advice can stay at 0 when
+  trials do not improve path quality; the state machine and protocol are
+  genuine and tested even if hardware tuning remains unproven.
 - **Per-carrier quality, adaptation and MHI Quality:** channel
   finalization computes linear Q8 SNR for each of the 56 carriers
-  (`m0_rx_carrier_snr_q8`) as well as the aggregate training SNR. The
-  effective path SNR `m0_rx_path_snr_q8` is the lower of the aggregate
-  and the mean of the 56 carrier SNRs; the 512GP receiver feeds that
-  into peer adaptation and advertises `Quality` (`0x170f`) with a
-  0.01 dB i16 figure derived from it on `RECEIVED` events. Host tests
-  check all 56 carrier values are populated on a clean burst, check the
-  effective path SNR formula and check the centi-dB conversion for
-  0 dB, +/-3.01 dB, 6.02 dB, 24 dB and zero.
-- **Cross-validation:** the C encoder's 80-byte format-192 68-symbol
-  burst (79 symbols, 41712 12 kHz samples) was reconstructed to 48 kHz
-  and decoded by M0LTE.OfdmFm `BurstFinder`/`HeaderReader`/
-  `PayloadReceiver` with all 80 bytes matching. An M0LTE.OfdmFm
-  reference-rendered 68-symbol format-192 burst was committed as
-  `tests/fixtures/m0_ref_fmt192_68_12k.raw` and decodes in
-  `test_ofdm_z32`, along with exhaustive per-format roundtrips up to
-  each format's maximum symbols, 80-byte Everyone and format 195
-  capacity checks, offset/attenuation decode, bounded sliced decode and
-  capability/Transmit item cases; all host tests pass (`test_ofdm.c`
-  882 checks, `test_ofdm_z32` 1098 checks, `test_adapt.c` 126, all other
-  host suites, image tests 16+7, Python host/flasher 40, web flasher 3).
+  (`m0_rx_carrier_snr_q8`) and the aggregate training SNR. The effective
+  path SNR `m0_rx_path_snr_q8` is the lower of aggregate and mean carrier
+  SNR; the receiver uses it for peer adaptation and drive trials and
+  reports it as a 0.01 dB i16 figure in `RECEIVED` events (`Quality`
+  capability `0x170f`). Host tests check all 56 carrier values, the path
+  formula and centi-dB conversion.
+- **Cross-validation:** the C encoder's 175-byte format-192 136-symbol
+  burst, including a driven offset-3 burst, was decoded by M0LTE.OfdmFm
+  at 48 kHz with all 175 bytes matching (offset-3 report: signal 21 dB).
+  The committed M0LTE.OfdmFm reference 68-symbol format-192 burst
+  (`tests/fixtures/m0_ref_fmt192_68_12k.raw`) still decodes in
+  `test_ofdm_z32`, along with exhaustive per-format roundtrips up to each
+  format's 136/120/104/88/80/72/64 maximum symbols, 175-byte Everyone,
+  159-byte format 195 and room checks, offset/attenuation decode, bounded
+  sliced decode, capability/Transmit/Tune items and adaptive-drive
+  rendering. All host tests pass: `test_ofdm.c` 882 checks,
+  `test_ofdm_z32` 1417, `test_adapt.c` 176, all other host suites, image
+  tests 16+7, Python host/flasher 40 and web flasher 3.
 - **512GP memory and link map:** `make CHIP=512 MODE=ofdm firmware`
-  produces `N9600A-512-ofdm-v0.7.1.hex` (6968 hex lines, 111396 total
-  bytes, 101164 application bytes, 75390 bytes program memory, 44918
-  bytes data memory, 4234 bytes stack headroom, SHA-256
-  `6791e0086ef97f7bb46bec92b989fd7a929238ccc09fcf3b66eff0defa936486`).
-  Because only 28 KB of the 48 KB RAM is directly addressable in the
-  normal data model, the build uses `-mconst-in-data` (8194 bytes of
-  constant tables in lower RAM) and an allocation-only `eds` attribute
-  on the 22078-byte OFDM work union, which the linker places from
-  `0x79c2` to `0xd000` across the 32 KB boundary. `board_init_clock()`
-  sets `DSRPAG = DSWPAG = 1` once, mapping the upper data window to the
-  upper RAM page; ordinary direct 16-bit addressing then works for the
-  whole union without `__eds__` pointer overhead. No other code changes
-  DSRPAG/DSWPAG in the 512GP image.
-- **Offline timing assessment:** `make perf-ofdm` runs XC16 sim30 on
-  the dsPIC33EP512GP502 memory layout with the committed format-192
-  68-symbol reference burst: the clean 79-symbol burst plus flush
-  decoded in 45214138 cycles over 43760 12 kHz samples (about 1033.2
-  cycles/sample, 18.7% of the 5530-cycle real-time budget per 12 kHz
-  sample). A deliberately unsatisfiable Z=32 block running the capped
-  eight LDPC iterations took 15936570 cycles (240.2 ms total CPU),
-  down from 58954820 cycles (888.4 ms) at 30 iterations; the first
-  eight-row service slice took 766109 cycles (11.54 ms), well inside
-  the 1024-entry 12 kHz ADC ring period of 85.3 ms and the 256-sample
-  ~21 ms drain budget, so no ring overflow blocks the main loop. The
-  paged-RAM scheme, real hardware timing and over-air noisy decode
-  still need validation (flash, bootloader handoff, ADC/PWM audio,
-  bounded decode and restore) once a 512GP board is available.
+  produces `N9600A-512-ofdm-v0.7.1.hex` (8463 hex lines, 135320 total
+  bytes, 125088 application bytes, 93333 bytes program memory, 45142
+  bytes data memory, 4010 bytes stack headroom, SHA-256
+  `413d2766709263e612faf248bce4e2b2855c3e654a86d95ac92a23359eca80f8`).
+  The 512GP has 48 KB RAM but only 28 KB directly addressable in the
+  normal data model; the build keeps small app constants in data
+  (`-mconst-in-data`), declares the OFDM read-only tables in program
+  memory via `m0_prog.h` and reads them with table-read helpers so the
+  `DSRPAG = DSWPAG = 1` upper data-window mapping for the 29442-byte work
+  union does not conflict with PSV. The union is placed from `0x5cfe` to
+  `0xd000` across the 32 KB boundary with ordinary direct 16-bit
+  addressing and no `__eds__` pointer qualifiers. `board_init_clock()`
+  sets `DSRPAG = DSWPAG = 1` once before any work-union access.
+- **Offline timing assessment:** `make perf-ofdm` runs XC16 sim30 on the
+  dsPIC33EP512GP502 layout. The clean 79-symbol format-192 reference
+  burst plus flush decoded (frames=1) in 49301284 cycles over 43760
+  12 kHz samples (1126.6 cycles/sample, 20.4% of the 5530-cycle real-time
+  budget). A deliberately unsatisfiable Z=32 block running the capped
+  eight LDPC iterations took 19134128 cycles (288.3 ms total CPU) with
+  the first eight-row service slice at 936038 cycles (14.11 ms); a Z=64
+  block took 46465195 cycles (700.2 ms) with the first slice at 1744570
+  cycles (26.29 ms), both slices well inside the 85.3 ms 1024-entry
+  12 kHz ADC ring. TX symbol rendering at format 192 maximum payload
+  measured 351446 cycles (5.30 ms, 12.0% of the 44 ms symbol budget) at
+  drive offset 0 and 1388465 cycles (20.92 ms, 47.6% of budget, peak
+  1005 on the sampled payload symbol) at drive offset 3. Real hardware
+  timing, ADC/PWM audio, flash/bootloader handoff, analog deviation and
+  spectral limits, and over-air noisy validation remain for a 512GP
+  board (issue #1).

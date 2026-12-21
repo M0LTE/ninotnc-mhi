@@ -4,13 +4,16 @@
  * Small fixed-point subset of the M0LTE.OfdmFm adaptation rules for the
  * NinoTNC: one training-SNR estimate, seven supported formats, fixed
  * recommendation thresholds, learned station/key peers, random station
- * number and id with clash detection, report/prelude exchange and a
- * bounded query retry/backoff state machine.
+ * number and id with clash detection, report/prelude exchange, a bounded
+ * query retry/backoff state machine and, gated on M0_OFDM_ENABLE_Z32, the
+ * Tune item, receiver drive advice, trials, bars and sender backoff.
  */
 #ifndef HELLO_M0_ADAPT_H
 #define HELLO_M0_ADAPT_H
 
 #include <stdint.h>
+
+#include "modem/m0_prog.h"
 
 #define M0_ADAPT_PEERS 8u
 #define M0_ADAPT_FIRST_FORMAT 192u
@@ -49,6 +52,42 @@ typedef struct {
     uint8_t transmit_valid;
     uint8_t transmit_len;
     uint8_t transmit_item[6];
+    /* Sender side, our bursts to this peer. */
+    uint8_t tune_heard;
+    uint8_t tune_sent_high;     /* 0xFF before any Tune item sent */
+    uint8_t tune_bursts_since_sent;
+    uint8_t tune_sent_since_heard;
+    uint8_t tune_backoff_count;
+    uint32_t tune_give_up_until;
+    uint8_t advised_valid;
+    uint8_t advised_offset;
+    uint8_t advised_barred;
+    uint8_t sent_format;
+    uint8_t sent_format_held;
+    uint16_t sent_since_settled;
+    uint8_t sent_trials;
+    uint8_t sent_bar_offset;
+    uint8_t sent_bar_count;
+    uint32_t sent_bar_until;
+    /* Receiver side, advice to this peer. */
+    uint8_t drive_advice_valid;
+    uint8_t drive_advice;
+    uint8_t drive_gain_run;
+    uint8_t drive_miss_run;
+    uint8_t drive_bar_offset;
+    uint8_t drive_bar_count;
+    uint32_t drive_bar_until;
+    uint16_t drive_bursts;
+    uint16_t drive_advice_bursts;
+    uint8_t drive_format;
+    uint8_t drive_offset;
+    uint8_t drive_last_valid;
+    int16_t drive_last_cdb;
+    uint8_t drive_trial_pending;
+    uint8_t drive_trial_offset;
+    uint8_t drive_trial_format;
+    int16_t drive_trial_cdb;
+    int16_t drive_trial_before_cdb;
 #endif
 } m0_peer_t;
 
@@ -126,5 +165,43 @@ void m0_adapt_query_sent(m0_adapt_t *a, m0_peer_t *p, uint32_t now_ms);
 uint8_t m0_adapt_query_blocks(const m0_peer_t *p);
 uint8_t m0_adapt_path_state(const m0_peer_t *p);
 void m0_adapt_no_answer(m0_peer_t *p);
+
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+/* Adaptive drive: Tune item tag 6, receiver advice and sender trials. */
+#define M0_ADAPT_DRIVE_MAX 3u
+#define M0_ADAPT_TUNE_NONE 15u
+
+typedef struct {
+    uint8_t used;          /* 0..3 dB over the format's own drive */
+    uint8_t advised_valid; /* high nibble carried advice 0..3 or 4..7 */
+    uint8_t advised;       /* 0..3 */
+    uint8_t barred;        /* 4..7 no-trials form */
+} m0_tune_t;
+
+uint8_t m0_adapt_tune_decode(uint8_t tune_byte, m0_tune_t *out);
+uint8_t m0_adapt_tune_encode(uint8_t used_offset, uint8_t advised_valid,
+                             uint8_t advised, uint8_t barred);
+void m0_adapt_heard_tune(m0_peer_t *p, uint8_t tune_byte,
+                         uint8_t addressed_to_us, uint32_t now);
+uint8_t m0_adapt_can_tune(const m0_peer_t *p, uint8_t own_station,
+                          uint8_t peer_station, uint32_t now);
+uint8_t m0_adapt_tune_for(m0_peer_t *p, uint8_t own_station, uint8_t dest,
+                          uint8_t format, uint8_t used_offset_db,
+                          uint32_t now, uint8_t *tune_byte);
+void m0_adapt_tune_sent(m0_peer_t *p, uint8_t tune_byte, uint32_t now);
+uint8_t m0_adapt_drive_choose(const m0_peer_t *p, uint8_t format,
+                              uint32_t now, uint8_t *trial);
+void m0_adapt_drive_sent(m0_peer_t *p, uint8_t format, uint8_t offset_db,
+                         uint8_t trial, uint32_t now);
+void m0_adapt_drive_heard_decoded(m0_peer_t *p, uint8_t format,
+                                  uint8_t used_offset_db, int16_t quality_cdb,
+                                  uint32_t now);
+void m0_adapt_drive_heard_failed(m0_peer_t *p, uint8_t format,
+                                 int16_t quality_cdb, uint32_t now);
+/* Accessors for tests and status. */
+uint8_t m0_adapt_drive_advice(const m0_peer_t *p);
+uint8_t m0_adapt_drive_advised(const m0_peer_t *p, uint8_t *valid);
+uint8_t m0_adapt_drive_barred(const m0_peer_t *p, uint32_t now);
+#endif
 
 #endif /* HELLO_M0_ADAPT_H */

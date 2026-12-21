@@ -12,6 +12,8 @@
 
 #include <stdint.h>
 
+#include "modem/m0_prog.h"
+
 #define OFDM_FFT_SIZE 512u
 #define OFDM_CP_SAMPLES 16u
 #define OFDM_SYMBOL_SAMPLES (OFDM_FFT_SIZE + OFDM_CP_SAMPLES)
@@ -30,5 +32,8 @@ void ofdm_tx_complex_symbol(const int16_t grid_re[OFDM_CARRIERS],
                             int16_t out[OFDM_SYMBOL_SAMPLES],
                             int16_t fft_re[OFDM_FFT_SIZE],
                             int16_t fft_im[OFDM_FFT_SIZE]);
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+void ofdm_fft512_drive_filter(int16_t *re, int16_t *im, uint8_t inverse);
+#endif
 
 #endif /* HELLO_OFDM_H */

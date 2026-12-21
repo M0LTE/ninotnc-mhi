@@ -9,10 +9,10 @@
  * format's maximum payload symbols (32 for format 192, shorter caps for
  * higher code rates), at most 44 payload bytes and 384 info bits.
  * M0_OFDM_ENABLE_Z32=1 enables the 512GP single-block superset: symbols up
- * to 68/60/52/44/40/36/32, using Z=16 for up to 384 info bits and Z=32 up
- * to 768 info bits (91 payload bytes). Header CRC-16 0x1021 and LDPC
- * header code; payload scrambler seed, CRC-32 0x04C11DB7, M0LTE link
- * QC-LDPC block, Fisher-Yates interleaver.
+ * to 136/120/104/88/80/72/64, using Z=16 up to 384 info bits, Z=32 up to
+ * 768, Z=48 up to 1152 and Z=64 up to 1536 (186 payload bytes). Header
+ * CRC-16 0x1021 and LDPC header code; payload scrambler seed, CRC-32
+ * 0x04C11DB7, M0LTE link QC-LDPC block, Fisher-Yates interleaver.
  *
  * Payload shortening, info positions, row count and the interleaver/code
  * permutation are generated at run time from the reference InfoBits table
@@ -37,26 +37,31 @@
 #define M0_OFDM_FORMAT 192u
 #define M0_OFDM_MIN_PAYLOAD_SYMBOLS 4u
 #if M0_OFDM_ENABLE_Z32
-#define M0_OFDM_MAX_PAYLOAD_SYMBOLS 68u
-#define M0_OFDM_PAYLOAD_BYTES 91u
-#define M0_OFDM_MAX_DATAGRAM 80u
-#define M0_OFDM_MAX_INFO_BITS 768u
-#define M0_OFDM_MAX_CODED_BITS 3808u
-#define M0_OFDM_TOTAL_SYMBOLS 79u
-#define M0_OFDM_MAX_TOTAL_SYMBOLS 79u
-#define M0_OFDM_CW_BITS 3904u
+#define M0_OFDM_MAX_PAYLOAD_SYMBOLS 136u
+#define M0_OFDM_PAYLOAD_BYTES 186u
+#define M0_OFDM_MAX_DATAGRAM 175u
+#define M0_OFDM_MAX_INFO_BITS 1536u
+#define M0_OFDM_MAX_CODED_BITS 7616u
+#define M0_OFDM_TOTAL_SYMBOLS 147u
+#define M0_OFDM_MAX_TOTAL_SYMBOLS 147u
+#define M0_OFDM_CW_BITS 7808u
 #define M0_OFDM_PAYLOAD_Z 32u
+#define M0_OFDM_PAYLOAD_MAX_Z 64u
 #define M0_OFDM_PAYLOAD_EDGES 506u
+#define M0_OFDM_PAYLOAD_CHK_BYTES (M0_OFDM_PAYLOAD_EDGES * 32u)
 #define M0_OFDM_RX_RING_SAMPLES 864u
-/* Capability word: format-list revision 0, no optional flags (no
- * sounding measurement and no adaptive drive). */
+/* Capability word in data preludes: format-list revision 0, no optional
+ * flags. Identification carries the tuning feature flag (bit 1) because
+ * the 512GP image implements the Tune item and adaptive drive. */
 #define M0_OFDM_CAPABILITY_WORD 0x0000u
+#define M0_OFDM_IDENT_CAPABILITY_WORD 0x0002u
 /* Transmit item value: band 0..7 nibbles, only the 1.5 kHz band (6) is
- * used at the formats' own 6 dB drive; calibrated deviation unknown. */
+ * used, at total drive up to 9 dB (6 dB format drive plus 3 dB adaptive
+ * offset); calibrated deviation unknown. */
 #define M0_OFDM_TRANSMIT_LIMITS_0 0xFFu
 #define M0_OFDM_TRANSMIT_LIMITS_1 0xFFu
 #define M0_OFDM_TRANSMIT_LIMITS_2 0xFFu
-#define M0_OFDM_TRANSMIT_LIMITS_3 0x6Fu
+#define M0_OFDM_TRANSMIT_LIMITS_3 0x9Fu
 #define M0_OFDM_TRANSMIT_DEVIATION 0x00u
 #define M0_OFDM_TRANSMIT_ANCHOR 0x00u
 #else
@@ -94,6 +99,8 @@ typedef struct {
      * announcement; omitted when the datagram would not otherwise fit. */
     uint8_t has_transmit;
     uint8_t transmit_item[6];
+    uint8_t has_tune;
+    uint8_t tune_item;
 #endif
 } m0_prelude_t;
 
@@ -111,6 +118,10 @@ typedef struct {
     int16_t fft_re[512];
     int16_t fft_im[512];
     uint16_t perm[M0_OFDM_MAX_CODED_BITS];
+#if M0_OFDM_ENABLE_Z32
+    uint8_t drive_offset;
+    uint8_t tune_included;
+#endif
 } m0_tx_t;
 
 /* Format metadata for the bounded 192..198 subset. */
@@ -178,6 +189,12 @@ int m0_tx_prepare_report(m0_tx_t *tx, uint8_t sender, uint8_t destination,
  * payload symbols follow. */
 void m0_tx_render_symbol(m0_tx_t *tx, uint16_t symbol_index,
                          int16_t out[M0_OFDM_SYMBOL_SAMPLES]);
+#if M0_OFDM_ENABLE_Z32
+/* Drive offset 0..3 dB over the format's own drive; above 0 data symbols
+ * are rendered with the per-symbol clip and band filter and scaled to the
+ * common peak limit. */
+void m0_tx_set_drive_offset(m0_tx_t *tx, uint8_t offset_db);
+#endif
 
 /* Encodes a complete burst into 12 kHz samples (host tests and tools).
  * The convenience form chooses the shortest payload size that fits; the
@@ -338,7 +355,14 @@ typedef struct {
             int16_t train_im[6][OFDM_CARRIERS];
             uint16_t perm[M0_OFDM_MAX_CODED_BITS];
         } demod;
+#if M0_OFDM_ENABLE_Z32
+        struct {
+            int8_t chk[M0_OFDM_PAYLOAD_CHK_BYTES];
+            int16_t row_tmp[27u * M0_OFDM_PAYLOAD_MAX_Z];
+        } decode;
+#else
         int8_t chk[M0_OFDM_PAYLOAD_EDGES * M0_OFDM_PAYLOAD_Z];
+#endif
     } u;
     m0_rx_frame_cb_t callback;
     m0_rx_report_cb_t report_callback;
@@ -392,9 +416,12 @@ typedef struct {
 #if M0_OFDM_ENABLE_Z32
     uint8_t decode_iter;
     uint8_t decode_row;
+    uint8_t decode_block;
     uint8_t has_transmit_item;
     uint8_t transmit_item_len;
     uint8_t transmit_item[6];
+    uint8_t has_tune_item;
+    uint8_t tune_item;
     uint16_t carrier_snr_q8[OFDM_CARRIERS];
 #endif
 } m0_rx_t;
@@ -419,6 +446,10 @@ void m0_rx_service(m0_rx_t *rx, uint16_t max_rows);
  * deviation/anchor bytes. Band limit is 15 when the band is not used. */
 uint8_t m0_rx_has_transmit_item(const m0_rx_t *rx);
 uint8_t m0_rx_transmit_band_limit(const m0_rx_t *rx, uint8_t band);
+/* Tune item (tag 6) one-byte value from the current data or
+ * identification burst: low nibble used offset, high nibble advice. */
+uint8_t m0_rx_has_tune_item(const m0_rx_t *rx);
+uint8_t m0_rx_tune_item(const m0_rx_t *rx);
 /* Per-carrier linear SNR from the six training symbols, Q8 (256=0 dB),
  * saturated to 65535; valid after channel finalization for the current
  * burst. */
