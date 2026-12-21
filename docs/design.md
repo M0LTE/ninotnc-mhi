@@ -164,13 +164,16 @@ Queue and address semantics:
 Capability bits set in `HELLO_ACK` are `ExactTransmitted`, `Cancel`,
 `ChannelBusy`, `Congestion`, `Occupancy` and `ExpeditedFirstSlot`
 (mask `0x070e` on the v0.4.0 images). Both OFDM images (v0.6.0 on
-256GP and v0.7.1 on 512GP) also set `Adaptive` (mask `0x070f`): their
-format, rate and datagram room vary per
-address and `LinkState` reports measured path values. `ReplyWait`,
-`PathReport`, `BurstNotDecoded`, `SenderAddress`, `Quality` and
-`ReceivingBracket` remain clear on every image; MHI version 2 does not
-define wire messages for `PathReport` or `BurstNotDecoded` events, so
-the OFDM image does not advertise them. Lifetime, metadata and management/config
+256GP and v0.7.1 on 512GP) also set `Adaptive` (mask `0x070f` on
+256GP, `0x170f` on 512GP): their format, rate and datagram room vary
+per address and `LinkState` reports measured path values. The 512GP
+v0.7.1 image also sets `Quality`: `RECEIVED` carries an i16 quality
+figure in 0.01 dB units converted from its training SNR, and the
+receiver keeps a 56-carrier SNR array from the six training symbols
+(`m0_rx_carrier_snr_q8`). `ReplyWait`, `PathReport`, `BurstNotDecoded`,
+`SenderAddress` and `ReceivingBracket` remain clear on every image; MHI
+version 2 does not define wire messages for `PathReport` or
+`BurstNotDecoded` events, so the OFDM image does not advertise them. Lifetime, metadata and management/config
 are not capability bits: lifetime is mandatory host-adapter/session
 behaviour, while metadata and config are protocol feature bits in
 `protocol_features`. All generic payload layouts are in the MHI wire
@@ -378,22 +381,22 @@ is identical.
 
 The 512GP build has 48 KB RAM but only 28 KB directly addressable
 (0x1000..0x7FFF) with the normal data model; the rest is EDS paged.
-Because the OFDM work union is 21966 bytes, the 512GP build compiles
+Because the OFDM work union is 22078 bytes, the 512GP build compiles
 with `-mconst-in-data` (placing the 8194 bytes of constant tables in
 the lower RAM) and gives the union an allocation-only `eds` attribute so
 the linker may place it across 0x8000..0xD000. `board_init_clock()` sets
 `DSRPAG = DSWPAG = 1` once before any work-union access, mapping the
 upper 32 KB window to the upper RAM page. All access remains ordinary
 direct 16-bit addressing with no `__eds__` pointer qualifiers and no
-per-access paging overhead; the linker map is 44806 bytes of data memory
-use and 4346 bytes of stack headroom. The 512GP OFDM boot phase uses
+per-access paging overhead; the linker map is 44918 bytes of data memory
+use and 4234 bytes of stack headroom. The 512GP OFDM boot phase uses
 the stock v4.44 bootloader at PC `0x054400` and `CHIP=512`.
 
 The 512GP Z=32 payload LDPC decoder is capped at eight iterations and
 runs as check-row slices: the last payload symbol enters a decode state,
 `m0_rx_service()` advances eight rows per main-loop call, and the ADC
 ring is drained while the decode is pending. The first eight-row slice
-measures 11.53 ms on the sim30 dsPIC33EP512GP502 layout against the
+measures 11.54 ms on the sim30 dsPIC33EP512GP502 layout against the
 85.3 ms 1024-entry 12 kHz ring; the capped worst-case bad block is about
 240 ms in total rather than 888 ms, and the main loop stays responsive
 and drops no ADC ring entries (it discards audio during the bounded
@@ -404,9 +407,12 @@ bursts, and a six-byte Transmit item in identification, announcement
 and to-one data bursts when it fits without displacing a datagram:
 band 6 (1.5 kHz) is marked usable at the formats' 6 dB drive, all other
 bands not used, and the calibrated deviation is unknown. Received
-Transmit items are parsed and retained per peer. Per-carrier path
-reports, adaptive drive and multi-block bursts remain out of scope for
-this image.
+Transmit items are parsed and retained per peer. The channel
+finalization pass keeps per-carrier linear SNR values for all 56
+carriers (`m0_rx_carrier_snr_q8`) and converts the aggregate SNR to MHI
+RECEIVED quality (`0.01 dB`, `Quality` capability `0x170f`). Adaptive
+drive and multi-block bursts remain out of scope for this image; MHI v2
+has no PathReport or BurstNotDecoded wire event.
 
 ## Mule: 1200 baud AFSK AX.25 (v0.4.0)
 

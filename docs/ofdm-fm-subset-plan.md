@@ -22,11 +22,13 @@ captures, bidirectional USB loopback, adaptive selection, host adaptive
 contract, carrier offsets through about +/-125 Hz,
 identification/Clash, announcement and RV2 metadata checks pass.
 The 512GP v0.7.1 build also emits/parses the capability and Transmit
-items and bounds its Z=32 payload decoder to eight row-sliced
-iterations. Calibrated spectral/level measurements, per-carrier path
-reports, adaptive drive, MHI v2 path-report/burst-not-decoded events,
-multi-block bursts (beyond the 512GP single-block Z=32 caps), 512GP
-hardware validation and two-way over-air operation remain pending.
+items, keeps 56 per-carrier SNR measurements, reports aggregate quality
+in MHI `RECEIVED` (`Quality`), and bounds its Z=32 payload decoder to
+eight row-sliced iterations. Calibrated spectral/level measurements,
+per-carrier-quality-driven adaptation, adaptive drive, MHI v2
+path-report/burst-not-decoded events, multi-block bursts (beyond the
+512GP single-block Z=32 caps), 512GP hardware validation and two-way
+over-air operation remain pending.
 No OFDM code is part of the delivered v0.4.0 mule, C4FSK or PSK mode
 images. This is a single-mode spike, separate from the mule and the
 NinoTNC C4FSK/PSK modes.
@@ -405,9 +407,9 @@ baseline.
   Hz decoded in 1 to 3 USB playback attempts each. The board was left
   with Speaker 17 (-19.5 dB), Mic Capture 0 dB, AGC off and Mic Playback
   off; `/dev/ttyUSB0` was untouched.
-- **Still open:** per-carrier quality/path reports, adaptive drive,
-  calibrated level/deviation measurements, burst lengths above the
-  per-format Z=16 caps and multiple LDPC blocks,
+- **Still open:** per-carrier-quality-driven adaptation, adaptive
+  drive, calibrated level/deviation measurements, burst lengths above
+  the per-format Z=16 caps and multiple LDPC blocks,
   sounding bursts, MHI v2 path-report/burst-not-decoded event encodings,
   reply-wait measurement, and two-way over-air operation with a second
   M0LTE peer.
@@ -573,7 +575,7 @@ real adaptation:
    Z=32 caps (68/60/52/44/40/36/32 symbols, 91 payload bytes, 80-byte
    maximum datagram). The Z=32 payload decoder is capped at eight
    iterations and runs as eight-row check-row slices from the main loop
-   (11.53 ms first measured slice; about 240 ms capped bad-block CPU
+   (11.54 ms first measured slice; about 240 ms capped bad-block CPU
    instead of 888 ms), draining the ADC ring while pending. Hardware
    validation remains open. Multi-block bursts beyond that single-block
    limit still need more RAM.
@@ -593,13 +595,17 @@ real adaptation:
    and Clash items, delayed Clash handling, id-change peer reset/Gone and
    For-key address announcements are implemented. The 512GP v0.7.1
    build emits and parses capability/Transmit-limit items (band 6 at
-   its 6 dB drive, unknown deviation, other bands unused). Still needed:
-   per-carrier path reports and drive adaptation.
+   its 6 dB drive, unknown deviation, other bands unused), and keeps
+   per-carrier linear SNR from the training symbols with aggregate
+   quality in MHI RECEIVED. Still needed: per-carrier-quality-driven
+   adaptation and drive adaptation.
 4. **Sender state (bounded done):** the eight-peer table tracks station/
    key, report age/format, silences, unanswered count, receiver
    recommendation/cap/SNR and query state; LinkState is refreshed with
-   selected and recommended rates and path state. Full per-carrier path
-   reports and MHI v2 adaptive event types remain open.
+   selected and recommended rates and path state. The 512GP v0.7.1
+   receiver keeps per-carrier SNR and emits MHI RECEIVED quality;
+   per-carrier-quality-driven adaptation and MHI v2 adaptive event types
+   remain open.
 5. **Capabilities and metadata:** metadata is updated (20 OFDM items);
    the OFDM image sets `Adaptive` (mask `0x0000070f`) with tested real
    LinkState values. `ReplyWait`, `PathReport` and `BurstNotDecoded` stay

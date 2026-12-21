@@ -83,7 +83,9 @@ direction is ADR 0007.
   It appears in metadata (mode name, rates, format/mode number) and in
   link-state/transmitted values.
 - Host protocol version is 2. Contract capabilities are `0x070f` for the
-  adaptive OFDM image (`Adaptive` set) and `0x070e` for the other images;
+  256GP adaptive OFDM image (`Adaptive` set), `0x170f` for the 512GP
+  adaptive OFDM image (`Adaptive` and `Quality` set) and `0x070e` for
+  the other images;
   protocol features are `0x07` (metadata, management/config, profile
   extensions). NinoTNC-specific details and remaining standard gaps are
   listed below.
@@ -131,9 +133,11 @@ but this is a property of these profiles, not of the host interface:
   6 dB drive, unknown calibrated deviation, all other bands not used)
   in identification bursts and to-one data/announcement bursts when it
   fits without dropping a datagram; received Transmit items are parsed
-  and retained per peer. The Z=32 payload decoder is capped at eight
-  iterations and issued check-row slices from the main loop so a noisy
-  block cannot block the 12 kHz ring. 0 ms key-up / 20 ms tail apply. The receiver accepts bounded
+  and retained per peer. The receiver keeps per-carrier linear SNR for
+  all 56 carriers and reports aggregate training SNR as `RECEIVED`
+  quality in 0.01 dB units (`Quality` capability set). The Z=32 payload
+  decoder is capped at eight iterations and issued check-row slices from
+  the main loop so a noisy block cannot block the 12 kHz ring. 0 ms key-up / 20 ms tail apply. The receiver accepts bounded
   formats 192-198 data bursts within their symbol caps (Z=16 only on
   256GP, Z=16/Z=32 on 512GP), measures training
   SNR, updates a small learned peer table, sends internal report bursts

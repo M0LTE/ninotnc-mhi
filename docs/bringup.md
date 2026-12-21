@@ -66,7 +66,7 @@ default `MODE` is `mule`; switching modes forces a rebuild through
 `firmware/build/.mode-$(CHIP)-$(MODE)`. `MODE=ofdm` on the default
 `CHIP=256` builds the experimental v0.6.0 OFDM image (7175 lines);
 `CHIP=512 MODE=ofdm` builds the offline-prepared v0.7.1 512GP image
-(6925 lines) using the stock v4.44 bootloader at PC `0x054400`. The
+(6960 lines) using the stock v4.44 bootloader at PC `0x054400`. The
 `CHIP=512` target also builds the other single-mode images with the
 512GP linker and bootloader and `-512` filenames, e.g.
 `firmware/build/N9600A-512-native-v0.4.0.hex`; those 512GP builds are
@@ -74,7 +74,7 @@ not hardware-validated yet.
 
 `make test` runs the AFSK loopback simulation (1047 checks), C wire, C4FSK
 TX/RX (250 checks), IL2P (5336 checks), M0LTE bounded formats 192-198
-OFDM Z=16 (882 checks), Z=16/Z=32 OFDM (1090 checks), OFDM adaptive
+OFDM Z=16 (882 checks), Z=16/Z=32 OFDM (1098 checks), OFDM adaptive
 selection (126 checks), QPSK TX (168204), BPSK TX (288685), PSK RX
 (1662), AFSK modes (152) and GFSK modes (547) tests, image/build checks
 (16 and 7 tests) and 40 Python host/flasher tests. `make
@@ -139,7 +139,7 @@ Expected:
 - expected number of hex lines accepted (2394 mule, 3676 mode 0, 3554
   modes 1/3, 3681 mode 2, 3682 mode 4, 6425 mode 5, 4448 mode 7, 5659
   mode 8, 6424 mode 9, 5659 mode 10, 6423 mode 11, 4446 mode 12, 4451
-  mode 14, 7175 256GP OFDM, 6925 512GP OFDM)
+  mode 14, 7175 256GP OFDM, 6960 512GP OFDM)
 - `Z` / firmware update successful; the TNC resets and the PKT LED (D4)
   blinks once for about 250 ms.
 

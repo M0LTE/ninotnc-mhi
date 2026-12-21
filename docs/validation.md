@@ -26,7 +26,7 @@ GFSK and AFSK engines and the single-mode images. Technical details are in
   calculations, reference bit vectors, streaming receiver,
   training-SNR/failure/header-fail/link metadata callbacks, reference and
   bench-capture waveform fixtures and limits), `test_ofdm_z32`
-  (`tests/test_ofdm.c` compiled with `-DM0_OFDM_ENABLE_Z32=1`, 1090 checks
+  (`tests/test_ofdm.c` compiled with `-DM0_OFDM_ENABLE_Z32=1`, 1098 checks
   for the 512GP single-block Z=16/Z=32 codec, enlarged symbol caps and
   rooms, maximum-size roundtrips and an M0LTE reference format-192
   68-symbol fixture), `tests/test_adapt.c` (126  checks for adaptive format helpers, peer learning and expiry, key/
@@ -1310,6 +1310,13 @@ byte-identical.
   `m0_rx_transmit_band_limit()`, and retained in the peer table.
   Host tests cover emission, omission on a full datagram, identification
   and announcement encoding, and parsed band limits.
+- **Per-carrier quality and MHI Quality:** channel finalization computes
+  linear Q8 SNR for each of the 56 carriers (`m0_rx_carrier_snr_q8`) as
+  well as the aggregate training SNR, and the 512GP image advertises
+  `Quality` (`0x170f`) with a 0.01 dB i16 figure on `RECEIVED` events
+  converted from the aggregate SNR. Host tests check all 56 carrier
+  values are populated on a clean burst and check the centi-dB
+  conversion for 0 dB, +/-3.01 dB, 6.02 dB, 24 dB and zero.
 - **Cross-validation:** the C encoder's 80-byte format-192 68-symbol
   burst (79 symbols, 41712 12 kHz samples) was reconstructed to 48 kHz
   and decoded by M0LTE.OfdmFm `BurstFinder`/`HeaderReader`/
@@ -1320,18 +1327,18 @@ byte-identical.
   each format's maximum symbols, 80-byte Everyone and format 195
   capacity checks, offset/attenuation decode, bounded sliced decode and
   capability/Transmit item cases; all host tests pass (`test_ofdm.c`
-  882 checks, `test_ofdm_z32` 1090 checks, `test_adapt.c` 126, all other
+  882 checks, `test_ofdm_z32` 1098 checks, `test_adapt.c` 126, all other
   host suites, image tests 16+7, Python host/flasher 40, web flasher 3).
 - **512GP memory and link map:** `make CHIP=512 MODE=ofdm firmware`
-  produces `N9600A-512-ofdm-v0.7.1.hex` (6925 hex lines, 110712 total
-  bytes, 100480 application bytes, 74877 bytes program memory, 44806
-  bytes data memory, 4346 bytes stack headroom, SHA-256
-  `44cd3356957ced57b62d1474705dea1985b7ba793306592f8427a666d0ef1ddd`).
+  produces `N9600A-512-ofdm-v0.7.1.hex` (6960 hex lines, 111272 total
+  bytes, 101040 application bytes, 75297 bytes program memory, 44918
+  bytes data memory, 4234 bytes stack headroom, SHA-256
+  `90475fc54581139583fc809bf7609c18f0857104eeb5070d18c9b0902d8b3510`).
   Because only 28 KB of the 48 KB RAM is directly addressable in the
   normal data model, the build uses `-mconst-in-data` (8194 bytes of
   constant tables in lower RAM) and an allocation-only `eds` attribute
-  on the 21966-byte OFDM work union, which the linker places from
-  `0x7a32` to `0xd000` across the 32 KB boundary. `board_init_clock()`
+  on the 22078-byte OFDM work union, which the linker places from
+  `0x79c2` to `0xd000` across the 32 KB boundary. `board_init_clock()`
   sets `DSRPAG = DSWPAG = 1` once, mapping the upper data window to the
   upper RAM page; ordinary direct 16-bit addressing then works for the
   whole union without `__eds__` pointer overhead. No other code changes
@@ -1339,12 +1346,12 @@ byte-identical.
 - **Offline timing assessment:** `make perf-ofdm` runs XC16 sim30 on
   the dsPIC33EP512GP502 memory layout with the committed format-192
   68-symbol reference burst: the clean 79-symbol burst plus flush
-  decoded in 45191798 cycles over 43760 12 kHz samples (about 1032.7
+  decoded in 45214138 cycles over 43760 12 kHz samples (about 1033.2
   cycles/sample, 18.7% of the 5530-cycle real-time budget per 12 kHz
   sample). A deliberately unsatisfiable Z=32 block running the capped
   eight LDPC iterations took 15936570 cycles (240.2 ms total CPU),
   down from 58954820 cycles (888.4 ms) at 30 iterations; the first
-  eight-row service slice took 765269 cycles (11.53 ms), well inside
+  eight-row service slice took 766109 cycles (11.54 ms), well inside
   the 1024-entry 12 kHz ADC ring period of 85.3 ms and the 256-sample
   ~21 ms drain budget, so no ring overflow blocks the main loop. The
   paged-RAM scheme, real hardware timing and over-air noisy decode

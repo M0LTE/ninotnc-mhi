@@ -1592,6 +1592,9 @@ static void send_hello_ack(void)
                     CAP_CONGESTION | CAP_OCCUPANCY | CAP_EXPEDITED_SLOT;
 #if APP_MODE == 192
     caps |= CAP_ADAPTIVE;
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+    caps |= CAP_QUALITY;
+#endif
 #endif
 
     put8(pl, &p, WIRE_VERSION);
@@ -2746,8 +2749,16 @@ static void ofdm_rx_frame_callback(void *user, uint32_t from_key,
 {
     uint16_t p = 0u;
     uint8_t flags = 0x01u; /* from key is always present */
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+    int16_t quality;
+#endif
 
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+    quality = m0_snr_q8_to_centidb(m0_rx_snr_q8((const m0_rx_t *)user));
+    flags |= 0x04u; /* has_quality */
+#else
     (void)user;
+#endif
     (void)destination;
     if (!g_session_active || g_closing || datagram_len > APP_MAX_DATAGRAM) {
         return;
@@ -2756,6 +2767,9 @@ static void ofdm_rx_frame_callback(void *user, uint32_t from_key,
         flags |= 0x02u;
     }
     if ((uint32_t)3u + 10u + (flags & 0x02u ? 10u : 5u) +
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+            2u +
+#endif
             (uint32_t)datagram_len + g_outcome_reserve > evt_free()) {
         return;
     }
@@ -2768,6 +2782,9 @@ static void ofdm_rx_frame_callback(void *user, uint32_t from_key,
         put8(g_event_payload, &p, ADDR_KIND_KEYONLY);
         put32(g_event_payload, &p, for_key);
     }
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+    put16(g_event_payload, &p, (uint16_t)quality);
+#endif
     put16(g_event_payload, &p, datagram_len);
     put_bytes(g_event_payload, &p, datagram, datagram_len);
     if (evt_put(MSG_RECEIVED, g_event_payload, p)) {

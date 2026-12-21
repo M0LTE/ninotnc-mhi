@@ -1808,6 +1808,34 @@ static int m0_training_find_bin(const m0_rx_t *rx, int16_t *shift_out)
     return 1;
 }
 
+static uint16_t m0_snr_q8_ratio(int32_t mean_pow, int32_t res_pow)
+{
+    uint32_t num;
+    uint32_t den;
+    uint32_t q;
+
+    if (mean_pow <= 0 || res_pow < 0) {
+        return 0u;
+    }
+    if (res_pow == 0) {
+        return 65535u;
+    }
+    num = (uint32_t)mean_pow;
+    den = (uint32_t)res_pow;
+    while (num > 65535ul || den > 65535ul) {
+        num >>= 1;
+        den >>= 1;
+    }
+    if (den == 0ul) {
+        return 65535u;
+    }
+    q = (num << 8) / den;
+    if (q > 65535ul) {
+        q = 65535ul;
+    }
+    return (uint16_t)q;
+}
+
 static void m0_finalize_channel(m0_rx_t *rx)
 {
     uint16_t k;
@@ -1824,13 +1852,12 @@ static void m0_finalize_channel(m0_rx_t *rx)
     int16_t step_im;
     int16_t rot_re = 32767;
     int16_t rot_im = 0;
+    int16_t row_rot_re[6];
+    int16_t row_rot_im[6];
     int32_t max_h = 0;
-    int32_t mean_pow;
-    int32_t res_pow;
+    int32_t mean_pow = 0;
+    int32_t res_pow = 0;
     uint8_t qshift = 0u;
-    uint32_t num;
-    uint32_t den;
-    uint32_t q;
 
     for (s = 0; s < 6; s++) {
         int32_t sr = 0;
@@ -1935,66 +1962,56 @@ static void m0_finalize_channel(m0_rx_t *rx)
     rot_re = 32767;
     rot_im = 0;
     for (s = 0; s < 6; s++) {
-        uint8_t row = (uint8_t)s;
-        for (k = 0u; k < OFDM_CARRIERS; k++) {
+        int32_t nr;
+        int32_t ni;
+        row_rot_re[s] = rot_re;
+        row_rot_im[s] = rot_im;
+        nr = ((int32_t)rot_re * step_re -
+              (int32_t)rot_im * step_im + 16384l) >> 15;
+        ni = ((int32_t)rot_re * step_im +
+              (int32_t)rot_im * step_re + 16384l) >> 15;
+        if (nr > 32767) nr = 32767;
+        if (nr < -32767) nr = -32767;
+        if (ni > 32767) ni = 32767;
+        if (ni < -32767) ni = -32767;
+        rot_re = (int16_t)nr;
+        rot_im = (int16_t)ni;
+    }
+    for (k = 0u; k < OFDM_CARRIERS; k++) {
+        int32_t mr = (int32_t)rx->u.demod.h_re[k];
+        int32_t mi = (int32_t)rx->u.demod.h_im[k];
+        int32_t sr = mr >> qshift;
+        int32_t si = mi >> qshift;
+        int32_t sp = 6 * (sr * sr + si * si);
+        int32_t rp = 0;
+
+        for (s = 0; s < 6; s++) {
+            uint8_t row = (uint8_t)s;
             int32_t yr = rx->u.demod.train_re[row][k];
             int32_t yi = rx->u.demod.train_im[row][k];
             int32_t xr = m0_training_sign_re(m0_training_quadrants[row][k]) ? 1 : -1;
             int32_t xi = m0_training_sign_im(m0_training_quadrants[row][k]) ? 1 : -1;
             int32_t vr = yr * xr + yi * xi;
             int32_t vi = yi * xr - yr * xi;
-            int32_t rr = (vr * rot_re - vi * rot_im + 16384l) >> 15;
-            int32_t ri = (vr * rot_im + vi * rot_re + 16384l) >> 15;
-            int32_t mr = (int32_t)rx->u.demod.h_re[k];
-            int32_t mi = (int32_t)rx->u.demod.h_im[k];
+            int32_t rr = (vr * row_rot_re[row] -
+                          vi * row_rot_im[row] + 16384l) >> 15;
+            int32_t ri = (vr * row_rot_im[row] +
+                          vi * row_rot_re[row] + 16384l) >> 15;
             int32_t dr = (rr - mr) >> qshift;
             int32_t di = (ri - mi) >> qshift;
             if (dr > 1024) dr = 1024;
             else if (dr < -1024) dr = -1024;
             if (di > 1024) di = 1024;
             else if (di < -1024) di = -1024;
-            res_pow += dr * dr + di * di;
-            if (s == 0) {
-                int32_t sr = mr >> qshift;
-                int32_t si = mi >> qshift;
-                mean_pow += 6 * (sr * sr + si * si);
-            }
+            rp += dr * dr + di * di;
         }
-        {
-            int32_t nr = ((int32_t)rot_re * step_re -
-                          (int32_t)rot_im * step_im + 16384l) >> 15;
-            int32_t ni = ((int32_t)rot_re * step_im +
-                          (int32_t)rot_im * step_re + 16384l) >> 15;
-            if (nr > 32767) nr = 32767;
-            if (nr < -32767) nr = -32767;
-            if (ni > 32767) ni = 32767;
-            if (ni < -32767) ni = -32767;
-            rot_re = (int16_t)nr;
-            rot_im = (int16_t)ni;
-        }
+        mean_pow += sp;
+        res_pow += rp;
+#if M0_OFDM_ENABLE_Z32
+        rx->carrier_snr_q8[k] = m0_snr_q8_ratio(sp, rp);
+#endif
     }
-    rx->snr_q8 = 0u;
-    if (mean_pow > 0 && res_pow >= 0) {
-        if (res_pow == 0) {
-            rx->snr_q8 = 65535u;
-        } else {
-            num = (uint32_t)mean_pow;
-            den = (uint32_t)res_pow;
-            while (num > 65535ul || den > 65535ul) {
-                num >>= 1;
-                den >>= 1;
-            }
-            if (den == 0ul) {
-                q = 65535ul;
-            } else {
-                q = (num << 8) / den;
-                if (q > 65535ul) {
-                    q = 65535ul;
-                }
-            }
-            rx->snr_q8 = (uint16_t)q;
-        }
-    }
+    rx->snr_q8 = m0_snr_q8_ratio(mean_pow, res_pow);
     tmp = total;
     while (tmp > 0) {
         bits++;
@@ -2837,6 +2854,55 @@ uint8_t m0_rx_transmit_band_limit(const m0_rx_t *rx, uint8_t band)
     }
     b = rx->transmit_item[band >> 1];
     return (uint8_t)((band & 1u) ? (b & 0x0Fu) : (b >> 4));
+}
+
+uint16_t m0_rx_carrier_snr_q8(const m0_rx_t *rx, uint8_t carrier)
+{
+    if (rx == NULL || carrier >= OFDM_CARRIERS) {
+        return 0u;
+    }
+    return rx->carrier_snr_q8[carrier];
+}
+
+int16_t m0_snr_q8_to_centidb(uint16_t snr_q8)
+{
+    uint32_t x;
+    int8_t exponent = 0;
+    int32_t frac = 0;
+    int32_t log2_q8;
+    int32_t cdb;
+    uint8_t i;
+
+    if (snr_q8 == 0u) {
+        return 0;
+    }
+    x = snr_q8;
+    while (x >= 512ul) {
+        x >>= 1;
+        exponent++;
+    }
+    while (x < 256ul) {
+        x <<= 1;
+        exponent--;
+    }
+    /* Refine log2(x/256) to eight fractional bits by repeated squaring. */
+    for (i = 0u; i < 8u; i++) {
+        x = (x * x) >> 8;
+        frac <<= 1;
+        if (x >= 512ul) {
+            x >>= 1;
+            frac |= 1;
+        }
+    }
+    log2_q8 = (int32_t)exponent * 256 + frac;
+    /* centi-dB = 100 * 10 * log10(2) * log2 = 301.03 * log2. */
+    cdb = (log2_q8 * 30103l) / 25600l;
+    if (cdb > 32767l) {
+        cdb = 32767l;
+    } else if (cdb < -32768l) {
+        cdb = -32768l;
+    }
+    return (int16_t)cdb;
 }
 #endif
 

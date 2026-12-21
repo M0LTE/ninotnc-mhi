@@ -1157,6 +1157,10 @@ typedef struct {
     uint8_t tx_item[6];
     uint8_t band6;
     uint8_t band0;
+    uint16_t carrier_min;
+    uint16_t carrier_max;
+    uint32_t carrier_sum;
+    uint8_t carrier_valid;
 } txcap_t;
 
 static void txcap_frame_cb(void *user, uint32_t from_key, uint32_t for_key,
@@ -1165,9 +1169,27 @@ static void txcap_frame_cb(void *user, uint32_t from_key, uint32_t for_key,
                            const uint8_t *datagram, uint16_t len)
 {
     txcap_t *c = (txcap_t *)user;
+    uint8_t i;
     (void)from_key; (void)for_key; (void)has_for; (void)protocol;
     (void)addressing; (void)destination; (void)datagram; (void)len;
     c->frames++;
+    c->carrier_min = 65535u;
+    c->carrier_max = 0u;
+    c->carrier_sum = 0ul;
+    c->carrier_valid = 1u;
+    for (i = 0u; i < 56u; i++) {
+        uint16_t q = m0_rx_carrier_snr_q8(c->rx, i);
+        if (q == 0u) {
+            c->carrier_valid = 0u;
+        }
+        if (q < c->carrier_min) {
+            c->carrier_min = q;
+        }
+        if (q > c->carrier_max) {
+            c->carrier_max = q;
+        }
+        c->carrier_sum += q;
+    }
 }
 
 static void txcap_link_cb(void *user, uint8_t sender, uint8_t destination,
@@ -1316,6 +1338,39 @@ static void test_z32_transmit_items(void)
           c.links, (unsigned)c.has_tx, (unsigned)c.band6);
     (void)i;
     (void)samples;
+}
+
+static void test_z32_carrier_quality(void)
+{
+    static const uint8_t msg[6] = { 'P', 'A', 'T', 'H', 'Q', '1' };
+    static int16_t coded[M0_OFDM_BURST_SAMPLES];
+    uint32_t n = 0ul;
+    int16_t cdb;
+    txcap_t c;
+
+    CHECK(m0_ofdm_encode_burst_format_ex(192u, 3u, 0u, 1u, 0x12345678ul,
+                                         0ul, 0x33u, NULL, msg, 6u, 0u,
+                                         coded, M0_OFDM_BURST_SAMPLES,
+                                         &n) == 0, "Z32 carrier quality encode");
+    decode_txcap(coded, n, &c);
+    CHECK(c.frames == 1 && c.carrier_valid == 1u &&
+          c.carrier_min > 4000u && c.carrier_max >= c.carrier_min &&
+          c.carrier_max > 8000u && c.carrier_sum > 56ul * 4000ul,
+          "Z32 carrier quality frames %d valid %u min %u max %u sum %lu",
+          c.frames, (unsigned)c.carrier_valid,
+          (unsigned)c.carrier_min, (unsigned)c.carrier_max,
+          (unsigned long)c.carrier_sum);
+
+    CHECK(m0_snr_q8_to_centidb(256u) == 0, "centidb 0 dB");
+    cdb = m0_snr_q8_to_centidb(512u);
+    CHECK(cdb >= 299 && cdb <= 303, "centidb 3.01 dB got %d", (int)cdb);
+    cdb = m0_snr_q8_to_centidb(1024u);
+    CHECK(cdb >= 599 && cdb <= 605, "centidb 6.02 dB got %d", (int)cdb);
+    cdb = m0_snr_q8_to_centidb(128u);
+    CHECK(cdb >= -303 && cdb <= -299, "centidb -3.01 dB got %d", (int)cdb);
+    cdb = m0_snr_q8_to_centidb(65535u);
+    CHECK(cdb >= 2402 && cdb <= 2412, "centidb 24 dB got %d", (int)cdb);
+    CHECK(m0_snr_q8_to_centidb(0u) == 0, "centidb zero");
 }
 
 static void test_z32_decode_slicing(void)
@@ -1695,6 +1750,7 @@ int main(void)
     test_reference_z32_max_fixture();
     test_z32_capacity_roundtrip();
     test_z32_transmit_items();
+    test_z32_carrier_quality();
     test_z32_decode_slicing();
 #endif
     test_reference_multiformat_fixtures();

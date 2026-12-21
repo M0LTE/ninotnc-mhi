@@ -395,6 +395,7 @@ typedef struct {
     uint8_t has_transmit_item;
     uint8_t transmit_item_len;
     uint8_t transmit_item[6];
+    uint16_t carrier_snr_q8[OFDM_CARRIERS];
 #endif
 } m0_rx_t;
 
@@ -418,6 +419,12 @@ void m0_rx_service(m0_rx_t *rx, uint16_t max_rows);
  * deviation/anchor bytes. Band limit is 15 when the band is not used. */
 uint8_t m0_rx_has_transmit_item(const m0_rx_t *rx);
 uint8_t m0_rx_transmit_band_limit(const m0_rx_t *rx, uint8_t band);
+/* Per-carrier linear SNR from the six training symbols, Q8 (256=0 dB),
+ * saturated to 65535; valid after channel finalization for the current
+ * burst. */
+uint16_t m0_rx_carrier_snr_q8(const m0_rx_t *rx, uint8_t carrier);
+/* Converts linear SNR Q8 to signed 0.01 dB units for MHI Quality. */
+int16_t m0_snr_q8_to_centidb(uint16_t snr_q8);
 #endif
 uint32_t m0_rx_from_key(const m0_rx_t *rx);
 uint32_t m0_rx_for_key(const m0_rx_t *rx);
