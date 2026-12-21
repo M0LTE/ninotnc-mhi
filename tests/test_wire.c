@@ -29,8 +29,8 @@ static void test_mhi_v2_ping_vector(void)
 {
     const uint8_t payload[] = {0x78u, 0x56u, 0x34u, 0x12u};
     const uint8_t expected[] = {
-        0x03u, 0x02u, 0x04u, 0x01u, 0x01u, 0x01u, 0x01u, 0x02u,
-        0x04u, 0x07u, 0x78u, 0x56u, 0x34u, 0x12u, 0x9du, 0xd9u
+        0x03u, 0x01u, 0x04u, 0x01u, 0x01u, 0x01u, 0x01u, 0x02u,
+        0x04u, 0x07u, 0x78u, 0x56u, 0x34u, 0x12u, 0x6au, 0xd7u
     };
     uint8_t decoded[32];
     uint8_t encoded[32];
@@ -39,7 +39,7 @@ static void test_mhi_v2_ping_vector(void)
     uint16_t encoded_len = wire_cobs_encode(decoded, decoded_len,
                                             encoded, sizeof(encoded));
     check(encoded_len == sizeof(expected) &&
-          memcmp(encoded, expected, sizeof(expected)) == 0, "MHI v2 PING vector");
+          memcmp(encoded, expected, sizeof(expected)) == 0, "MHI PING vector");
 }
 
 static void test_cobs_roundtrip(void)
@@ -110,7 +110,7 @@ static void test_wire_build_parse(void)
                      frame, sizeof(frame));
     check(len == 9u + 4u + 2u, "wire_build length");
     check(wire_parse(frame, len, &msg) == 1u, "wire_parse accepts");
-    check(msg.version == 2u && msg.type == MSG_SEND, "wire_parse header");
+    check(msg.version == 1u && msg.type == MSG_SEND, "wire_parse header");
     check(msg.seq == 0x1234u && msg.ack == 0u, "wire_parse seq/ack");
     check(msg.len == 4u && msg.payload[3] == 4u, "wire_parse payload");
 

@@ -30,7 +30,7 @@ paired trials, bars and sender trials/backoff with a bounded one-pass
 clip-filter renderer for drive offsets 1..3, and bounds its payload
 decoder (Z=16/32/48/64, nibble-packed check messages above Z=32) to
 eight row-sliced iterations. Calibrated spectral/level measurements,
-MHI v2 path-report/burst-not-decoded events, multi-block bursts beyond
+MHI path-report/burst-not-decoded events, multi-block bursts beyond
 the 512GP single-block Z=64 limit, 512GP hardware validation and two-way
 over-air operation remain pending.
 No OFDM code is part of the delivered v0.4.0 mule, C4FSK or PSK mode
@@ -67,7 +67,7 @@ The host-facing interface is the Packet.ModemHost model, not AX.25:
   AX.25 FCS.
 - The protocol byte (`LinkProtocol`) is carried unchanged from host to
   mode and from received burst to host; the modem does not filter or
-  interpret it. Version 2 of the host protocol implements this carriage;
+  interpret it. The MHI draft carries the protocol byte;
   the stock-compatible mule/mode 5/9 profiles wrap non-zero protocols in a
   2-byte profile header because their air formats are AX.25-shaped. An
   OFDM-FM mode should carry protocol natively inside its own framing
@@ -249,7 +249,7 @@ Only after fixed-format TX/RX is proven:
 - Correlation/timing: no multi-pass tracked receiver or large ring; use
   the format's preamble/training for timing and frequency estimates and
   accept reduced sensitivity/fading performance for the first spike.
-- Host protocol: version 2 now carries `protocol` (with a stock-profile
+- Host protocol: the MHI draft carries `protocol` (with a stock-profile
   wrapper for non-zero protocols); OFDM work must still keep its mode
   interface free of AX.25 coupling and carry protocol natively.
 - Bench: requires a sound card or second audio path and M0LTE.OfdmFm
@@ -378,7 +378,7 @@ baseline.
   format/raw rate, recommended rate last told, knowledge and age,
   per-format datagram/burst room, Gone and path state), metadata
   describes adaptive 192-198 and adds `0x0109` maximum TX format, and
-  `Adaptive` is advertised as `0x0b0f`. MHI v2 has no path-report or
+  `Adaptive` is advertised as `0x0b0f`. MHI has no path-report or
   burst-not-decoded event message, so `PathReport`, `BurstNotDecoded`
   and `ReplyWait` stay clear and no synthetic adaptive event is emitted.
 - **CFO acquisition and capacity:** a four-sample cyclic-prefix peak-run
@@ -413,7 +413,7 @@ baseline.
   off; `/dev/ttyUSB0` was untouched.
 - **Still open:** calibrated level/deviation measurements, 512GP hardware
   and over-air validation, burst lengths beyond the single-block Z=64
-  caps / multiple LDPC blocks, sounding bursts, MHI v2
+  caps / multiple LDPC blocks, sounding bursts, MHI
   path-report/burst-not-decoded event encodings, reply-wait measurement,
   and two-way over-air operation with a second M0LTE peer.
 
@@ -614,12 +614,12 @@ real adaptation:
    with selected and recommended rates and path state. The 512GP v0.7.2
    receiver keeps per-carrier SNR, drives adaptation and MHI RECEIVED
    quality from the effective path SNR, runs the Tune-item drive state
-   machine and emits Quality; MHI v2 PathReport/BurstNotDecoded event
+   machine and emits Quality; MHI PathReport/BurstNotDecoded event
    types remain open.
 5. **Capabilities and metadata:** metadata is updated (20 OFDM items);
    the OFDM image sets `Adaptive` (mask `0x0000070f`) with tested real
    LinkState values. `ReplyWait`, `PathReport` and `BurstNotDecoded` stay
-   clear because MHI v2 has no event encoding for them here and reply
+   clear because MHI has no event encoding for them here and reply
    waits are not measured.
 6. **On-air and analog gate (partly done):** host and bench checks
    cover adaptive format selection, identification/clash and announcement

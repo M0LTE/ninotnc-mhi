@@ -3,7 +3,7 @@
 These record the direction agreed during the December 2026 design
 discussions. They sit alongside `docs/design.md` (firmware architecture),
 `docs/mode-1-3.md` (modes 1/3 C4FSK), `docs/mode-5-9.md` (mode 5/9 waveform and framing), `docs/mode-8-10-11.md` (modes 8/10/11),
-the MHI wire protocol in `packet-net/modem-host` (`docs/wire-format.md`; standard-track draft and version 2 baseline), `docs/ninotnc-profile.md` (NinoTNC device profile),
+the MHI wire protocol in `packet-net/modem-host` (`docs/wire-format.md`; standard-track draft), `docs/ninotnc-profile.md` (NinoTNC device profile),
 `docs/ofdm-fm-subset-plan.md` (reduced OFDM-FM plan) and
 `docs/validation.md` (test and bench evidence).
 
