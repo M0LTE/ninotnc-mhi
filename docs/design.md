@@ -489,10 +489,13 @@ runs the integer AFSK demodulator:
 5. A DPLL resets its 0..47 counter on tone changes and samples at
    position 24; HDLC transitions at least every six bits keep lock.
 6. NRZI decoding and `hdlc_rx_bit()` flag detection/de-stuffing write into
-   one of four 514-byte RX slots (or scratch if all are full).
+   one of four 516-byte RX slots (or scratch if all are full).
 
-The main loop validates the FCS on any 3..514 byte frame, strips the FCS
-and queues a `RECEIVED` event. If the event ring has no room above the
+The main loop validates the FCS on each 3..516 byte frame, strips the FCS
+and optional two-byte protocol wrapper, and queues a `RECEIVED` event
+for a datagram of 1..512 bytes. HDLC waits for the final zero of the
+closing flag to distinguish it from an abort. Only complete data bytes
+count against the buffer limit. If the event ring has no room above the
 outcome reserve, the slot is retained and retried. After a completed
 frame the ISR rebinds the HDLC buffer with `hdlc_rx_rebind()`, preserving
 flag state so back-to-back frames can share a closing/opening flag.
@@ -654,8 +657,9 @@ RX:
    slice, DPLL at 12 points/symbol, then descramble/NRZI/HDLC (mode 0)
    or IL2P+CRC (modes 2/4). New AFSK modes use the 1200 baud correlator
    (mode 7) or the 300 baud complex CIC/FIR/discriminator with 12
-   samples/symbol (modes 12/14). Both produce whole AX.25 frames without
-   FCS through the shared frame callback and RX slots.
+   samples/symbol (modes 12/14). Modes 0 and 12 reserve 516 bytes
+   for a 512-byte datagram, optional two-byte wrapper and two-byte FCS.
+   The frame callback passes up to 514 bytes after FCS removal.
 3. The receiver's energy gate supplies DCD/energy busy for channel
    status, `CHANNEL_BUSY` and occupancy. RS/CRC/format failures use the
    same error counter and CRC LED path as the other modes. All six emit

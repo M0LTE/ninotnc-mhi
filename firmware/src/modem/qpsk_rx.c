@@ -283,8 +283,8 @@ static int32_t cordic_atan2_raw(int32_t x, int32_t y)
         m >>= 1;
     }
     while (m < 16384ul) {
-        x <<= 1;
-        y <<= 1;
+        x *= 2;
+        y *= 2;
         m <<= 1;
     }
     return cordic_atan2_q15(x, y);

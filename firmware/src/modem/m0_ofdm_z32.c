@@ -388,7 +388,8 @@ static const M0_OFDM_PROG_CONST int32_t m0_cordic_atan[16] = {
 
 static int32_t m0_cordic_atan2(int32_t y, int32_t x)
 {
-    int32_t angle = 0;
+    /* Accumulate modulo one turn, including crossings of +/-pi. */
+    uint32_t angle = 0u;
     uint8_t i;
     if (x == 0 && y == 0) {
         return 0;
@@ -396,7 +397,7 @@ static int32_t m0_cordic_atan2(int32_t y, int32_t x)
     if (x < 0) {
         x = -x;
         y = -y;
-        angle = (int32_t)0x80000000ul;
+        angle = 0x80000000ul;
     }
     if (x == 0) {
         x = 1;
@@ -416,7 +417,7 @@ static int32_t m0_cordic_atan2(int32_t y, int32_t x)
         x = xn;
         y = yn;
     }
-    return angle;
+    return (int32_t)angle;
 }
 
 static void m0_cordic_sincos(int32_t angle, int16_t *cos_q15, int16_t *sin_q15)
@@ -426,11 +427,9 @@ static void m0_cordic_sincos(int32_t angle, int16_t *cos_q15, int16_t *sin_q15)
     int32_t z = angle;
     uint8_t i;
     uint8_t neg = 0u;
-    if (z > 0x40000000l) {
-        z -= (int32_t)0x80000000ul;
-        neg = 1u;
-    } else if (z < -0x40000000l) {
-        z += (int32_t)0x80000000ul;
+    if (z > 0x40000000l || z < -0x40000000l) {
+        /* Rotate by half a turn without overflowing signed arithmetic. */
+        z = (int32_t)((uint32_t)z ^ 0x80000000ul);
         neg = 1u;
     }
     for (i = 0u; i < 16u; i++) {
@@ -3491,7 +3490,7 @@ static int __attribute__((noinline)) m0_training_prefilter_cfo(
         int32_t acc_im = 0;
         uint16_t j;
 
-        for (j = 0u; j < 11u; j++, i++, p = (uint16_t)(p + 4u)) {
+        for (j = 0u; j < 11u; j++, i++) {
             int32_t y = (int32_t)rx->ring[p];
             int32_t tr = (int32_t)M0_PRD_I16(m0_training_prefilter_re, i);
             int32_t ti = (int32_t)M0_PRD_I16(m0_training_prefilter_im, i);
@@ -3513,6 +3512,7 @@ static int __attribute__((noinline)) m0_training_prefilter_cfo(
             if (ai < -32767) ai = -32767;
             nr = (int16_t)ar;
             ni = (int16_t)ai;
+            p = (uint16_t)(p + 4u);
             if (p >= M0_OFDM_RX_RING_SAMPLES) {
                 p = (uint16_t)(p - M0_OFDM_RX_RING_SAMPLES);
             }

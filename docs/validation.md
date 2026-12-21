@@ -1,5 +1,19 @@
 # Validation and bench evidence
 
+## Reproduce the receiver checks
+
+Run `make -B host-test CC="gcc -fsanitize=undefined -fno-sanitize-recover=all"`
+to rebuild the host tests with runtime checks, including the carrier-offset
+fixtures on both OFDM ring sizes. The ordinary and sanitized builds share
+output paths, so use `-B` again when changing compiler flags. The HDLC
+tests cover a buffer filled to its last byte, overflow and a closing flag
+that turns into an abort. Modes 0 and 12 also loop a 512-byte datagram
+with a two-byte protocol wrapper and FCS through the sample path.
+
+The measurements and image hashes below describe the builds tested at
+the time. Rebuild and verify the selected image before a new bench run.
+
+
 This records the test coverage and measured results for the firmware, the
 version 2 standard-track draft host protocol, the fixed-point C4FSK, PSK,
 GFSK and AFSK engines and the single-mode images. Technical details are in
@@ -11,7 +25,7 @@ GFSK and AFSK engines and the single-mode images. Technical details are in
 
 `make test` runs:
 
-- `make host-test`: `tests/test_modem.c` (1047 checks covering AFSK,
+- `make host-test`: `tests/test_modem.c` (AFSK,
   HDLC, AX.25, KISS, shared-flag HDLC rebind and AFSK loopback),
   `tests/test_wire.c` (COBS and wire framing), `tests/test_c4fsk.c` (250
   checks covering C4FSK TX stream/reference waveform, loopback, gains, DC,
@@ -40,18 +54,16 @@ GFSK and AFSK engines and the single-mode images. Technical details are in
   `tests/test_qpsk_tx.c` (168204 checks),
   `tests/test_bpsk_tx.c` (288685 checks), `tests/test_qpsk_rx.c` (1662
   checks across QPSK modes 5/9/11 and BPSK modes 8/10, including a
-  weak-tone lead regression test), `tests/test_afsk_modes.c` (152 checks
-  for modes 7/12/14 bit packing, loopback, 5% and 30% amplitude, DC
+  weak-tone lead regression test), `tests/test_afsk_modes.c` (modes 7/12/14 bit packing, loopback, 5% and 30% amplitude, DC
   rejection, zero TXDELAY, long frames, two-burst gaps and stock NinoTNC
-  fixtures) and `tests/test_gfsk_modes.c` (547 checks for modes 0/2/4
+  fixtures) and `tests/test_gfsk_modes.c` (modes 0/2/4
   packing, NRZI/G3RUH layout, loopback, amplitude/DC, 10 ms mode-0
   preamble, long frames, two bursts and pdn fixtures).
-- `make image-test`: `tools/verify_image.py`, `tests/test_image.py` (15
-  checks on the built hex, either target's bootloader bytes, signature
+- `make image-test`: `tools/verify_image.py`, `tests/test_image.py` (checks on
+  the built hex, either target's bootloader bytes, signature
   line, config words and both 256GP/512GP build helpers)
   and `tests/test_tools.py` (7 checks).
-- `make python-test`: `tests/test_ninotnc_host.py` (40 checks covering
-  version 2 framing, feature negotiation, host session reliability,
+- `make python-test`: `tests/test_ninotnc_host.py` (version 2 framing, feature negotiation, host session reliability,
   lifetime synthesis, events, metadata, config, flasher and bootloader
   protocol against in-process fakes).
 
