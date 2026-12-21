@@ -690,6 +690,17 @@ def decode_wire_frame(chunk: bytes) -> host.Message:
 
 
 class FramingTests(unittest.TestCase):
+    def test_matches_mhi_v2_conformance_vectors(self) -> None:
+        vectors = (
+            (host.MSG_PING, "78563412", 0, 0, "0003020401010101020407785634129dd900"),
+            (host.MSG_ACK, "", 0, 65535, "000302030103ffff010103459000"),
+            (host.MSG_CLOSE, "", 1, 0, "0004022a01010101010103eb2500"),
+        )
+        for kind, payload, seq, ack, wire in vectors:
+            with self.subTest(kind=kind):
+                self.assertEqual(host.encode_frame(kind, bytes.fromhex(payload),
+                                                   seq=seq, ack=ack), bytes.fromhex(wire))
+
     def test_crc16_x25_vector_and_residue(self) -> None:
         self.assertEqual(host.crc16_x25(b"123456789"), 0x906E)
         raw = host.encode_decoded_message(host.MSG_DROPPED, b"\x01\x02\x03", seq=7)

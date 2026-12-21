@@ -25,6 +25,23 @@ static void test_crc_vector(void)
     check(ax25_fcs(v, 9u) == 0x906Eu, "CRC-16/X.25 check value");
 }
 
+static void test_mhi_v2_ping_vector(void)
+{
+    const uint8_t payload[] = {0x78u, 0x56u, 0x34u, 0x12u};
+    const uint8_t expected[] = {
+        0x03u, 0x02u, 0x04u, 0x01u, 0x01u, 0x01u, 0x01u, 0x02u,
+        0x04u, 0x07u, 0x78u, 0x56u, 0x34u, 0x12u, 0x9du, 0xd9u
+    };
+    uint8_t decoded[32];
+    uint8_t encoded[32];
+    uint16_t decoded_len = wire_build(MSG_PING, 0u, 0u, payload,
+                                      sizeof(payload), decoded, sizeof(decoded));
+    uint16_t encoded_len = wire_cobs_encode(decoded, decoded_len,
+                                            encoded, sizeof(encoded));
+    check(encoded_len == sizeof(expected) &&
+          memcmp(encoded, expected, sizeof(expected)) == 0, "MHI v2 PING vector");
+}
+
 static void test_cobs_roundtrip(void)
 {
     uint8_t plain[600] = { 0u };
@@ -127,6 +144,7 @@ static void test_wire_limits(void)
 int main(void)
 {
     test_crc_vector();
+    test_mhi_v2_ping_vector();
     test_cobs_roundtrip();
     test_wire_build_parse();
     test_wire_limits();

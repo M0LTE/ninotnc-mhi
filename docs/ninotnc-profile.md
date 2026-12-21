@@ -305,9 +305,11 @@ This is a NinoTNC profile feature, not a core wire protocol feature.
 ## Python session lifetime
 
 Call `HostSession.pump()` regularly while idle. It services retries and
-heartbeats synchronously. After a full negotiated lease without a host
-write, the next pump or request closes the local session and raises
-`TransportError`. Start another handshake before sending more work.
+heartbeats synchronously, including while a request is awaiting an ACK.
+After a full negotiated lease without a host write or without a reply or
+reliable frame from the modem, the next pump or request closes the local
+session and raises `TransportError`. Successful writes alone cannot keep
+a silent modem session alive. Start another handshake before sending more work.
 A transport error or EOF also closes the session.
 
 A transport ACK confirms a request reached the modem. Acceptance comes
@@ -330,7 +332,7 @@ carriage, host-adapter lifetime reconciliation). Remaining gaps:
   standard. The wrapper is a compatibility measure for stock AX.25-shaped
   modes; new modes must carry protocol natively.
 - **Fixed limits and reliability:** v2 uses 640-byte decoded frames,
-  512-byte datagrams, a four-slot queue, 4096-byte event ring,
+  profile-specific datagram limits, a four-slot queue, 4096-byte event ring,
   stop-and-wait ACKs, fixed 400/5000 ms timers and COBS+CRC-16/X.25.
   Final framing/error detection, negotiated size limits, windowed/credit
   flow control and normative `ERROR` responses remain standard-track
