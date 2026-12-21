@@ -181,7 +181,7 @@ $(MODE_STAMP):
 	@rm -f $(BUILD_DIR)/.mode-*
 	@touch $@
 
-$(APP_ELF): $(MODE_STAMP) $(FW_SOURCES) firmware/src/board.h firmware/src/app.h \
+$(APP_ELF): firmware/src/pulse.h $(MODE_STAMP) $(FW_SOURCES) firmware/src/board.h firmware/src/app.h \
 		firmware/src/host/wire.h firmware/src/modem/ax25.h \
 		firmware/src/modem/hdlc.h firmware/src/modem/kiss.h \
 		firmware/src/modem/afsk.h firmware/src/modem/il2p.h \
@@ -377,7 +377,15 @@ $(BUILD_DIR)/test_gfsk_modes: tests/test_gfsk_modes.c \
 		firmware/src/modem/il2p.c firmware/src/modem/hdlc.c \
 		firmware/src/modem/ax25.c
 
-host-test: $(BUILD_DIR)/test_modem $(BUILD_DIR)/test_wire $(BUILD_DIR)/test_c4fsk $(BUILD_DIR)/test_il2p $(BUILD_DIR)/test_ofdm $(BUILD_DIR)/test_ofdm_z32 $(BUILD_DIR)/test_adapt $(BUILD_DIR)/test_qpsk_tx $(BUILD_DIR)/test_bpsk_tx $(BUILD_DIR)/test_qpsk_rx $(BUILD_DIR)/test_afsk_modes $(BUILD_DIR)/test_gfsk_modes
+$(BUILD_DIR)/test_app: tests/test_app.c firmware/src/pulse.h firmware/src/app.c \
+		firmware/src/board.h tests/board_stub/xc.h tests/board_stub/libpic30.h \
+		$(MODEM_SOURCES) firmware/src/host/wire.c firmware/src/host/wire.h
+	@mkdir -p $(BUILD_DIR)
+	$(CC) -O2 -Wall -Wextra -Itests/board_stub -Ifirmware/src -o $@ \
+		tests/test_app.c $(MODEM_SOURCES) firmware/src/host/wire.c
+
+host-test: $(BUILD_DIR)/test_app $(BUILD_DIR)/test_modem $(BUILD_DIR)/test_wire $(BUILD_DIR)/test_c4fsk $(BUILD_DIR)/test_il2p $(BUILD_DIR)/test_ofdm $(BUILD_DIR)/test_ofdm_z32 $(BUILD_DIR)/test_adapt $(BUILD_DIR)/test_qpsk_tx $(BUILD_DIR)/test_bpsk_tx $(BUILD_DIR)/test_qpsk_rx $(BUILD_DIR)/test_afsk_modes $(BUILD_DIR)/test_gfsk_modes
+	./$(BUILD_DIR)/test_app
 	./$(BUILD_DIR)/test_modem
 	./$(BUILD_DIR)/test_wire
 	./$(BUILD_DIR)/test_c4fsk
