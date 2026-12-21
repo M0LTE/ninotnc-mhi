@@ -51,19 +51,31 @@ jobs:
             python3 tests/test_image.py "$image"
           done
           python3 tests/test_tools.py
-      - name: Prepare release assets
+      - name: Prepare release assets and notes
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p release
           cp prebuilt/*.hex prebuilt/hello-world.wav release/
           (cd release && sha256sum *.hex *.wav > SHA256SUMS)
+          tag="${GITHUB_REF_NAME}"
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+            -f tag_name="$tag" --jq .body > release/generated-notes.md
+          python3 tools/release_notes.py --tag "$tag" \
+            --repository "$GITHUB_REPOSITORY" > release/header.md
+          {
+            cat release/header.md
+            echo
+            cat release/generated-notes.md
+          } > release/notes.md
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           tag="${GITHUB_REF_NAME}"
-          args=(--verify-tag --title "NinoTNC native modem $tag" --generate-notes)
+          args=(--verify-tag --title "NinoTNC native modem $tag" --notes-file release/notes.md)
           if [[ "$tag" == *-* ]]; then
             args+=(--prerelease)
           fi
