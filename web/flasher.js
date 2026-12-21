@@ -11,7 +11,7 @@ export const MSG_HELLO = 0x01;
 export const MSG_HELLO_ACK = 0x02;
 export const MSG_ACK = 0x03;
 export const MSG_ENTER_BOOTLOADER = 0x2b;
-export const MHI_VERSIONS = [1, 2];
+const MHI_WIRE_VERSION = 1;
 
 export const EP256 = "dsPIC33EP256GP";
 export const EP512 = "dsPIC33EP512GP";
@@ -202,12 +202,12 @@ export function cobsDecode(bytes) {
   return Uint8Array.from(out);
 }
 
-export function encodeMhiHello(version, clientName = "ninotnc-web",
+export function encodeMhiHello(clientName = "ninotnc-web",
                               hostMaxFrame = 640, hostFeatures = 0x07) {
   const name = new TextEncoder().encode(clientName);
   if (name.length > 31) throw new Error("client name is too long");
   const out = Uint8Array.from([
-    version & 0xff, version & 0xff,
+    MHI_WIRE_VERSION, MHI_WIRE_VERSION,
     hostMaxFrame & 0xff, (hostMaxFrame >> 8) & 0xff,
     hostFeatures & 0xff, (hostFeatures >>> 8) & 0xff,
     (hostFeatures >>> 16) & 0xff, (hostFeatures >>> 24) & 0xff,
@@ -217,11 +217,10 @@ export function encodeMhiHello(version, clientName = "ninotnc-web",
 }
 
 export function encodeMhiFrame(msgType, payload = new Uint8Array(), options = {}) {
-  const version = options.version ?? 1;
   const seq = (options.seq ?? 0) & 0xffff;
   const ack = (options.ack ?? 0) & 0xffff;
   const body = [
-    version & 0xff, msgType & 0xff,
+    MHI_WIRE_VERSION, msgType & 0xff,
     seq & 0xff, (seq >> 8) & 0xff,
     ack & 0xff, (ack >> 8) & 0xff,
     0,
@@ -233,7 +232,7 @@ export function encodeMhiFrame(msgType, payload = new Uint8Array(), options = {}
   return Uint8Array.from([0x00, ...cobsEncode(body), 0x00]);
 }
 
-export function decodeMhiFrame(encoded, expectedVersion = null) {
+export function decodeMhiFrame(encoded) {
   const raw = cobsDecode(encoded);
   if (raw.length < 11) throw new Error("MHI frame too short");
   const version = raw[0];
@@ -243,8 +242,8 @@ export function decodeMhiFrame(encoded, expectedVersion = null) {
   const flags = raw[6];
   const length = raw[7] | (raw[8] << 8);
   if (raw.length !== 11 + length) throw new Error("MHI frame length mismatch");
-  if (expectedVersion !== null && version !== expectedVersion) {
-    throw new Error(`MHI version ${version} does not match ${expectedVersion}`);
+  if (version !== MHI_WIRE_VERSION) {
+    throw new Error(`Unsupported MHI frame version: ${version}`);
   }
   const gotCrc = raw[9 + length] | (raw[10 + length] << 8);
   if (gotCrc !== crc16X25(raw.slice(0, 9 + length))) {
@@ -280,7 +279,7 @@ function parseHelloAck(payload) {
   };
 }
 
-async function readMhiFrame(channel, version, timeoutMs) {
+async function readMhiFrame(channel, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   const raw = [];
   let body = [];
@@ -295,7 +294,7 @@ async function readMhiFrame(channel, version, timeoutMs) {
         const candidate = body;
         body = [];
         try {
-          const msg = decodeMhiFrame(candidate, version);
+          const msg = decodeMhiFrame(candidate);
           return { message: msg, raw, error: null };
         } catch (error) {
           // Ignore malformed bytes and keep looking for a valid frame.
@@ -531,7 +530,7 @@ export async function readBootloaderVersion(channel, timeoutMs) {
   return readVersionReply(channel, timeoutMs);
 }
 
-async function waitForNativeEntry(channel, version, seq, ackTimeoutMs, bootTimeoutMs) {
+async function waitForNativeEntry(channel, seq, ackTimeoutMs, bootTimeoutMs) {
   const started = Date.now();
   const ackDeadline = started + ackTimeoutMs;
   const bootDeadline = started + bootTimeoutMs;
@@ -549,7 +548,7 @@ async function waitForNativeEntry(channel, version, seq, ackTimeoutMs, bootTimeo
       if (inFrame) {
         if (frame.length) {
           try {
-            const message = decodeMhiFrame(frame, version);
+            const message = decodeMhiFrame(frame);
             if (message.type === MSG_ACK && message.ack === seq) acked = true;
           } catch {
             // Ignore malformed frames while waiting for the entry response.
@@ -577,57 +576,52 @@ async function waitForNativeEntry(channel, version, seq, ackTimeoutMs, bootTimeo
 
 export async function tryNativeBootloader(channel, options = {}) {
   const log = options.log ?? (() => {});
-  const versions = options.mhiVersions ?? MHI_VERSIONS;
   const helloTimeoutMs = options.helloTimeoutMs ?? 800;
   const entryAckTimeoutMs = options.entryAckTimeoutMs ?? 800;
   const bootTimeoutMs = options.bootTimeoutMs ?? 15000;
   const versionTimeoutMs = options.versionTimeoutMs ?? 5000;
   const encoder = new TextEncoder();
 
-  for (const version of versions) {
-    log(`Probing native MHI handshake (wire version ${version}).`);
-    const hello = encodeMhiFrame(MSG_HELLO, encodeMhiHello(version), { version });
-    await channel.write(hello);
-    const { message } = await readMhiFrame(channel, version, helloTimeoutMs);
-    logReceived(log, channel, `MHI HELLO wire version ${version}`);
-    if (!message) continue;
-    if (message.type !== MSG_HELLO_ACK) {
-      log(`Unexpected MHI reply type 0x${message.type.toString(16).padStart(2, "0")}.`);
-      continue;
-    }
-    const ack = parseHelloAck(message.payload);
-    if (!ack) {
-      log("Malformed MHI HELLO_ACK.");
-      continue;
-    }
-    log(`Native MHI session: ${ack.name} firmware ${ack.fw}, wire version ${ack.selectedVersion}.`);
-    log("Entering bootloader via native MHI.");
-    const enter = encodeMhiFrame(MSG_ENTER_BOOTLOADER, new Uint8Array(), { version, seq: 1 });
-    await channel.write(enter);
-    const entry = await waitForNativeEntry(
-      channel, version, 1, entryAckTimeoutMs, bootTimeoutMs);
-    logReceived(log, channel, "Native ENTER_BOOTLOADER");
-    if (entry.bootK) {
-      log("Bootloader ready.");
-      return { recognized: true, entered: true, versionLetter: null };
-    }
-    log(entry.acked
-      ? "ENTER_BOOTLOADER acknowledged; no bootloader K prompt seen."
-      : "No ENTER_BOOTLOADER ACK or bootloader K prompt seen.");
-    log("Probing bootloader with V.");
-    await channel.write(encoder.encode("V"));
-    try {
-      const letter = await readVersionReply(channel, versionTimeoutMs);
-      logReceived(log, channel, "Version probe V");
-      log(`Bootloader version: ${letter} (${chipFromBootloaderVersion(letter)}).`);
-      return { recognized: true, entered: true, versionLetter: letter };
-    } catch (error) {
-      logReceived(log, channel, "Version probe V");
-      log(`Native bootloader entry failed: ${error.message}`);
-      return { recognized: true, entered: false, versionLetter: null };
-    }
+  log("Probing native MHI handshake.");
+  await channel.write(encodeMhiFrame(MSG_HELLO, encodeMhiHello()));
+  const { message } = await readMhiFrame(channel, helloTimeoutMs);
+  logReceived(log, channel, "MHI HELLO");
+  const noSession = { recognized: false, entered: false, versionLetter: null };
+  if (!message) return noSession;
+  if (message.type !== MSG_HELLO_ACK) {
+    log(`Unexpected MHI reply type 0x${message.type.toString(16).padStart(2, "0")}.`);
+    return noSession;
   }
-  return { recognized: false, entered: false, versionLetter: null };
+  const ack = parseHelloAck(message.payload);
+  if (!ack || ack.selectedVersion !== MHI_WIRE_VERSION) {
+    log("Invalid MHI HELLO_ACK.");
+    return noSession;
+  }
+  log(`Native MHI session: ${ack.name} firmware ${ack.fw}.`);
+  log("Entering bootloader via native MHI.");
+  const seq = 1;
+  await channel.write(encodeMhiFrame(MSG_ENTER_BOOTLOADER, new Uint8Array(), { seq }));
+  const entry = await waitForNativeEntry(channel, seq, entryAckTimeoutMs, bootTimeoutMs);
+  logReceived(log, channel, "Native ENTER_BOOTLOADER");
+  if (entry.bootK) {
+    log("Bootloader ready.");
+    return { recognized: true, entered: true, versionLetter: null };
+  }
+  log(entry.acked
+    ? "ENTER_BOOTLOADER acknowledged; no bootloader K prompt seen."
+    : "No ENTER_BOOTLOADER ACK or bootloader K prompt seen.");
+  log("Probing bootloader with V.");
+  await channel.write(encoder.encode("V"));
+  try {
+    const letter = await readVersionReply(channel, versionTimeoutMs);
+    logReceived(log, channel, "Version probe V");
+    log(`Bootloader version: ${letter} (${chipFromBootloaderVersion(letter)}).`);
+    return { recognized: true, entered: true, versionLetter: letter };
+  } catch (error) {
+    logReceived(log, channel, "Version probe V");
+    log(`Native bootloader entry failed: ${error.message}`);
+    return { recognized: true, entered: false, versionLetter: null };
+  }
 }
 
 export async function enterBootloader(channel, options = {}) {
