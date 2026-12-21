@@ -1463,6 +1463,17 @@ Still pending after these PRs: Web Serial flashing in a real browser, 512GP hard
 
 ### Web flasher native MHI entry and raw byte diagnostics (2026-12-21)
 
-The web flasher was changed to probe the native MHI handshake on wire versions 1 and 2 before falling back to the legacy `C0 0D 37 C0` sequence, and to log raw bytes received during each bootloader entry phase. `node --test web/flasher.test.mjs` passes 10 checks, including MHI/COBS/CRC vectors from the Python host, native entry on both wire versions, legacy fallback, and a silent-link case that logs zero raw bytes at every phase.
+The browser flasher logs raw bytes during bootloader entry. An earlier
+implementation used a second native handshake probe for pre-baseline
+firmware. The current flasher tries the current MHI draft once, then uses
+the stock-compatible `C0 0D 37 C0` entry sequence if needed.
+`node --test web/flasher.test.mjs` covers the current native handshake,
+legacy fallback, and raw logging on a silent serial link.
 
-The JavaScript flasher core was exercised over a TCP serial bridge to `pi@radio3` `/dev/ttyACM0` running the post-merge OFDM v0.6.1 image from before the wire re-baseline. The two-probe implementation under test got no reply from the current draft probe. Its historical fallback got `HELLO_ACK` from `N9600A native modem` firmware `0.6.1`, sent `ENTER_BOOTLOADER` (transport ACK plus bootloader `K`), read `V` as `d` and reset with `R`; `info` confirmed OFDM v0.6.1 returned. A separate legacy-path run sent `R` (no reply), three GETALL frames, `C0 0D 37 C0` (`K`), `V` (`d`) and `R`, with raw byte logs matching each phase. A real-browser Web Serial run is still required to diagnose the reported silent connection; the new raw-byte log in the deployed page will show whether the browser receives any bytes.
+The earlier JavaScript flasher was exercised over a TCP serial bridge
+to a board running a pre-baseline OFDM v0.6.1 image. The current draft
+probe got no reply. The historical fallback got `HELLO_ACK`, then
+`ENTER_BOOTLOADER` got a transport ACK and bootloader `K`. The bootloader
+answered `V` with `d`. After `R`, the modem again reported OFDM v0.6.1.
+A separate legacy-path run sent `R`, three GETALL frames and the stock
+entry sequence, received `K`, read `d` with `V`, then reset with `R`.
