@@ -274,7 +274,7 @@
 #include "modem/m0_ofdm.h"
 #include "modem/m0_adapt.h"
 #if M0_OFDM_ENABLE_Z32
-#define APP_VERSION "0.7.0"
+#define APP_VERSION "0.7.1"
 #else
 #define APP_VERSION "0.6.0"
 #endif
@@ -480,6 +480,13 @@ static uint32_t g_ofdm_pot_next_ms;
 static uint8_t g_ofdm_pot_band;
 static uint8_t g_ofdm_pot_valid;
 static uint8_t g_ofdm_pot_cap = 198u;
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+static const uint8_t g_ofdm_transmit_item[6] = {
+    M0_OFDM_TRANSMIT_LIMITS_0, M0_OFDM_TRANSMIT_LIMITS_1,
+    M0_OFDM_TRANSMIT_LIMITS_2, M0_OFDM_TRANSMIT_LIMITS_3,
+    M0_OFDM_TRANSMIT_DEVIATION, M0_OFDM_TRANSMIT_ANCHOR
+};
+#endif
 #else
 #if APP_IS_QPSK
 static qpsk_tx_t g_qpsk_tx;
@@ -2794,6 +2801,20 @@ static void ofdm_rx_link_callback(void *user, uint8_t sender,
     key = m0_rx_from_key(rx);
     m0_adapt_bind(&g_ofdm_adapt, p, sender, key, now);
     ofdm_clear_gone_key(key);
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+    if ((flags & 0x40u) != 0u) {
+        p->capability_valid = 1u;
+        p->capability = capability;
+    }
+    if (m0_rx_has_transmit_item(rx) != 0u) {
+        uint8_t ti;
+        p->transmit_valid = 1u;
+        p->transmit_len = rx->transmit_item_len;
+        for (ti = 0u; ti < rx->transmit_item_len; ti++) {
+            p->transmit_item[ti] = rx->transmit_item[ti];
+        }
+    }
+#endif
     m0_adapt_heard_decoded(p, rx->format, m0_rx_snr_q8(rx), now);
     if (m0_rx_is_announcement(rx) != 0u) {
         pulse_pkt_led_double();
@@ -2931,6 +2952,24 @@ static void ofdm_rx_identification_callback(void *user, uint8_t sender,
     m0_adapt_heard_identification(&g_ofdm_adapt, sender, station_id_valid,
                                   station_id, clash_valid, clash_number,
                                   clash_id, now);
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+    {
+        m0_peer_t *p = m0_adapt_find_station(&g_ofdm_adapt, sender, now);
+        m0_rx_t *irx = (m0_rx_t *)user;
+        if (p != NULL) {
+            p->capability_valid = 1u;
+            p->capability = capability;
+            if (m0_rx_has_transmit_item(irx) != 0u) {
+                uint8_t ti;
+                p->transmit_valid = 1u;
+                p->transmit_len = irx->transmit_item_len;
+                for (ti = 0u; ti < irx->transmit_item_len; ti++) {
+                    p->transmit_item[ti] = irx->transmit_item[ti];
+                }
+            }
+        }
+    }
+#endif
     if (old_key != 0ul &&
         m0_adapt_find_key(&g_ofdm_adapt, old_key, now) == NULL) {
         for (i = 0u; i < g_addr_count; i++) {
@@ -3057,12 +3096,23 @@ static uint8_t ofdm_start_ident_tx(void)
         }
     }
     burst_number = (uint8_t)((g_burst_counter + 1ul) & 15ul);
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+    if (m0_tx_prepare_identification_ex(&g_ofdm_work.tx.tx, own,
+                                        burst_number, g_identity,
+                                        g_identity_len,
+                                        M0_OFDM_CAPABILITY_WORD, 1u,
+                                        m0_adapt_own_id(&g_ofdm_adapt),
+                                        clash_valid, clash_number,
+                                        clash_id,
+                                        g_ofdm_transmit_item) != 0) {
+#else
     if (m0_tx_prepare_identification(&g_ofdm_work.tx.tx, own,
                                      burst_number, g_identity,
                                      g_identity_len, 0u, 1u,
                                      m0_adapt_own_id(&g_ofdm_adapt),
                                      clash_valid, clash_number,
                                      clash_id) != 0) {
+#endif
         g_ofdm_ident.pending = 0u;
         return 0u;
     }
@@ -3099,6 +3149,10 @@ static uint8_t ofdm_start_announce_tx(void)
         req = g_ofdm_announce[i];
         g_ofdm_announce[i].pending = 0u;
         memset(&prelude, 0, sizeof(prelude));
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+        prelude.has_transmit = 1u;
+        memcpy(prelude.transmit_item, g_ofdm_transmit_item, 6u);
+#endif
         p = m0_adapt_find_station(&g_ofdm_adapt, req.dest, g_uptime_ms);
         if (p == NULL) {
             p = m0_adapt_peer(&g_ofdm_adapt, req.dest, g_uptime_ms);
@@ -3265,12 +3319,18 @@ static void service_ofdm_rx(void)
     uint32_t sum_abs = 0ul;
     uint16_t count = 0u;
     uint8_t tx_busy;
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+    uint8_t rx_busy;
+#endif
 
     tx_busy = (uint8_t)((g_tx_state != TX_IDLE || g_tx_active.active) ? 1u : 0u);
     if (!tx_busy && g_ofdm_rx_ready == 0u) {
         ofdm_rx_configure();
         g_ofdm_rx_ready = 1u;
     }
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+    rx_busy = m0_rx_busy(&g_ofdm_work.rx);
+#endif
     while (budget-- > 0u && g_psk_adc_tail != g_psk_adc_head) {
         int16_t sample = g_psk_adc_ring[g_psk_adc_tail];
         g_psk_adc_tail++;
@@ -3279,7 +3339,11 @@ static void service_ofdm_rx(void)
         }
         sum_abs += (uint32_t)(sample < 0 ? -sample : sample);
         count++;
-        if (g_ofdm_rx_ready != 0u && tx_busy == 0u) {
+        if (g_ofdm_rx_ready != 0u && tx_busy == 0u
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+            && rx_busy == 0u
+#endif
+            ) {
             m0_rx_push_sample(&g_ofdm_work.rx, sample);
         }
     }
@@ -3290,6 +3354,11 @@ static void service_ofdm_rx(void)
         }
         g_ofdm_rx_energy = (uint16_t)e;
     }
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+    if (g_ofdm_rx_ready != 0u && tx_busy == 0u && rx_busy != 0u) {
+        m0_rx_service(&g_ofdm_work.rx, 8u);
+    }
+#endif
 }
 #endif
 
@@ -3311,6 +3380,11 @@ static void tx_kickoff(void)
         g_tx_state != TX_IDLE || g_tx_abort) {
         return;
     }
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+    if (m0_rx_busy(&g_ofdm_work.rx) != 0u) {
+        return;
+    }
+#endif
 #if APP_MODE == 192
     if (ofdm_start_report_tx()) {
         return;
@@ -3378,6 +3452,10 @@ static void tx_kickoff(void)
 
         uint8_t sender = m0_adapt_own_station(&g_ofdm_adapt);
         memset(&prelude, 0, sizeof(prelude));
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+        prelude.has_transmit = 1u;
+        memcpy(prelude.transmit_item, g_ofdm_transmit_item, 6u);
+#endif
         from_key = g_txq[slot].from.key;
         burst_number = (uint8_t)((g_burst_counter + 1ul) & 15ul);
         if (addr_idx != ADDR_IDX_EVERYONE) {
@@ -3396,6 +3474,12 @@ static void tx_kickoff(void)
                 }
                 rec = m0_adapt_report_for(peer);
                 prelude.report_wanted = report_wanted;
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+                if (report_wanted != 0u) {
+                    prelude.has_capability = 1u;
+                    prelude.capability = M0_OFDM_CAPABILITY_WORD;
+                }
+#endif
                 if (rec != 0u) {
                     prelude.has_recommended = 1u;
                     prelude.recommended_format = rec;

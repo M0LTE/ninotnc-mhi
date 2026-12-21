@@ -65,9 +65,9 @@ IMAGES = {
     "N9600A-ofdm-v0.6.0.hex": (
         "256GP",
         "Experimental OFDM-FM, adaptive formats 192-198, single Z=16 block, max datagram 31"),
-    "N9600A-512-ofdm-v0.7.0.hex": (
+    "N9600A-512-ofdm-v0.7.1.hex": (
         "512GP",
-        "Experimental OFDM-FM, adaptive formats 192-198, single Z=16/Z=32 block, max datagram 80 (offline-prepared, hardware validation pending)"),
+        "Experimental OFDM-FM, adaptive formats 192-198, single Z=16/Z=32 block, bounded sliced decode, capability and Transmit items, max datagram 80 (offline-prepared, hardware validation pending)"),
 }
 
 
@@ -108,7 +108,7 @@ def build_notes(tag: str, repository: str) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--tag", required=True, help="release tag, for example v0.7.0")
+    ap.add_argument("--tag", required=True, help="release tag, for example v0.7.1")
     ap.add_argument("--repository", default=os.environ.get(
         "GITHUB_REPOSITORY", "M0LTE/ninotnc-mhi"),
         help="GitHub owner/repo")

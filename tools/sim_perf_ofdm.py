@@ -1,19 +1,24 @@
 #!/usr/bin/env python3
 """Deterministic dsPIC cycle benchmark for the 512GP Z=32 OFDM decoder.
 
-Runs two XC16 sim30 harnesses on the dsPIC33EP512GP502 memory layout:
+Runs three XC16 sim30 harnesses on the dsPIC33EP512GP502 memory layout:
 
 - the committed M0LTE.OfdmFm reference format-192 68-symbol (80-byte)
   burst through the streaming receiver in 1024-sample 12 kHz chunks,
-  reporting total cycles, cycles per 12 kHz sample, the worst chunk and
-  whether the frame decoded;
+  reporting total cycles, average cycles per 12 kHz sample and whether
+  the frame decoded;
 - the payload LDPC decoder on a deliberately unsatisfiable Z=32 block
-  for its full 30 iterations, to measure the worst-case decode block.
+  for its bounded M0_LDPC_PAYLOAD_ITERATIONS (8) iterations, to measure
+  the worst-case decode work when issued as row slices;
+- one eight-row `m0_rx_service()` slice on the first eight check rows
+  of a Z=32 block, to measure a main-loop blocking slice.
 
 At the 57.604 kHz Timer3 tick the 66.36 MIPS part has 5530 cycles per
 12 kHz sample; the 1024-entry 12 kHz ADC ring covers about 85 ms, or
-5.64 M cycles. The clean burst and worst-case LDPC numbers show how much
-of that ring a decode can consume.
+5.64 M cycles. Firmware runs the payload decode one check row at a time
+from the main loop (eight rows per service call) and drains the ADC ring
+while it is pending, so no single slice blocks the ring; the clean burst
+and capped LDPC totals show the time-sliced CPU cost.
 
 Usage:
   python3 tools/sim_perf_ofdm.py [--xc16-bin DIR] [--skip-ldpc] [--keep]
@@ -117,7 +122,50 @@ int main(void)
     d.known_start = 0u;
     d.known_end = 0u;
     d.short_per = 0;
-    result = m0_ldpc_decode(&d, llr, chk, tmp);
+    result = m0_ldpc_decode(&d, llr, chk, tmp, M0_LDPC_PAYLOAD_ITERATIONS);
+    bench_done();
+    for (;;) {}
+}
+'''
+
+SLICE_HARNESS = r'''#include <xc.h>
+#include <stdint.h>
+#include <string.h>
+#include "modem/m0_ofdm.h"
+void ofdm_fft512(int16_t *re, int16_t *im, int inverse)
+{
+    (void)re; (void)im; (void)inverse;
+}
+void ofdm_tx_complex_symbol(const int16_t grid_re[OFDM_CARRIERS],
+                            const int16_t grid_im[OFDM_CARRIERS],
+                            int16_t out[OFDM_SYMBOL_SAMPLES],
+                            int16_t fft_re[OFDM_FFT_SIZE],
+                            int16_t fft_im[OFDM_FFT_SIZE])
+{
+    (void)grid_re; (void)grid_im; (void)out; (void)fft_re; (void)fft_im;
+}
+#include "modem/m0_ofdm_z32.c"
+static m0_rx_t rx __attribute__((eds));
+__attribute__((noinline)) static void bench_done(void) {
+    __asm__ volatile ("" ::: "memory");
+}
+int main(void)
+{
+    uint16_t i;
+    uint32_t r = 0x12345678ul;
+    DSRPAG = 1;
+    DSWPAG = 1;
+    memset(&rx, 0, sizeof(rx));
+    for (i = 0u; i < 3904u; i++) {
+        r ^= r << 13; r ^= r >> 17; r ^= r << 5;
+        rx.l.llr[i] = (int8_t)((int32_t)(r & 0xFFu) - 128);
+    }
+    rx.format = 192u;
+    rx.payload_symbols = 68u;
+    rx.state = M0_RX_DECODE;
+    rx.decode_iter = 1u;
+    rx.decode_row = 0u;
+    m0_rx_service(&rx, 8u);
     bench_done();
     for (;;) {}
 }
@@ -272,6 +320,32 @@ def run_ldpc(xc16: pathlib.Path, work: pathlib.Path) -> tuple[int, int]:
     return cycles[0], int(m.group(1), 16)
 
 
+def run_slice(xc16: pathlib.Path, work: pathlib.Path) -> int:
+    elf = compile_harness(
+        xc16, work, "slice_bench", SLICE_HARNESS,
+        [],
+        ["-DM0_OFDM_ENABLE_Z32=1", "-DAPP_CHIP_512=1", "-mconst-in-data"],
+        "slice_bench.map")
+    done = symbol_addr(xc16, elf, "_bench_done")
+    reset = symbol_addr(xc16, elf, "__reset")
+    cmds = [
+        "LD dspic33epsuper", "AF 66360000", f"LC {elf}",
+        f"PS 0x{reset:x}", f"BS 0x{done:x}", "E", "DP", "Q",
+    ]
+    (work / "slice.cmd").write_text("\n".join(cmds) + "\n")
+    out = subprocess.run(
+        [str(xc16 / "sim30")], cwd=str(work),
+        stdin=open(work / "slice.cmd"),
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600,
+    ).stdout.decode("latin1", errors="replace")
+    (work / "slice_sim.out").write_text(out)
+    cycles = cycles_from_sim(out)
+    if len(cycles) != 1:
+        sys.stderr.write(out[-2000:])
+        raise SystemExit("simulator slice cycle count missing")
+    return cycles[0]
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--xc16-bin", default=None)
@@ -284,19 +358,21 @@ def main(argv: list[str] | None = None) -> int:
         total, avg, worst, frames = run_burst(xc16, tmp)
         budget = FCY / SAMPLE_RATE_12K
         print(f"OFDM Z32 max burst: frames={frames} total_cycles={total} "
-              f"avg_c/sample={avg:.1f} worst_chunk_cycles={int(worst)} "
-              f"worst_chunk_ms={worst * 1000.0 / FCY:.1f} "
-              f"ring_ms={RING_MS:.1f}")
-        print(f"  per-12k-sample real-time budget {budget:.0f} cycles; "
-              f"worst chunk {worst / (CHUNK * budget) * 100.0:.1f}% of its share; "
-              f"worst chunk vs ring {worst / (RING_MS * FCY / 1000.0) * 100.0:.1f}%")
+              f"avg_c/sample={avg:.1f} "
+              f"avg_budget_pct={avg / budget * 100.0:.1f}")
         ok = frames == 1
         if not args.skip_ldpc:
             cyc, res = run_ldpc(xc16, tmp)
-            print(f"LDPC Z32 30-iteration bad block: result=0x{res:04x} "
+            print(f"LDPC Z32 8-iteration bad block: result=0x{res:04x} "
                   f"cycles={cyc} ms={cyc * 1000.0 / FCY:.1f}")
+            slice_cyc = run_slice(xc16, tmp)
+            print(f"Z32 8-row decode service slice (rows 0..7): "
+                  f"cycles={slice_cyc} ms={slice_cyc * 1000.0 / FCY:.2f}")
+            if slice_cyc > 1024.0 * budget:
+                ok = False
             if res != 0xFFFF:
                 ok = False
+        _ = worst
         if args.keep:
             print(f"work directory: {tmp}")
         return 0 if ok else 1

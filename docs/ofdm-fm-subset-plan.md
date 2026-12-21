@@ -5,7 +5,7 @@ experimental single-mode firmware image `N9600A-ofdm-v0.6.0.hex`
 implement the bounded Z=16 subset of M0LTE.OfdmFm standard formats
 192-198 on 256GP (56 carriers, `UpTo1500Hz` opening; formats 192-197
 BPSK, 198 QPSK; per-format symbol caps up to 32/28/24/24/20/16/16). The
-offline-prepared 512GP image `N9600A-512-ofdm-v0.7.0.hex` adds
+offline-prepared 512GP image `N9600A-512-ofdm-v0.7.1.hex` adds
 single-block Z=16/Z=32 lifting with caps 68/60/52/44/40/36/32 and up to
 80 datagram bytes; it has not yet been run on hardware. First-contact
 TX uses format 192; the mode layer measures training SNR, recommends
@@ -21,10 +21,12 @@ report/prelude cases; the image is flashed and MHI TX timing, hardware
 captures, bidirectional USB loopback, adaptive selection, host adaptive
 contract, carrier offsets through about +/-125 Hz,
 identification/Clash, announcement and RV2 metadata checks pass.
-Calibrated spectral/level measurements, per-carrier path reports,
-MHI v2 path-report/burst-not-decoded events, multi-block bursts (beyond
-the 512GP single-block Z=32 caps), 512GP hardware validation and two-way
-over-air operation remain pending.
+The 512GP v0.7.1 build also emits/parses the capability and Transmit
+items and bounds its Z=32 payload decoder to eight row-sliced
+iterations. Calibrated spectral/level measurements, per-carrier path
+reports, adaptive drive, MHI v2 path-report/burst-not-decoded events,
+multi-block bursts (beyond the 512GP single-block Z=32 caps), 512GP
+hardware validation and two-way over-air operation remain pending.
 No OFDM code is part of the delivered v0.4.0 mule, C4FSK or PSK mode
 images. This is a single-mode spike, separate from the mule and the
 NinoTNC C4FSK/PSK modes.
@@ -295,7 +297,8 @@ baseline.
   analytic first-training-symbol matched-filter preview, channel estimate from the
   6 training symbols, QPSK header demapping and header LDPC decode with
   CRC check, payload demapping with the generated permutation, int8
-  layered normalised min-sum LDPC decode (up to 30 iterations), CRC-32
+  layered normalised min-sum LDPC decode (up to 30 iterations on
+  256GP, capped at 8 row-sliced iterations on 512GP), CRC-32
   check, descrambling and framing parsing. A slow DC blocker precedes the
   ring. The six training symbols estimate carrier frequency offset; each
   payload symbol also fits the residual affine phase error (constant plus
@@ -402,9 +405,9 @@ baseline.
   Hz decoded in 1 to 3 USB playback attempts each. The board was left
   with Speaker 17 (-19.5 dB), Mic Capture 0 dB, AGC off and Mic Playback
   off; `/dev/ttyUSB0` was untouched.
-- **Still open:** per-carrier quality/path reports, adaptive drive and
-  Transmit-limit items, calibrated level/deviation measurements, burst
-  lengths above the per-format Z=16 caps and multiple LDPC blocks,
+- **Still open:** per-carrier quality/path reports, adaptive drive,
+  calibrated level/deviation measurements, burst lengths above the
+  per-format Z=16 caps and multiple LDPC blocks,
   sounding bursts, MHI v2 path-report/burst-not-decoded event encodings,
   reply-wait measurement, and two-way over-air operation with a second
   M0LTE peer.
@@ -564,14 +567,16 @@ real adaptation:
    variable single-block sizes are implemented for formats 192-198 with
    runtime shortening/permutation and host tests. The 256GP remains
    limited to Z=16 (32/28/24/24/20/16/16 symbols, 31-byte maximum
-   datagram). The offline-prepared 512GP build uses the 48 KB RAM with
-   `-mconst-in-data` and a fixed upper data window to fit the Z=32
+   datagram). The offline-prepared 512GP v0.7.1 build uses the 48 KB RAM
+   with `-mconst-in-data` and a fixed upper data window to fit the Z=32
    check-message/LLR/permutation buffers and reaches the single-block
    Z=32 caps (68/60/52/44/40/36/32 symbols, 91 payload bytes, 80-byte
-   maximum datagram); hardware validation and the worst-case 30-iteration
-   LDPC CPU time (measured at about 888 ms, beyond the 85 ms ring) remain
-   open. Multi-block bursts beyond that single-block limit still need
-   more RAM.
+   maximum datagram). The Z=32 payload decoder is capped at eight
+   iterations and runs as eight-row check-row slices from the main loop
+   (11.53 ms first measured slice; about 240 ms capped bad-block CPU
+   instead of 888 ms), draining the ADC ring while pending. Hardware
+   validation remains open. Multi-block bursts beyond that single-block
+   limit still need more RAM.
 2. **Format table (bounded done, adaptive selection done):** formats
    192-198 (BPSK and QPSK, per-format Z=16 caps) are selected by the
    header format field; the firmware estimates training SNR, recommends
@@ -586,9 +591,10 @@ real adaptation:
    callbacks, learned From-key station binding, internal failure/requested
    reports, random station number/id selection, identification Station id
    and Clash items, delayed Clash handling, id-change peer reset/Gone and
-   For-key address announcements are implemented. Still needed:
-   capability/Transmit-limit items, per-carrier path reports and drive
-   adaptation.
+   For-key address announcements are implemented. The 512GP v0.7.1
+   build emits and parses capability/Transmit-limit items (band 6 at
+   its 6 dB drive, unknown deviation, other bands unused). Still needed:
+   per-carrier path reports and drive adaptation.
 4. **Sender state (bounded done):** the eight-peer table tracks station/
    key, report age/format, silences, unanswered count, receiver
    recommendation/cap/SNR and query state; LinkState is refreshed with

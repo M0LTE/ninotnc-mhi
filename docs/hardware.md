@@ -139,7 +139,7 @@ The single-mode image families exercise the same board hardware:
 - v0.6.0 OFDM-FM (256GP): first-contact format 192 and bounded adaptive
   format selection over formats 192-198 on the same PWM TX and ADC RX
   path.
-- v0.7.0 OFDM-FM (512GP, offline): the same analog path with single-block
+- v0.7.1 OFDM-FM (512GP, offline): the same analog path with single-block
   Z=16/Z=32 formats 192-198 and larger single-block capacity; built and
   host-tested, not yet run on hardware.
 

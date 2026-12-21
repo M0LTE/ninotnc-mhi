@@ -35,7 +35,7 @@ OFDM using 192):
 | mode 12 | 0.4.0 | 300 baud 1600/1800 Hz AFSK AX.25 | opaque datagram; protocol 0 AX.25 frame, non-zero wrapped | AX.25 HDLC + FCS, NRZI, AFSK |
 | mode 14 | 0.4.0 | 300 baud 1600/1800 Hz AFSK IL2P+CRC | opaque datagram; protocol 0 AX.25 frame, non-zero wrapped | IL2P+CRC, AFSK |
 | OFDM 256GP (experimental) | 0.6.0 | first-contact format 192; bounded adaptive selection over formats 192-198 (56 carriers, BPSK/QPSK, Z=16 caps) from training SNR and reports/preludes | opaque datagram and protocol carried natively | M0LTE.OfdmFm bounded formats 192-198; adaptive TX 192-198 |
-| OFDM 512GP (experimental, offline) | 0.7.0 | same adaptive selection over 192-198; single Z=16/Z=32 blocks with caps 68/60/52/44/40/36/32 symbols and up to 80 datagram bytes; prepared with `CHIP=512 MODE=ofdm`, hardware validation pending | opaque datagram and protocol carried natively | M0LTE.OfdmFm bounded single-block formats 192-198, Z=32 lifting |
+| OFDM 512GP (experimental, offline) | 0.7.1 | same adaptive selection over 192-198; single Z=16/Z=32 blocks with caps 68/60/52/44/40/36/32 symbols and up to 80 datagram bytes; prepared with `CHIP=512 MODE=ofdm`, hardware validation pending | opaque datagram and protocol carried natively | M0LTE.OfdmFm bounded single-block formats 192-198, Z=32 lifting |
 
 Modes 1/3 C4FSK waveform and fixed-point engines are in
 `docs/mode-1-3.md`; mode 5/9 waveform, IL2P+CRC and fixed-point QPSK
@@ -164,7 +164,7 @@ Queue and address semantics:
 Capability bits set in `HELLO_ACK` are `ExactTransmitted`, `Cancel`,
 `ChannelBusy`, `Congestion`, `Occupancy` and `ExpeditedFirstSlot`
 (mask `0x070e` on the v0.4.0 images). Both OFDM images (v0.6.0 on
-256GP and v0.7.0 on 512GP) also set `Adaptive` (mask `0x070f`): their
+256GP and v0.7.1 on 512GP) also set `Adaptive` (mask `0x070f`): their
 format, rate and datagram room vary per
 address and `LinkState` reports measured path values. `ReplyWait`,
 `PathReport`, `BurstNotDecoded`, `SenderAddress`, `Quality` and
@@ -273,7 +273,7 @@ through metadata or link state; if extra guard time is needed for a
 radio, use the key-up lead (or a future separate minimum-lead extension),
 not a host-chosen fixed preamble substituted for the format's header.
 
-### OFDM-FM adaptive format selection (v0.6.0 on 256GP, v0.7.0 on 512GP)
+### OFDM-FM adaptive format selection (v0.6.0 on 256GP, v0.7.1 on 512GP)
 
 The OFDM image keeps a small learned peer table (`m0_adapt.c`) keyed
 by 6-bit station number and host link-address CRC-32 key, learning the
@@ -364,13 +364,13 @@ or longer bursts therefore remain out of scope for this image, while the
 host-visible datagram capacity to a located peer is raised from 23 to 31
 bytes (format 195, 24 symbols, 44 payload bytes).
 
-512GP Z=32 extension (v0.7.0, offline): the 512GP OFDM build uses
+512GP Z=32 extension (v0.7.1, offline): the 512GP OFDM build uses
 `firmware/src/modem/m0_ofdm_z32.c` with the extended per-format table
 (caps 68/60/52/44/40/36/32 symbols) and selects Z=16 for up to 384
 information bits or Z=32 up to 768 information bits, matching
 M0LTE.OfdmFm `LinkLdpcTables.SelectLifting`. Its maximum payload is 91
-bytes (format 192/193); located datagram room is 78 bytes at format 192
-(72 at format 195), to-everyone room is 80 bytes without For (74 with
+bytes (format 192/193); located datagram room is 76 bytes at format 192
+(70 at format 195), to-everyone room is 80 bytes without For (74 with
 For), and `APP_MAX_DATAGRAM`/`MAX_DATAGRAM`/`HELLO_ACK` are 80. The
 256GP v0.6.0 source path, table and image remain unchanged: `CHIP=256`
 still compiles the original Z=16 `m0_ofdm.c` and the prebuilt image hash
@@ -378,16 +378,35 @@ is identical.
 
 The 512GP build has 48 KB RAM but only 28 KB directly addressable
 (0x1000..0x7FFF) with the normal data model; the rest is EDS paged.
-Because the OFDM work union is 21956 bytes, the 512GP build compiles
-with `-mconst-in-data` (placing the 8188 bytes of constant tables in
+Because the OFDM work union is 21966 bytes, the 512GP build compiles
+with `-mconst-in-data` (placing the 8194 bytes of constant tables in
 the lower RAM) and gives the union an allocation-only `eds` attribute so
 the linker may place it across 0x8000..0xD000. `board_init_clock()` sets
 `DSRPAG = DSWPAG = 1` once before any work-union access, mapping the
 upper 32 KB window to the upper RAM page. All access remains ordinary
 direct 16-bit addressing with no `__eds__` pointer qualifiers and no
-per-access paging overhead; the linker map is 44694 bytes of data memory
-use and 4458 bytes of stack headroom. The 512GP OFDM boot phase uses
+per-access paging overhead; the linker map is 44806 bytes of data memory
+use and 4346 bytes of stack headroom. The 512GP OFDM boot phase uses
 the stock v4.44 bootloader at PC `0x054400` and `CHIP=512`.
+
+The 512GP Z=32 payload LDPC decoder is capped at eight iterations and
+runs as check-row slices: the last payload symbol enters a decode state,
+`m0_rx_service()` advances eight rows per main-loop call, and the ADC
+ring is drained while the decode is pending. The first eight-row slice
+measures 11.53 ms on the sim30 dsPIC33EP512GP502 layout against the
+85.3 ms 1024-entry 12 kHz ring; the capped worst-case bad block is about
+240 ms in total rather than 888 ms, and the main loop stays responsive
+and drops no ADC ring entries (it discards audio during the bounded
+decode window). The tiny Z=9 header decoder keeps its 30-iteration
+limit. The 512GP v0.7.1 image also emits the revision-0 capability word
+(no optional feature flags) in report-wanted preludes and identification
+bursts, and a six-byte Transmit item in identification, announcement
+and to-one data bursts when it fits without displacing a datagram:
+band 6 (1.5 kHz) is marked usable at the formats' 6 dB drive, all other
+bands not used, and the calibrated deviation is unknown. Received
+Transmit items are parsed and retained per peer. Per-carrier path
+reports, adaptive drive and multi-block bursts remain out of scope for
+this image.
 
 ## Mule: 1200 baud AFSK AX.25 (v0.4.0)
 
@@ -667,7 +686,7 @@ and airtime use it.
 | `firmware/src/modem/gfsk_tx.c/.h`, `gfsk_rx.c/.h`, `gfsk_tables.inc` | fixed-point modes 0/2/4 GFSK TX/RX, G3RUH/NRZI/HDLC and IL2P integration, 57-tap low-pass tables |
 | `firmware/src/modem/kiss.c/.h` | legacy KISS codec retained for host tests only |
 | `firmware/src/modem/il2p.c/.h` | portable IL2P+CRC encoder/decoder, RS, scrambler, Hamming trailer, streaming deframer |
-| `firmware/src/modem/ofdm.c/.h`, `ofdm_tables.inc`, `m0_ofdm.c/.h` (256GP), `m0_ofdm_z32.c` (512GP), `m0_adapt.c/.h`, `m0_format_table.inc`, `m0_format_table_z32.inc`, `m0_header_*.inc`, `m0_payload_base_tables.inc`, `m0_payload_base_tables_z32.inc` | fixed-point 512-point Q15 FFT plus M0LTE.OfdmFm bounded formats 192-198 OFDM-FM codec (56 carriers; BPSK 192-197, QPSK 198; 256GP Z=16 caps 32/28/24/24/20/16/16; 512GP single-block Z=16/Z=32 caps 68/60/52/44/40/36/32; runtime shortening, info-position and interleaver/permutation generation from the shared LDPC base tables; header/payload LDPC, scrambler, CRC, complex cyclic-prefix timing search, carrier-offset tracking, training-SNR measurement, streaming TX/RX, report/prelude/identification/failure callbacks) and bounded adaptive format-selection rules; integrated in the experimental `MODE=ofdm` v0.6.0 256GP image and the offline-prepared `CHIP=512 MODE=ofdm` v0.7.0 512GP image with first-contact format 192 and adaptive TX over 192-198 |
+| `firmware/src/modem/ofdm.c/.h`, `ofdm_tables.inc`, `m0_ofdm.c/.h` (256GP), `m0_ofdm_z32.c` (512GP), `m0_adapt.c/.h`, `m0_format_table.inc`, `m0_format_table_z32.inc`, `m0_header_*.inc`, `m0_payload_base_tables.inc`, `m0_payload_base_tables_z32.inc` | fixed-point 512-point Q15 FFT plus M0LTE.OfdmFm bounded formats 192-198 OFDM-FM codec (56 carriers; BPSK 192-197, QPSK 198; 256GP Z=16 caps 32/28/24/24/20/16/16; 512GP single-block Z=16/Z=32 caps 68/60/52/44/40/36/32; runtime shortening, info-position and interleaver/permutation generation from the shared LDPC base tables; header/payload LDPC, scrambler, CRC, complex cyclic-prefix timing search, carrier-offset tracking, training-SNR measurement, streaming TX/RX, report/prelude/identification/failure callbacks) and bounded adaptive format-selection rules; integrated in the experimental `MODE=ofdm` v0.6.0 256GP image and the offline-prepared `CHIP=512 MODE=ofdm` v0.7.1 512GP image with first-contact format 192 and adaptive TX over 192-198 |
 | `firmware/src/modem/c4fsk_tx.c/.h`, `c4fsk_tables.inc` | fixed-point C4FSK TX modulator for modes 3 and 1, 57-tap shaping tables |
 | `firmware/src/modem/c4fsk_rx.c/.h` | fixed-point C4FSK RX for modes 3 and 1, energy gate, envelope tracker, NLMS equaliser and IL2P integration |
 | `firmware/src/modem/qpsk_tx.c/.h`, `qpsk_tx_tables.inc` | fixed-point QPSK TX modulator for modes 5, 9 and 11, RRC and carrier tables |

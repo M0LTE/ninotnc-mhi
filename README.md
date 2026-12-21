@@ -160,9 +160,12 @@ file. Tags with a suffix such as `-rc1` are published as prereleases.
   198/2545), carries MHI `Adaptive` with real `LinkState` recommended
   rate, room and path state, advertises max datagram 31 and receives
   carrier offsets through about +/-125 Hz. Station-number clash handling
-  and the link-state contract are implemented; per-carrier quality/path
-  reports and MHI v2 path-report or burst-not-decoded events remain
-  open.
+  and the link-state contract are implemented. The offline-prepared
+  512GP v0.7.1 image adds single-block Z=16/Z=32 formats with up to 80
+  datagram bytes, bounded eight-iteration row-sliced Z=32 decode, and
+  capability/Transmit item emission and parsing; per-carrier quality/path
+  reports, adaptive drive, multi-block bursts and MHI v2 path-report or
+  burst-not-decoded events remain open.
 - **Metadata**: firmware name/version, board/MCU, mode details, DIP switch
   nibble, PTT state, uptime, RX carrier offset (PSK modes only) and TX
   timing settings (21 items on C4FSK, AFSK and GFSK modes, 22 on PSK, 19
@@ -180,9 +183,10 @@ file. Tags with a suffix such as `-rc1` are published as prereleases.
   `prebuilt/N9600A-mode10-v0.4.0.hex`,
   `prebuilt/N9600A-mode11-v0.4.0.hex`,
   `prebuilt/N9600A-mode12-v0.4.0.hex`,
-  `prebuilt/N9600A-mode14-v0.4.0.hex` and
-  `prebuilt/N9600A-ofdm-v0.6.0.hex` are byte-identical to their `make`
-  outputs; `prebuilt/hello-world.wav` is a decodable 1200 baud AFSK
+  `prebuilt/N9600A-mode14-v0.4.0.hex`,
+  `prebuilt/N9600A-ofdm-v0.6.0.hex` and
+  `prebuilt/N9600A-512-ofdm-v0.7.1.hex` are byte-identical to their
+  `make` outputs; `prebuilt/hello-world.wav` is a decodable 1200 baud AFSK
   recording generated from the same modem code.
 
 Not implemented: KISS on the host port, CSMA, multi-mode operation in one
@@ -203,6 +207,7 @@ Python standard library (termios fallback when pyserial is absent).
 ```sh
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin firmware   # mule v0.4.0
 make MODE=ofdm XC16_BIN=/opt/microchip/xc16/v2.10/bin firmware   # experimental OFDM v0.6.0 (format 192 TX, bounded 192-198 codec)
+make CHIP=512 MODE=ofdm XC16_BIN=/opt/microchip/xc16/v2.10/bin firmware   # offline-prepared 512GP OFDM v0.7.1
 make test
 make wav direwolf-test   # optional Dire Wolf atest decode of AFSK hello WAV
 make qpsk-wav            # PSK WAV samples at 50 ms default preamble

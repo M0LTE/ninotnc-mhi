@@ -4,7 +4,7 @@ This document records the NinoTNC-specific profile and the exact wire
 behaviour implemented by firmware v0.4.0 (mule, C4FSK modes 3 and 1,
 PSK modes 5, 8, 9, 10 and 11, GFSK modes 0, 2 and 4 and AFSK modes 7, 12
 and 14), the experimental v0.6.0 OFDM-FM adaptive formats 192-198
-256GP image, the offline-prepared v0.7.0 512GP Z=16/Z=32 OFDM-FM image,
+256GP image, the offline-prepared v0.7.1 512GP Z=16/Z=32 OFDM-FM image,
 and the Python host tools. It is a **device profile implementing the version
 2 standard-track draft**, not a published standard. The generic MHI encoding
 and session rules are in the modem-host repository
@@ -70,11 +70,11 @@ direction is ADR 0007.
   using fractional derotation and a 12-chunk DFT bin search. RV2 sets the
   maximum TX format reported at `0x0109`, and the LED scheme distinguishes
   data, report/identification/announcement and failure traffic.
-- Firmware v0.7.0 experimental OFDM-FM (512GP, offline prepared): the
+- Firmware v0.7.1 experimental OFDM-FM (512GP, offline prepared): the
   same adaptive mode layer and formats 192-198 with single-block Z=16
   and Z=32 lifting (M0LTE.OfdmFm `LinkLdpcTables.SelectLifting`), symbol
   caps 68/60/52/44/40/36/32, up to 91 payload bytes and `MAX_DATAGRAM`
-  80 (78 to a located peer at format 192, 80 to Everyone without For,
+  80 (76 to a located peer at format 192, 80 to Everyone without For,
   74 for an unlocated For burst). It uses the stock v4.44 bootloader
   fingerprint and answers bootloader version `D`; MCU metadata reports
   `dsPIC33EP512GP502`. The 512GP image is built and host-tested but has
@@ -123,10 +123,17 @@ but this is a property of these profiles, not of the host interface:
   chosen format: on 256GP v0.6.0 at most 31 datagram bytes to a located
   peer at format 195's 24 symbols (30 at format 198, 27 at format 192),
   29 to Everyone without For, and 23 for an unlocated first-contact For
-  burst; on 512GP v0.7.0 the Z=16/Z=32 single-block caps carry 78
-  datagram bytes to a located peer at format 192 (72 at format 195), 80
+  burst; on 512GP v0.7.1 the Z=16/Z=32 single-block caps carry 76
+  datagram bytes to a located peer at format 192 (70 at format 195), 80
   to Everyone without For, and 74 for an unlocated first-contact For
-  burst. 0 ms key-up / 20 ms tail apply. The receiver accepts bounded
+  burst. The v0.7.1 build also emits its capability word in preludes
+  when report-wanted is set and a Transmit item (band 6 at the formats'
+  6 dB drive, unknown calibrated deviation, all other bands not used)
+  in identification bursts and to-one data/announcement bursts when it
+  fits without dropping a datagram; received Transmit items are parsed
+  and retained per peer. The Z=32 payload decoder is capped at eight
+  iterations and issued check-row slices from the main loop so a noisy
+  block cannot block the 12 kHz ring. 0 ms key-up / 20 ms tail apply. The receiver accepts bounded
   formats 192-198 data bursts within their symbol caps (Z=16 only on
   256GP, Z=16/Z=32 on 512GP), measures training
   SNR, updates a small learned peer table, sends internal report bursts
@@ -175,7 +182,7 @@ metadata request/response (section 9 of the MHI wire protocol, <https://github.c
 | Key | Type | Images | Meaning |
 |---|---|---|---|
 | 0x0001 | string | all | firmware name (`N9600A native modem`) |
-| 0x0002 | string | all | firmware version (`0.4.0`; `0.6.0` 256GP OFDM; `0.7.0` 512GP OFDM) |
+| 0x0002 | string | all | firmware version (`0.4.0`; `0.6.0` 256GP OFDM; `0.7.1` 512GP OFDM) |
 | 0x0003 | string | all | hardware board (`N9600A4r2`) |
 | 0x0004 | string | all | MCU name (`dsPIC33EP256GP502` or `dsPIC33EP512GP502`) |
 | 0x0005 | u32 | all | Fcy in Hz (66360000) |
@@ -186,7 +193,7 @@ metadata request/response (section 9 of the MHI wire protocol, <https://github.c
 | 0x0104 | u32 | all | symbol rate, baud |
 | 0x0105 | u32 | all | carrier centre, Hz (0 for mule/baseband; 1700 for modes 7/12/14; 1500/1650 for PSK) |
 | 0x0106 | u32 | all | occupied bandwidth limit, Hz (0 mule, 3000 modes 5/7, 500 modes 8/9/12/14, 2400 modes 10/11, 10000 modes 3/4, 20000 modes 0/1/2, 1500 OFDM) |
-| 0x0107 | u16 | all | maximum datagram bytes (512; 31 for 256GP OFDM v0.6.0; 80 for 512GP OFDM v0.7.0) |
+| 0x0107 | u16 | all | maximum datagram bytes (512; 31 for 256GP OFDM v0.6.0; 80 for 512GP OFDM v0.7.1) |
 | 0x0108 | u16 | all | NinoTNC mode number (6 mule; 0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12 or 14 single-mode; 0 for OFDM) |
 | 0x0109 | u16 | OFDM only | maximum TX format selected by RV2 (192..198) |
 | 0x0200 | i32 | PSK only | last tracked RX carrier offset, 0.01 Hz units (omitted on C4FSK) |

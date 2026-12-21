@@ -43,6 +43,13 @@ typedef struct {
     uint32_t rx_measured_ms;
     uint32_t tx_report_ms;
     uint32_t tx_query_at_ms;
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+    uint8_t capability_valid;
+    uint16_t capability;
+    uint8_t transmit_valid;
+    uint8_t transmit_len;
+    uint8_t transmit_item[6];
+#endif
 } m0_peer_t;
 
 typedef struct {

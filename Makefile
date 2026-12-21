@@ -41,7 +41,7 @@ endif
 
 # MODE=mule (default v0.4.0 1200 AFSK), mode0/mode2/mode4 (v0.4.0 GFSK),
 # mode7/mode12/mode14 (v0.4.0 AFSK 1200/300), mode1/mode3 (v0.4.0 C4FSK),
-# mode5/8/9/10/11 (v0.4.0 PSK) or ofdm (v0.6.0 256GP / v0.7.0 512GP adaptive
+# mode5/8/9/10/11 (v0.4.0 PSK) or ofdm (v0.6.0 256GP / v0.7.1 512GP adaptive
 # 192-198). Switch modes or chips with a clean or let the stamp rebuild.
 MODE ?= mule
 FW_VERSION := 0.4.0
@@ -92,7 +92,7 @@ FW_HEX := $(BUILD_DIR)/N9600A$(CHIP_SUFFIX)-mode14-v$(FW_VERSION).hex
 else ifeq ($(MODE),ofdm)
 APP_MODE_DEF := 192
 ifeq ($(CHIP),512)
-FW_VERSION := 0.7.0
+FW_VERSION := 0.7.1
 TARGET_DEFS += -DM0_OFDM_ENABLE_Z32=1
 APP_CFLAGS_EXTRA := -mconst-in-data
 OFDM_CODEC_SRC := firmware/src/modem/m0_ofdm_z32.c

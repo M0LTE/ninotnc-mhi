@@ -26,7 +26,7 @@ GFSK and AFSK engines and the single-mode images. Technical details are in
   calculations, reference bit vectors, streaming receiver,
   training-SNR/failure/header-fail/link metadata callbacks, reference and
   bench-capture waveform fixtures and limits), `test_ofdm_z32`
-  (`tests/test_ofdm.c` compiled with `-DM0_OFDM_ENABLE_Z32=1`, 1077 checks
+  (`tests/test_ofdm.c` compiled with `-DM0_OFDM_ENABLE_Z32=1`, 1090 checks
   for the 512GP single-block Z=16/Z=32 codec, enlarged symbol caps and
   rooms, maximum-size roundtrips and an M0LTE reference format-192
   68-symbol fixture), `tests/test_adapt.c` (126  checks for adaptive format helpers, peer learning and expiry, key/
@@ -1251,6 +1251,10 @@ The static flasher in `web/` was exercised on 2026-12-20:
 
 The 512GP target and a larger single-block OFDM codec were prepared
 offline; no 512GP hardware was available for flashing or on-air checks.
+The initial v0.7.0 image was superseded the same day by v0.7.1, which
+bounds the Z=32 payload decoder and adds the over-air capability and
+Transmit items while leaving the 256GP v0.6.0 source path and image
+byte-identical.
 
 - **Bootloader and flasher contract:** `N9600A-v4-44.hex` from the
   upstream `flashtnc` repository (SHA-256
@@ -1279,9 +1283,33 @@ offline; no 512GP hardware was available for flashing or on-air checks.
   `SelectLifting`, with single-block symbol caps 68/60/52/44/40/36/32
   for formats 192-198. Maximum payload is 91 bytes (format 192/193,
   760 info bits); maximum datagram room is 80 bytes to Everyone without
-  For (74 with For), 78 to a located peer at format 192 (72 at format
-  195). The 256GP v0.6.0 codec source, its 32/28/24/24/20/16/16 caps,
+  For (74 with For), 76 to a located peer at format 192 (70 at format
+  195) because the worst-case capability prelude reserves four bytes and
+  an optional Transmit item is omitted rather than dropping a datagram.
+  The 256GP v0.6.0 codec source, its 32/28/24/24/20/16/16 caps,
   31-byte maximum datagram and prebuilt hash are unchanged.
+- **Bounded decode:** the Z=32 payload LDPC decoder is capped at eight
+  iterations (the tiny Z=9 header decoder keeps 30). It is issued one
+  check row at a time by `m0_rx_service()` from the main loop, eight
+  rows per service call; `service_ofdm_rx()` drains the ADC ring while
+  it is pending and discards samples during the bounded decode window,
+  so a bad block can no longer block the ring or UART service. Host
+  tests exercise the row-sliced API directly and verify delivery after
+  the bounded decode. Eight iterations at the format-192 payload AWGN
+  threshold recovered nearly all of the 30-iteration performance, while
+  the shared header/training floor is more than 10 dB above that
+  threshold; over-air noisy-frame validation remains part of issue #1.
+- **Capability and Transmit items:** the 512GP v0.7.1 image sends the
+  capability word (revision 0, no optional flags) in report-wanted
+  preludes and identification bursts, and a six-byte Transmit item
+  (tag 4: band 0-7 nibbles with only band 6 usable at its 6 dB format
+  drive, calibrated deviation unknown) in identification bursts,
+  announcements and to-one data bursts when it fits without dropping the
+  datagram. Received Transmit items are parsed from data and
+  identification bursts, exposed by `m0_rx_has_transmit_item()` and
+  `m0_rx_transmit_band_limit()`, and retained in the peer table.
+  Host tests cover emission, omission on a full datagram, identification
+  and announcement encoding, and parsed band limits.
 - **Cross-validation:** the C encoder's 80-byte format-192 68-symbol
   burst (79 symbols, 41712 12 kHz samples) was reconstructed to 48 kHz
   and decoded by M0LTE.OfdmFm `BurstFinder`/`HeaderReader`/
@@ -1289,21 +1317,21 @@ offline; no 512GP hardware was available for flashing or on-air checks.
   reference-rendered 68-symbol format-192 burst was committed as
   `tests/fixtures/m0_ref_fmt192_68_12k.raw` and decodes in
   `test_ofdm_z32`, along with exhaustive per-format roundtrips up to
-  each format's maximum symbols, 80-byte Everyone and 72-byte format
-  195 capacity checks, and offset/attenuation decode; all host tests
-  pass (`test_ofdm.c` 882 checks, `test_ofdm_z32` 1077 checks,
-  `test_adapt.c` 126, all other host suites, image tests 16+7, Python
-  host/flasher 40, web flasher 3).
+  each format's maximum symbols, 80-byte Everyone and format 195
+  capacity checks, offset/attenuation decode, bounded sliced decode and
+  capability/Transmit item cases; all host tests pass (`test_ofdm.c`
+  882 checks, `test_ofdm_z32` 1090 checks, `test_adapt.c` 126, all other
+  host suites, image tests 16+7, Python host/flasher 40, web flasher 3).
 - **512GP memory and link map:** `make CHIP=512 MODE=ofdm firmware`
-  produces `N9600A-512-ofdm-v0.7.0.hex` (6692 hex lines, 106988 total
-  bytes, 96756 application bytes, 72084 bytes program memory, 44694
-  bytes data memory, 4458 bytes stack headroom, SHA-256
-  `19e471807495162133ab05a8e1c799086dd87e0a839808d577533081d87e376a`).
+  produces `N9600A-512-ofdm-v0.7.1.hex` (6925 hex lines, 110712 total
+  bytes, 100480 application bytes, 74877 bytes program memory, 44806
+  bytes data memory, 4346 bytes stack headroom, SHA-256
+  `44cd3356957ced57b62d1474705dea1985b7ba793306592f8427a666d0ef1ddd`).
   Because only 28 KB of the 48 KB RAM is directly addressable in the
-  normal data model, the build uses `-mconst-in-data` (8188 bytes of
+  normal data model, the build uses `-mconst-in-data` (8194 bytes of
   constant tables in lower RAM) and an allocation-only `eds` attribute
-  on the 21956-byte OFDM work union, which the linker places from
-  `0x7a3c` to `0xd000` across the 32 KB boundary. `board_init_clock()`
+  on the 21966-byte OFDM work union, which the linker places from
+  `0x7a32` to `0xd000` across the 32 KB boundary. `board_init_clock()`
   sets `DSRPAG = DSWPAG = 1` once, mapping the upper data window to the
   upper RAM page; ordinary direct 16-bit addressing then works for the
   whole union without `__eds__` pointer overhead. No other code changes
@@ -1311,14 +1339,14 @@ offline; no 512GP hardware was available for flashing or on-air checks.
 - **Offline timing assessment:** `make perf-ofdm` runs XC16 sim30 on
   the dsPIC33EP512GP502 memory layout with the committed format-192
   68-symbol reference burst: the clean 79-symbol burst plus flush
-  decoded in 45105592 cycles over 43760 12 kHz samples (about 1031
-  cycles/sample, 18.6% of the 5530-cycle real-time budget per 12 kHz
-  sample); the worst 1024-sample chunk took 3288130 cycles (49.5 ms)
-  and the clean payload decode chunk 2978739 cycles (44.9 ms), below
-  the 1024-entry 12 kHz ADC ring period of 85.3 ms. A deliberately
-  unsatisfiable Z=32 block running all 30 LDPC iterations took
-  58954820 cycles (888.4 ms), so worst-case noisy decodes exceed the
-  ring and will drop following audio even though a clean decode fits.
-  This CPU risk and the paged-RAM scheme need real 512GP hardware
-  validation (flash, bootloader handoff, ADC/PWM audio, real-time
-  decode and restore) once a board is available.
+  decoded in 45191798 cycles over 43760 12 kHz samples (about 1032.7
+  cycles/sample, 18.7% of the 5530-cycle real-time budget per 12 kHz
+  sample). A deliberately unsatisfiable Z=32 block running the capped
+  eight LDPC iterations took 15936570 cycles (240.2 ms total CPU),
+  down from 58954820 cycles (888.4 ms) at 30 iterations; the first
+  eight-row service slice took 765269 cycles (11.53 ms), well inside
+  the 1024-entry 12 kHz ADC ring period of 85.3 ms and the 256-sample
+  ~21 ms drain budget, so no ring overflow blocks the main loop. The
+  paged-RAM scheme, real hardware timing and over-air noisy decode
+  still need validation (flash, bootloader handoff, ADC/PWM audio,
+  bounded decode and restore) once a 512GP board is available.

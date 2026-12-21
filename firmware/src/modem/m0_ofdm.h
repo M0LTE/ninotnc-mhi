@@ -48,6 +48,17 @@
 #define M0_OFDM_PAYLOAD_Z 32u
 #define M0_OFDM_PAYLOAD_EDGES 506u
 #define M0_OFDM_RX_RING_SAMPLES 864u
+/* Capability word: format-list revision 0, no optional flags (no
+ * sounding measurement and no adaptive drive). */
+#define M0_OFDM_CAPABILITY_WORD 0x0000u
+/* Transmit item value: band 0..7 nibbles, only the 1.5 kHz band (6) is
+ * used at the formats' own 6 dB drive; calibrated deviation unknown. */
+#define M0_OFDM_TRANSMIT_LIMITS_0 0xFFu
+#define M0_OFDM_TRANSMIT_LIMITS_1 0xFFu
+#define M0_OFDM_TRANSMIT_LIMITS_2 0xFFu
+#define M0_OFDM_TRANSMIT_LIMITS_3 0x6Fu
+#define M0_OFDM_TRANSMIT_DEVIATION 0x00u
+#define M0_OFDM_TRANSMIT_ANCHOR 0x00u
 #else
 #define M0_OFDM_MAX_PAYLOAD_SYMBOLS 32u
 #define M0_OFDM_PAYLOAD_BYTES 44u
@@ -78,6 +89,12 @@ typedef struct {
     uint16_t capability;
     uint8_t failed;
     uint8_t pad;
+#if M0_OFDM_ENABLE_Z32
+    /* Optional Transmit item (tag 4) in a to-one extension block or an
+     * announcement; omitted when the datagram would not otherwise fit. */
+    uint8_t has_transmit;
+    uint8_t transmit_item[6];
+#endif
 } m0_prelude_t;
 
 typedef struct {
@@ -223,6 +240,34 @@ int m0_ofdm_encode_identification(uint8_t sender, uint8_t burst_number,
                                   int16_t *out_samples,
                                   uint32_t capacity_samples,
                                   uint32_t *out_samples_count);
+#if M0_OFDM_ENABLE_Z32
+/* As above, with an optional six-byte Transmit item (tag 4) placed after
+ * the Station id item and before any Clash item. */
+int m0_tx_prepare_identification_ex(m0_tx_t *tx, uint8_t sender,
+                                    uint8_t burst_number,
+                                    const uint8_t *callsign,
+                                    uint8_t callsign_len,
+                                    uint16_t capability,
+                                    uint8_t has_station_id,
+                                    uint32_t station_id,
+                                    uint8_t clash_valid,
+                                    uint8_t clash_number,
+                                    uint32_t clash_id,
+                                    const uint8_t *transmit_item);
+int m0_ofdm_encode_identification_ex(uint8_t sender, uint8_t burst_number,
+                                     const uint8_t *callsign,
+                                     uint8_t callsign_len,
+                                     uint16_t capability,
+                                     uint8_t has_station_id,
+                                     uint32_t station_id,
+                                     uint8_t clash_valid,
+                                     uint8_t clash_number,
+                                     uint32_t clash_id,
+                                     const uint8_t *transmit_item,
+                                     int16_t *out_samples,
+                                     uint32_t capacity_samples,
+                                     uint32_t *out_samples_count);
+#endif
 
 /* Announcement burst: to-one data burst with prelude and a From item of
  * count 0 (no datagrams), carrying the requested own address key. */
@@ -344,6 +389,13 @@ typedef struct {
     uint8_t format;
     uint8_t kind;
     uint8_t short_per[M0_OFDM_PAYLOAD_KB];
+#if M0_OFDM_ENABLE_Z32
+    uint8_t decode_iter;
+    uint8_t decode_row;
+    uint8_t has_transmit_item;
+    uint8_t transmit_item_len;
+    uint8_t transmit_item[6];
+#endif
 } m0_rx_t;
 
 void m0_rx_init(m0_rx_t *rx, m0_rx_frame_cb_t callback, void *user);
@@ -355,6 +407,18 @@ void m0_rx_set_fail_callback(m0_rx_t *rx, m0_rx_fail_cb_t callback);
 void m0_rx_set_header_fail_callback(m0_rx_t *rx,
                                     m0_rx_header_fail_cb_t callback);
 void m0_rx_push_sample(m0_rx_t *rx, int16_t sample);
+#if M0_OFDM_ENABLE_Z32
+/* True while the bounded, row-sliced Z=32 payload decode is in progress. */
+uint8_t m0_rx_busy(const m0_rx_t *rx);
+/* Advances a pending payload decode by up to max_rows check rows. While
+ * busy, incoming samples are ignored so the ring can hold row scratch. */
+void m0_rx_service(m0_rx_t *rx, uint16_t max_rows);
+/* Transmit item (tag 4) carried by the current data or identification
+ * burst: four band-limit nibbles (band 0 in the top nibble) and optional
+ * deviation/anchor bytes. Band limit is 15 when the band is not used. */
+uint8_t m0_rx_has_transmit_item(const m0_rx_t *rx);
+uint8_t m0_rx_transmit_band_limit(const m0_rx_t *rx, uint8_t band);
+#endif
 uint32_t m0_rx_from_key(const m0_rx_t *rx);
 uint32_t m0_rx_for_key(const m0_rx_t *rx);
 uint8_t m0_rx_has_for(const m0_rx_t *rx);
