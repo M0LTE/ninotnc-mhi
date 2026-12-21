@@ -1422,3 +1422,20 @@ A second NinoTNC 256GP was attached as `/dev/ttyACM1` on `pi@radio3` and cross-c
 Modes 1 and 3 custom receivers still fail live stock transmission as recorded in the earlier all-mode pass; mode 11 stock receive remains unverified for custom transmit (custom-to-custom mode 11 worked in both directions), and mode 12 stock receive needs repeated bursts.
 
 **Two custom OFDM instances.** Both boards were flashed with `prebuilt/N9600A-ofdm-v0.6.0.hex` and opened as separate MHI sessions (`M0LTE-1` on `/dev/ttyACM0`, `M0LTE-2` on `/dev/ttyACM1`). Broadcast and located bursts decoded in both directions, including 27-byte located and 29-byte Everyone datagrams; 28-byte located and 30-byte Everyone sends returned `TooLarge`. `LinkState` reported located format 192, rate 1273 bit/s, rooms 27/29 and path state Up; both boards reported the RV2 format cap as 192, so adaptive format changes above 192 were not exercised. The direct audio link was marginal: after a fresh boot of both boards, broadcasts decoded 4/5 in each direction and located messages decoded 4/5 from A to B and 2/5 from B to A, with retries eventually succeeding. Receiver recommendations settled at format 192, indicating the direct-cable level leaves little OFDM SNR margin. This needs cable attenuation or level adjustment before claiming reliable direct-wired OFDM operation. Both boards were left running OFDM v0.6.0 at the end of the pass.
+
+### OFDM direct-cable level change and ADC diagnostic (2026-12-21)
+
+Following the marginal dual-OFDM result at SIGNALS `0100` (MIC TX range with R4 100k in series and 1x RX), switch 1 (DATA/MIC) was moved to ON on both boards, leaving switch 2 ON (1x), switch 3 OFF (AC) and switch 4 OFF (CD ignored), for SIGNALS `1100`. The TX deviation pots were not moved from their midpoint positions.
+
+A fresh boot of both boards on `prebuilt/N9600A-ofdm-v0.6.0.hex` then decoded 24 of 26 host bursts: broadcasts decoded 5/5 from A to B and 4/5 from B to A; located messages decoded 4/5 from A to B and 5/5 from B to A. The earlier `0100` run decoded 14/20. `LinkState` recommendation reached 2545 bit/s (format 198), whereas it had previously remained at 1273 bit/s (format 192).
+
+To check whether the remaining misses were caused by level or clipping, a temporary 256GP OFDM diagnostic build was flashed to both boards. It added ADC statistics in the ADC ISR during the non-transmit receive path and exposed them through temporary metadata key `0x02fe`; it was built only in `/tmp/opencode/ninotnc-diag`, not in this repository or the prebuilt images. With the boards at SIGNALS `1100` and the pots at midpoint:
+
+| Measurement | Peak abs counts | Max 1024-sample mean abs counts | Latest block mean abs counts | Clip count | Bursts decoded |
+|---|---:|---:|---:|---:|---:|
+| Idle A | 16 | 6 | 5 | 0 | n/a |
+| Idle B | 23 | 6 | 6 | 0 | n/a |
+| B transmitting to A (4 bursts) | 926 to 934 | 375 to 420 | 4 to 5 after burst | 0 | 4/4 |
+| A transmitting to B (4 bursts) | 1043 to 1061 | 434 to 460 | 5 to 6 after burst | 0 | 4/4 |
+
+The centered 12-bit ADC range is +/-2048 counts, so the received OFDM bursts peak at about 45 to 52 percent of full scale with no clips; idle noise is about 5 to 6 counts mean absolute. The post-burst `snr_q8` metadata field read zero because the temporary read occurred after the receiver had reset its per-burst estimate. Both boards were restored to `prebuilt/N9600A-ofdm-v0.6.0.hex` after the diagnostic run. The remaining two misses in the 26-burst clean run are therefore not explained by low receive level or ADC clipping; internal adaptation query/report transmissions and channel-busy timing are the next hypothesis.
