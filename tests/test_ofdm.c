@@ -1160,6 +1160,8 @@ typedef struct {
     uint16_t carrier_min;
     uint16_t carrier_max;
     uint32_t carrier_sum;
+    uint16_t path_snr;
+    uint16_t agg_snr;
     uint8_t carrier_valid;
 } txcap_t;
 
@@ -1190,6 +1192,8 @@ static void txcap_frame_cb(void *user, uint32_t from_key, uint32_t for_key,
         }
         c->carrier_sum += q;
     }
+    c->agg_snr = m0_rx_snr_q8(c->rx);
+    c->path_snr = m0_rx_path_snr_q8(c->rx);
 }
 
 static void txcap_link_cb(void *user, uint8_t sender, uint8_t destination,
@@ -1353,13 +1357,21 @@ static void test_z32_carrier_quality(void)
                                          coded, M0_OFDM_BURST_SAMPLES,
                                          &n) == 0, "Z32 carrier quality encode");
     decode_txcap(coded, n, &c);
-    CHECK(c.frames == 1 && c.carrier_valid == 1u &&
-          c.carrier_min > 4000u && c.carrier_max >= c.carrier_min &&
-          c.carrier_max > 8000u && c.carrier_sum > 56ul * 4000ul,
-          "Z32 carrier quality frames %d valid %u min %u max %u sum %lu",
-          c.frames, (unsigned)c.carrier_valid,
-          (unsigned)c.carrier_min, (unsigned)c.carrier_max,
-          (unsigned long)c.carrier_sum);
+    {
+        uint16_t avg = (uint16_t)(c.carrier_sum / 56ul);
+        uint16_t agg = c.agg_snr;
+        uint16_t want = (avg < agg) ? avg : agg;
+        CHECK(c.frames == 1 && c.carrier_valid == 1u &&
+              c.carrier_min > 4000u && c.carrier_max >= c.carrier_min &&
+              c.carrier_max > 8000u && c.carrier_sum > 56ul * 4000ul &&
+              c.path_snr == want && c.path_snr > 4000u &&
+              c.path_snr <= agg,
+              "Z32 carrier quality frames %d valid %u min %u max %u sum %lu path %u agg %u",
+              c.frames, (unsigned)c.carrier_valid,
+              (unsigned)c.carrier_min, (unsigned)c.carrier_max,
+              (unsigned long)c.carrier_sum,
+              (unsigned)c.path_snr, (unsigned)agg);
+    }
 
     CHECK(m0_snr_q8_to_centidb(256u) == 0, "centidb 0 dB");
     cdb = m0_snr_q8_to_centidb(512u);

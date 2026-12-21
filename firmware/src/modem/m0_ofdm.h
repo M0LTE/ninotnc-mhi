@@ -423,6 +423,9 @@ uint8_t m0_rx_transmit_band_limit(const m0_rx_t *rx, uint8_t band);
  * saturated to 65535; valid after channel finalization for the current
  * burst. */
 uint16_t m0_rx_carrier_snr_q8(const m0_rx_t *rx, uint8_t carrier);
+/* Effective path SNR for adaptation and quality: the lower of the
+ * aggregate training SNR and the mean of the 56 per-carrier SNRs. */
+uint16_t m0_rx_path_snr_q8(const m0_rx_t *rx);
 /* Converts linear SNR Q8 to signed 0.01 dB units for MHI Quality. */
 int16_t m0_snr_q8_to_centidb(uint16_t snr_q8);
 #endif

@@ -1310,13 +1310,16 @@ byte-identical.
   `m0_rx_transmit_band_limit()`, and retained in the peer table.
   Host tests cover emission, omission on a full datagram, identification
   and announcement encoding, and parsed band limits.
-- **Per-carrier quality and MHI Quality:** channel finalization computes
-  linear Q8 SNR for each of the 56 carriers (`m0_rx_carrier_snr_q8`) as
-  well as the aggregate training SNR, and the 512GP image advertises
-  `Quality` (`0x170f`) with a 0.01 dB i16 figure on `RECEIVED` events
-  converted from the aggregate SNR. Host tests check all 56 carrier
-  values are populated on a clean burst and check the centi-dB
-  conversion for 0 dB, +/-3.01 dB, 6.02 dB, 24 dB and zero.
+- **Per-carrier quality, adaptation and MHI Quality:** channel
+  finalization computes linear Q8 SNR for each of the 56 carriers
+  (`m0_rx_carrier_snr_q8`) as well as the aggregate training SNR. The
+  effective path SNR `m0_rx_path_snr_q8` is the lower of the aggregate
+  and the mean of the 56 carrier SNRs; the 512GP receiver feeds that
+  into peer adaptation and advertises `Quality` (`0x170f`) with a
+  0.01 dB i16 figure derived from it on `RECEIVED` events. Host tests
+  check all 56 carrier values are populated on a clean burst, check the
+  effective path SNR formula and check the centi-dB conversion for
+  0 dB, +/-3.01 dB, 6.02 dB, 24 dB and zero.
 - **Cross-validation:** the C encoder's 80-byte format-192 68-symbol
   burst (79 symbols, 41712 12 kHz samples) was reconstructed to 48 kHz
   and decoded by M0LTE.OfdmFm `BurstFinder`/`HeaderReader`/
@@ -1330,10 +1333,10 @@ byte-identical.
   882 checks, `test_ofdm_z32` 1098 checks, `test_adapt.c` 126, all other
   host suites, image tests 16+7, Python host/flasher 40, web flasher 3).
 - **512GP memory and link map:** `make CHIP=512 MODE=ofdm firmware`
-  produces `N9600A-512-ofdm-v0.7.1.hex` (6960 hex lines, 111272 total
-  bytes, 101040 application bytes, 75297 bytes program memory, 44918
+  produces `N9600A-512-ofdm-v0.7.1.hex` (6968 hex lines, 111396 total
+  bytes, 101164 application bytes, 75390 bytes program memory, 44918
   bytes data memory, 4234 bytes stack headroom, SHA-256
-  `90475fc54581139583fc809bf7609c18f0857104eeb5070d18c9b0902d8b3510`).
+  `6791e0086ef97f7bb46bec92b989fd7a929238ccc09fcf3b66eff0defa936486`).
   Because only 28 KB of the 48 KB RAM is directly addressable in the
   normal data model, the build uses `-mconst-in-data` (8194 bytes of
   constant tables in lower RAM) and an allocation-only `eds` attribute

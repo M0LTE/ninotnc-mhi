@@ -134,8 +134,9 @@ but this is a property of these profiles, not of the host interface:
   in identification bursts and to-one data/announcement bursts when it
   fits without dropping a datagram; received Transmit items are parsed
   and retained per peer. The receiver keeps per-carrier linear SNR for
-  all 56 carriers and reports aggregate training SNR as `RECEIVED`
-  quality in 0.01 dB units (`Quality` capability set). The Z=32 payload
+  all 56 carriers and reports the effective path SNR (lower of aggregate
+  and per-carrier mean) as `RECEIVED` quality in 0.01 dB units
+  (`Quality` capability set), using the same path SNR for adaptation. The Z=32 payload
   decoder is capped at eight iterations and issued check-row slices from
   the main loop so a noisy block cannot block the 12 kHz ring. 0 ms key-up / 20 ms tail apply. The receiver accepts bounded
   formats 192-198 data bursts within their symbol caps (Z=16 only on

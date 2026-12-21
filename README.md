@@ -164,9 +164,9 @@ file. Tags with a suffix such as `-rc1` are published as prereleases.
   512GP v0.7.1 image adds single-block Z=16/Z=32 formats with up to 80
   datagram bytes, bounded eight-iteration row-sliced Z=32 decode,
   capability/Transmit item emission and parsing, per-carrier SNR
-  measurement and MHI `Quality` reporting on received frames;
-  per-carrier-quality-driven adaptation, adaptive drive, multi-block
-  bursts and MHI v2 path-report or burst-not-decoded events remain open.
+  measurement driving adaptation and MHI `Quality` reporting on received
+  frames; adaptive drive, multi-block bursts and MHI v2 path-report or
+  burst-not-decoded events remain open.
 - **Metadata**: firmware name/version, board/MCU, mode details, DIP switch
   nibble, PTT state, uptime, RX carrier offset (PSK modes only) and TX
   timing settings (21 items on C4FSK, AFSK and GFSK modes, 22 on PSK, 19

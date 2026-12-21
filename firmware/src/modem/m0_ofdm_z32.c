@@ -2864,6 +2864,22 @@ uint16_t m0_rx_carrier_snr_q8(const m0_rx_t *rx, uint8_t carrier)
     return rx->carrier_snr_q8[carrier];
 }
 
+uint16_t m0_rx_path_snr_q8(const m0_rx_t *rx)
+{
+    uint32_t sum = 0ul;
+    uint16_t avg;
+    uint16_t k;
+
+    if (rx == NULL) {
+        return 0u;
+    }
+    for (k = 0u; k < OFDM_CARRIERS; k++) {
+        sum += rx->carrier_snr_q8[k];
+    }
+    avg = (uint16_t)(sum / OFDM_CARRIERS);
+    return (avg < rx->snr_q8) ? avg : rx->snr_q8;
+}
+
 int16_t m0_snr_q8_to_centidb(uint16_t snr_q8)
 {
     uint32_t x;

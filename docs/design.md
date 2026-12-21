@@ -168,9 +168,12 @@ Capability bits set in `HELLO_ACK` are `ExactTransmitted`, `Cancel`,
 256GP, `0x170f` on 512GP): their format, rate and datagram room vary
 per address and `LinkState` reports measured path values. The 512GP
 v0.7.1 image also sets `Quality`: `RECEIVED` carries an i16 quality
-figure in 0.01 dB units converted from its training SNR, and the
+figure in 0.01 dB units converted from its effective path SNR, and the
 receiver keeps a 56-carrier SNR array from the six training symbols
-(`m0_rx_carrier_snr_q8`). `ReplyWait`, `PathReport`, `BurstNotDecoded`,
+(`m0_rx_carrier_snr_q8`). The adaptation path and quality figure use
+`m0_rx_path_snr_q8`, the lower of the aggregate training SNR and the
+mean of all 56 per-carrier SNRs, so a narrowband notch can lower the
+effective path quality even when strong carriers hold the aggregate up. `ReplyWait`, `PathReport`, `BurstNotDecoded`,
 `SenderAddress` and `ReceivingBracket` remain clear on every image; MHI
 version 2 does not define wire messages for `PathReport` or
 `BurstNotDecoded` events, so the OFDM image does not advertise them. Lifetime, metadata and management/config
@@ -409,10 +412,11 @@ band 6 (1.5 kHz) is marked usable at the formats' 6 dB drive, all other
 bands not used, and the calibrated deviation is unknown. Received
 Transmit items are parsed and retained per peer. The channel
 finalization pass keeps per-carrier linear SNR values for all 56
-carriers (`m0_rx_carrier_snr_q8`) and converts the aggregate SNR to MHI
-RECEIVED quality (`0.01 dB`, `Quality` capability `0x170f`). Adaptive
-drive and multi-block bursts remain out of scope for this image; MHI v2
-has no PathReport or BurstNotDecoded wire event.
+carriers (`m0_rx_carrier_snr_q8`) and derives the effective path SNR
+(`m0_rx_path_snr_q8`) used by adaptation and MHI RECEIVED quality
+(`0.01 dB`, `Quality` capability `0x170f`). Adaptive drive and
+multi-block bursts remain out of scope for this image; MHI v2 has no
+PathReport or BurstNotDecoded wire event.
 
 ## Mule: 1200 baud AFSK AX.25 (v0.4.0)
 

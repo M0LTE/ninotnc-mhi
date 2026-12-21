@@ -2754,7 +2754,8 @@ static void ofdm_rx_frame_callback(void *user, uint32_t from_key,
 #endif
 
 #if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
-    quality = m0_snr_q8_to_centidb(m0_rx_snr_q8((const m0_rx_t *)user));
+    quality = m0_snr_q8_to_centidb(
+        m0_rx_path_snr_q8((const m0_rx_t *)user));
     flags |= 0x04u; /* has_quality */
 #else
     (void)user;
@@ -2832,7 +2833,11 @@ static void ofdm_rx_link_callback(void *user, uint8_t sender,
         }
     }
 #endif
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+    m0_adapt_heard_decoded(p, rx->format, m0_rx_path_snr_q8(rx), now);
+#else
     m0_adapt_heard_decoded(p, rx->format, m0_rx_snr_q8(rx), now);
+#endif
     if (m0_rx_is_announcement(rx) != 0u) {
         pulse_pkt_led_double();
     }
@@ -2888,7 +2893,11 @@ static void ofdm_rx_fail_callback(void *user, uint8_t sender,
         m0_adapt_bind(&g_ofdm_adapt, p, sender, key, now);
         ofdm_clear_gone_key(key);
     }
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+    m0_adapt_heard_failed(p, format, m0_rx_path_snr_q8(rx), now);
+#else
     m0_adapt_heard_failed(p, format, m0_rx_snr_q8(rx), now);
+#endif
     if (own != 0u && destination != 0u && destination == own) {
         rec = m0_adapt_report_for(p);
         if (rec != 0u) {
