@@ -125,7 +125,7 @@ Session and flow control:
   events.
 - `HELLO` (version 2) carries host max frame and a host feature mask;
   `HELLO_ACK` returns selected version 2, max frame/datagram, clock,
-  contract capabilities (`0x070f` for the adaptive OFDM image, `0x070e`
+  contract capabilities (`0x0b0f` for the adaptive OFDM image, `0x030e`
   for the other images), negotiated protocol features (`0x07`:
   metadata, management/config, profile extensions), lease/ACK values and
   names. `HELLO` resets session sequence numbers, queue, address table,
@@ -163,10 +163,10 @@ Queue and address semantics:
   `DROPPED(Cancelled)`; an already keyed burst is unaffected.
 
 Capability bits set in `HELLO_ACK` are `ExactTransmitted`, `Cancel`,
-`ChannelBusy`, `Congestion`, `Occupancy` and `ExpeditedFirstSlot`
-(mask `0x070e` on the v0.4.0 images). Both OFDM images (v0.6.1 on
-256GP and v0.7.2 on 512GP) also set `Adaptive` (mask `0x070f` on
-256GP, `0x170f` on 512GP): their format, rate and datagram room vary
+`ChannelBusy`, `Congestion`, and `Occupancy`
+(mask `0x030e` on the v0.4.0 images). Both OFDM images (v0.6.1 on
+256GP and v0.7.2 on 512GP) also set `SenderAddress` and `Adaptive` (mask `0x0b0f` on
+256GP, `0x1b0f` on 512GP): their format, rate and datagram room vary
 per address and `LinkState` reports measured path values. The 512GP
 v0.7.2 image also sets `Quality`: `RECEIVED` carries an i16 quality
 figure in 0.01 dB units converted from its effective path SNR, and the
@@ -430,7 +430,7 @@ per peer. The channel finalization pass keeps per-carrier linear SNR
 values for all 56 carriers (`m0_rx_carrier_snr_q8`) and derives the
 effective path SNR (`m0_rx_path_snr_q8`, lower of aggregate and carrier
 mean) used by adaptation and MHI RECEIVED quality (`0.01 dB`, `Quality`
-capability `0x170f`).
+capability `0x1b0f`).
 
 Adaptive drive on 512GP implements the M0LTE Tune item (tag 6, one
 byte: low nibble used offset 0..3, high nibble advice 0..3, 4..7 for

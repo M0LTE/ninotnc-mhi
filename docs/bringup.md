@@ -151,9 +151,9 @@ and profile extensions).
 
 | Image | Firmware | Maximum datagram | Contract capabilities |
 |---|---|---:|---|
-| Mule and stock-compatible modes | 0.4.0 | 512 | `0x070e` |
-| 256GP OFDM | 0.6.1 | 31 | `0x070f` (adds Adaptive) |
-| 512GP OFDM | 0.7.2 | 175 | `0x170f` (adds Adaptive and Quality) |
+| Mule and stock-compatible modes | 0.4.0 | 512 | `0x030e` |
+| 256GP OFDM | 0.6.1 | 31 | `0x0b0f` (adds Adaptive and SenderAddress) |
+| 512GP OFDM | 0.7.2 | 175 | `0x1b0f` (adds Adaptive, SenderAddress and Quality) |
 
 OFDM room also depends on the destination and format. Check the
 `LINK_STATE` event before sending near the limit.

@@ -87,9 +87,9 @@ direction is ADR 0007.
 - Mode is fixed at build time; it is not reported in the HELLO handshake.
   It appears in metadata (mode name, rates, format/mode number) and in
   link-state/transmitted values.
-- Host protocol version is 2. Contract capabilities are `0x070f` for the
-  256GP adaptive OFDM image (`Adaptive` set), `0x170f` for the 512GP
-  adaptive OFDM image (`Adaptive` and `Quality` set) and `0x070e` for
+- Host protocol version is 2. Contract capabilities are `0x0b0f` for the
+  256GP adaptive OFDM image (`Adaptive` and `SenderAddress` set), `0x1b0f` for the 512GP
+  adaptive OFDM image (`Adaptive`, `SenderAddress` and `Quality` set) and `0x030e` for
   the other images;
   protocol features are `0x07` (metadata, management/config, profile
   extensions). NinoTNC-specific details and remaining standard gaps are

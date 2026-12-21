@@ -378,7 +378,7 @@ baseline.
   format/raw rate, recommended rate last told, knowledge and age,
   per-format datagram/burst room, Gone and path state), metadata
   describes adaptive 192-198 and adds `0x0109` maximum TX format, and
-  `Adaptive` is advertised as `0x070f`. MHI v2 has no path-report or
+  `Adaptive` is advertised as `0x0b0f`. MHI v2 has no path-report or
   burst-not-decoded event message, so `PathReport`, `BurstNotDecoded`
   and `ReplyWait` stay clear and no synthetic adaptive event is emitted.
 - **CFO acquisition and capacity:** a four-sample cyclic-prefix peak-run

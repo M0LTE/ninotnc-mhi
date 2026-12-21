@@ -1605,9 +1605,9 @@ static void send_hello_ack(void)
     uint8_t name_len = (uint8_t)(sizeof(APP_MODEM_NAME) - 1u);
     uint8_t ver_len = (uint8_t)(sizeof(APP_VERSION) - 1u);
     uint32_t caps = CAP_EXACT_TRANSMITTED | CAP_CANCEL | CAP_CHANNEL_BUSY |
-                    CAP_CONGESTION | CAP_OCCUPANCY | CAP_EXPEDITED_SLOT;
+                    CAP_CONGESTION | CAP_OCCUPANCY;
 #if APP_MODE == 192
-    caps |= CAP_ADAPTIVE;
+    caps |= CAP_ADAPTIVE | CAP_SENDER_ADDRESS;
 #if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
     caps |= CAP_QUALITY;
 #endif

@@ -1026,6 +1026,21 @@ class HostSessionTests(unittest.TestCase):
             self.assertEqual(session.drain_events(),
                              [host.Dropped(17, 3), host.Closed()])
 
+    def test_writes_do_not_extend_the_receive_lease(self) -> None:
+        transport, modem, session, _ = make_session()
+        modem.auto_transmit = False
+        session.set_identity("M0LTE")
+        session.send(b"x", host.LinkAddress.everyone(),
+                     host.LinkAddress.from_ascii("M0LTE"), tag=19)
+        session.drain_events()
+        transport.read = lambda max_bytes, timeout: b""
+        session._send_ping()
+        session.last_rx_time -= session.lease_ms / 1000.0 + 1
+        with self.assertRaises(host.TransportError):
+            session.pump()
+        self.assertEqual(session.drain_events(),
+                         [host.Dropped(19, 3), host.Closed()])
+
     def test_oversize_request_does_not_consume_sequence(self) -> None:
         transport, _, session, _ = make_session()
         before = transport.written()
