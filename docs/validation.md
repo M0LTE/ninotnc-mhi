@@ -19,14 +19,17 @@ GFSK and AFSK engines and the single-mode images. Technical details are in
   pdn-generated 57.6 kHz fixtures and state size), `tests/test_il2p.c` (5336
   checks against IL2P v0.6/M0LTE vectors and error cases),
   `tests/test_ofdm.c` (882 checks for the M0LTE bounded formats 192-198
-  codec, variable symbol bursts, format/report/prelude/identification/
+  Z=16 codec, variable symbol bursts, format/report/prelude/identification/
   announcement reference and roundtrip fixtures, +5/+-6/+-12/+/-25/
   +/-50/+/-100/+/-120 Hz carrier-offset fixtures, format 198 and long
   burst offsets, clock drift with large offsets, datagram/burst room
   calculations, reference bit vectors, streaming receiver,
   training-SNR/failure/header-fail/link metadata callbacks, reference and
-  bench-capture waveform fixtures and limits), `tests/test_adapt.c` (126
-  checks for adaptive format helpers, peer learning and expiry, key/
+  bench-capture waveform fixtures and limits), `test_ofdm_z32`
+  (`tests/test_ofdm.c` compiled with `-DM0_OFDM_ENABLE_Z32=1`, 1077 checks
+  for the 512GP single-block Z=16/Z=32 codec, enlarged symbol caps and
+  rooms, maximum-size roundtrips and an M0LTE reference format-192
+  68-symbol fixture), `tests/test_adapt.c` (126  checks for adaptive format helpers, peer learning and expiry, key/
   placeholder binding, random station selection, id-change Clash
   handling, receiver recommendation/step/cap rules, report and prelude
   sender rules, ageing, silence fallback, query retry/backoff, path state
@@ -40,16 +43,19 @@ GFSK and AFSK engines and the single-mode images. Technical details are in
   fixtures) and `tests/test_gfsk_modes.c` (547 checks for modes 0/2/4
   packing, NRZI/G3RUH layout, loopback, amplitude/DC, 10 ms mode-0
   preamble, long frames, two bursts and pdn fixtures).
-- `make image-test`: `tools/verify_image.py`, `tests/test_image.py` (13
-  checks on the built hex, bootloader bytes, signature line, config words
-  and prebuilt sync) and `tests/test_tools.py` (7 checks).
-- `make python-test`: `tests/test_ninotnc_host.py` (39 checks covering
+- `make image-test`: `tools/verify_image.py`, `tests/test_image.py` (16
+  checks on the built hex, either target's bootloader bytes, signature
+  line, config words, prebuilt sync and both 256GP/512GP build helpers)
+  and `tests/test_tools.py` (7 checks).
+- `make python-test`: `tests/test_ninotnc_host.py` (40 checks covering
   version 2 framing, feature negotiation, host session reliability,
   lifetime synthesis, events, metadata, config, flasher and bootloader
   protocol against in-process fakes).
 
 `make perf-test` runs the deterministic XC16 sim30 benchmark over all
-thirteen PSK, C4FSK, GFSK and AFSK receiver modes (see below).
+thirteen PSK, C4FSK, GFSK and AFSK receiver modes (see below);
+`make perf-ofdm` runs the 512GP OFDM Z=32 clean burst and worst-case
+LDPC cycle benchmark.
 `make qpsk-rx-oracle` runs the fixed-point PSK receiver against WAV
 fixtures from a pdn-soundmodem `samples` directory. `make c4fsk-wav`,
 `make afsk-wav` and `make gfsk-wav` generate the mode 3/1, 7/12/14 and
@@ -1228,7 +1234,7 @@ Final bounded OFDM build additions and verification:
 The static flasher in `web/` was exercised on 2026-12-20:
 
 - `node --test web/flasher.test.mjs` passes three checks covering Intel HEX
-  validation and fingerprint classification, bootloader version to chip
+  validation and 256GP/512GP fingerprint classification, bootloader version to chip
   mapping, and the legacy bootloader entry plus per-line transfer logic.
 - Over a serial bridge to the N9600A on `pi@radio3`, the same JavaScript
   flasher core (the protocol code behind the Web Serial channel) restored
@@ -1236,6 +1242,83 @@ The static flasher in `web/` was exercised on 2026-12-20:
   (16573 lines, bootloader `d`), flashed the OFDM v0.5.0 image back from
   stock firmware, and later flashed the OFDM v0.6.0 format 192 image from
   v0.5.0 (4728 lines, bootloader `d`).
-- The Pages workflow deploys the site with stock and all fifteen prebuilt
-  images (mule, modes 0/1/2/3/4/5/7/8/9/10/11/12/14 and OFDM) at
+- The Pages workflow deploys the site with stock and all sixteen prebuilt
+  images (mule, modes 0/1/2/3/4/5/7/8/9/10/11/12/14, 256GP OFDM and
+  512GP OFDM) at
   <https://m0lte.github.io/ninotnc-mhi/>.
+
+### 512GP target preparation and Z=32 single-block OFDM (2026-12-21)
+
+The 512GP target and a larger single-block OFDM codec were prepared
+offline; no 512GP hardware was available for flashing or on-air checks.
+
+- **Bootloader and flasher contract:** `N9600A-v4-44.hex` from the
+  upstream `flashtnc` repository (SHA-256
+  `07de6a89ab1b330a259f83753e7c2621f9a7c59c33f563bb37ce35deee17cb03`)
+  was used by `tools/extract_bootloader.py -t 512gp` to extract
+  `bootloader/bootloader_512gp_v4.44.bin` (10232 bytes, SHA-256
+  `fe6cb6a473b7e4ef58625bdc893ae8c936cbce429b8440a3aab57221939d7c66`),
+  covering PC `0x054400..0x0557fb`. Its signature line is
+  `:108800002f08b000889fbe008a9fbe008c9fbe00cc` at extended address
+  `0x000a`, matching the flashtnc 512GP fingerprint, and the stock
+  bootloader answers `D`. `firmware/linker/p33EP512GP502_app.gld` caps
+  the 512GP application at PC `0x000200..0x0543ff`; `make CHIP=512`
+  selects the 512GP CPU, linker, `_stock_bootloader=0x54400`,
+  bootloader blob and `-512` output names, while `CHIP=256` remains the
+  default and rebuilds the 256GP v0.6.0 image byte-for-byte with its
+  unchanged SHA-256
+  `7e2db8b04e0ef246778ebb77d6daa966203a7c4a7fd05141a9ae247e4b7a5b88`.
+  `tools/build_image.py`, `tools/verify_image.py`,
+  `tools/extract_bootloader.py`, `tests/test_image.py` and
+  `tests/test_ninotnc_host.py` cover both targets; the Python flasher
+  test includes an EP512 `D` end-to-end transfer.
+- **Z=32 codec:** the 512GP OFDM source `m0_ofdm_z32.c` uses tables
+  generated from the M0LTE.OfdmFm protograph and Z=32 shifts (`rows=98`,
+  506 edges) and the extended format table. It selects Z=16 for up to
+  384 info bits and Z=32 up to 768 info bits, matching the reference
+  `SelectLifting`, with single-block symbol caps 68/60/52/44/40/36/32
+  for formats 192-198. Maximum payload is 91 bytes (format 192/193,
+  760 info bits); maximum datagram room is 80 bytes to Everyone without
+  For (74 with For), 78 to a located peer at format 192 (72 at format
+  195). The 256GP v0.6.0 codec source, its 32/28/24/24/20/16/16 caps,
+  31-byte maximum datagram and prebuilt hash are unchanged.
+- **Cross-validation:** the C encoder's 80-byte format-192 68-symbol
+  burst (79 symbols, 41712 12 kHz samples) was reconstructed to 48 kHz
+  and decoded by M0LTE.OfdmFm `BurstFinder`/`HeaderReader`/
+  `PayloadReceiver` with all 80 bytes matching. An M0LTE.OfdmFm
+  reference-rendered 68-symbol format-192 burst was committed as
+  `tests/fixtures/m0_ref_fmt192_68_12k.raw` and decodes in
+  `test_ofdm_z32`, along with exhaustive per-format roundtrips up to
+  each format's maximum symbols, 80-byte Everyone and 72-byte format
+  195 capacity checks, and offset/attenuation decode; all host tests
+  pass (`test_ofdm.c` 882 checks, `test_ofdm_z32` 1077 checks,
+  `test_adapt.c` 126, all other host suites, image tests 16+7, Python
+  host/flasher 40, web flasher 3).
+- **512GP memory and link map:** `make CHIP=512 MODE=ofdm firmware`
+  produces `N9600A-512-ofdm-v0.7.0.hex` (6692 hex lines, 106988 total
+  bytes, 96756 application bytes, 72084 bytes program memory, 44694
+  bytes data memory, 4458 bytes stack headroom, SHA-256
+  `19e471807495162133ab05a8e1c799086dd87e0a839808d577533081d87e376a`).
+  Because only 28 KB of the 48 KB RAM is directly addressable in the
+  normal data model, the build uses `-mconst-in-data` (8188 bytes of
+  constant tables in lower RAM) and an allocation-only `eds` attribute
+  on the 21956-byte OFDM work union, which the linker places from
+  `0x7a3c` to `0xd000` across the 32 KB boundary. `board_init_clock()`
+  sets `DSRPAG = DSWPAG = 1` once, mapping the upper data window to the
+  upper RAM page; ordinary direct 16-bit addressing then works for the
+  whole union without `__eds__` pointer overhead. No other code changes
+  DSRPAG/DSWPAG in the 512GP image.
+- **Offline timing assessment:** `make perf-ofdm` runs XC16 sim30 on
+  the dsPIC33EP512GP502 memory layout with the committed format-192
+  68-symbol reference burst: the clean 79-symbol burst plus flush
+  decoded in 45105592 cycles over 43760 12 kHz samples (about 1031
+  cycles/sample, 18.6% of the 5530-cycle real-time budget per 12 kHz
+  sample); the worst 1024-sample chunk took 3288130 cycles (49.5 ms)
+  and the clean payload decode chunk 2978739 cycles (44.9 ms), below
+  the 1024-entry 12 kHz ADC ring period of 85.3 ms. A deliberately
+  unsatisfiable Z=32 block running all 30 LDPC iterations took
+  58954820 cycles (888.4 ms), so worst-case noisy decodes exceed the
+  ring and will drop following audio even though a clean decode fits.
+  This CPU risk and the paged-RAM scheme need real 512GP hardware
+  validation (flash, bootloader handoff, ADC/PWM audio, real-time
+  decode and restore) once a board is available.

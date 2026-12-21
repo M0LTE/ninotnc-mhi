@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import pathlib
 import sys
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
 import build_image  # noqa: E402
+import extract_bootloader  # noqa: E402
 import verify_image  # noqa: E402
 
 DEFAULT_HEX = ROOT / "firmware" / "build" / "N9600A-native-v0.4.0.hex"
@@ -49,15 +51,21 @@ class ImageTests(unittest.TestCase):
         cls.text = HEX_PATH.read_text()
         cls.lines = cls.text.splitlines()
         cls.mem = build_image.parse_ihex(cls.text)
-        cls.boot = (ROOT / "bootloader" / "bootloader_256gp_v3.44.bin").read_bytes()
+        detected = build_image.detect_target_from_hex(cls.text)
+        if detected is None:
+            raise AssertionError("image lacks a unique stock bootloader signature")
+        cls.target = detected
+        cls.boot = detected.default_boot.read_bytes()
 
-    def test_flashtnc_detects_256gp(self) -> None:
-        self.assertEqual(flashtnc_scan(self.text), "dsPIC33EP256GP")
-        # No 512GP fingerprint may appear.
+    def test_flashtnc_detects_target(self) -> None:
+        expected = ("dsPIC33EP256GP" if self.target.key == "256gp"
+                    else "dsPIC33EP512GP")
+        self.assertEqual(flashtnc_scan(self.text), expected)
+        # No fingerprint of the other chip family may appear.
         for line in self.lines:
             target = FLASHTNC_FINGERPRINTS.get(line.strip())
             if target is not None:
-                self.assertEqual(target, "dsPIC33EP256GP")
+                self.assertEqual(target, expected)
 
     def test_canonical_format(self) -> None:
         self.assertTrue(self.lines[-1] == ":00000001ff")
@@ -71,18 +79,19 @@ class ImageTests(unittest.TestCase):
             self.assertEqual(line, line.lower())
 
     def test_signature_line_exact(self) -> None:
-        self.assertIn(build_image.EP256_SIGNATURE_LINE, self.lines)
-        idx = self.lines.index(build_image.EP256_SIGNATURE_LINE)
-        self.assertTrue(self.lines[idx - 1].startswith(":020000040005"))
+        self.assertIn(self.target.signature_line, self.lines)
+        idx = self.lines.index(self.target.signature_line)
+        upper = f":02000004{self.target.signature_upper:04x}"
+        self.assertTrue(self.lines[idx - 1].lower().startswith(upper))
 
     def test_bootloader_region_exact(self) -> None:
         for i, b in enumerate(self.boot):
-            self.assertEqual(self.mem.get(build_image.HEX_BOOT_START + i), b,
+            self.assertEqual(self.mem.get(self.target.hex_boot_start + i), b,
                              f"mismatch at boot offset {i}")
 
     def test_config_words(self) -> None:
-        for idx, expected in enumerate(build_image.CONFIG_WORDS):
-            addr = (build_image.CONFIG_PC + 2 * idx) * 2
+        for idx, expected in enumerate(self.target.config_words):
+            addr = (self.target.config_pc + 2 * idx) * 2
             actual = verify_image.word24_low(self.mem, addr)
             self.assertEqual(actual, expected)
             self.assertEqual(self.mem[addr + 3], 0)
@@ -90,15 +99,17 @@ class ImageTests(unittest.TestCase):
     def test_reset_and_vectors(self) -> None:
         self.assertEqual(verify_image.word24(self.mem, 0), 0x040200)
         self.assertEqual(verify_image.word24(self.mem, 4), 0)
-        default = 0x00052A
+        default = verify_image.word24(self.mem, 0x12 * 2)
         for vec_pc in (0x24, 0x2A, 0x2C, 0x2E):  # T3, U1RX, U1TX, AD1
             target = verify_image.word24(self.mem, vec_pc * 2)
             self.assertNotEqual(target, default)
             self.assertNotEqual(target, 0)
-            self.assertLess(target, 0x029400)
+            self.assertLess(target, self.target.boot_pc_start)
 
     def test_verify_image_clean(self) -> None:
-        self.assertEqual(verify_image.verify(HEX_PATH, build_image.DEFAULT_BOOT), [])
+        self.assertEqual(
+            verify_image.verify(HEX_PATH, self.target.default_boot,
+                                self.target.key), [])
 
     def test_prebuilt_hex_is_in_sync(self) -> None:
         prebuilt = ROOT / "prebuilt" / HEX_PATH.name
@@ -110,9 +121,9 @@ class ImageTests(unittest.TestCase):
                          "prebuilt hex is stale; run make firmware and copy it")
 
     def test_application_stays_below_bootloader(self) -> None:
-        # Check the lowest bootloader record is exactly at hex address
-        # 0x52800 and every application byte stays below it.
-        boot_start = build_image.HEX_BOOT_START
+        # Check the lowest bootloader record is exactly at the target's
+        # bootloader hex address and every application byte stays below it.
+        boot_start = self.target.hex_boot_start
         self.assertEqual(min(a for a in self.mem if a >= boot_start), boot_start)
         self.assertLess(max(a for a in self.mem if a < boot_start), boot_start)
 
@@ -127,21 +138,79 @@ class ImageTests(unittest.TestCase):
             build_image.parse_ihex(":020000040000fa\n")
 
     def test_make_record_matches_signature(self) -> None:
-        line = build_image.make_record(0x2800, 0, self.boot[:16])
-        self.assertEqual(line, build_image.EP256_SIGNATURE_LINE)
+        for key in ("256gp", "512gp"):
+            t = build_image.TARGETS[key]
+            line = build_image.make_record(
+                t.hex_boot_start & 0xFFFF, 0,
+                t.default_boot.read_bytes()[:16])
+            self.assertEqual(line, t.signature_line)
 
     def test_build_rejects_overlap(self) -> None:
-        # A fake app with data at hex address 0x52800 must be refused.
-        overlap_mem = {0x52800 + i: i for i in range(16)}
+        # A fake app with data at the bootloader start must be refused.
+        overlap_mem = {self.target.hex_app_limit + i: i for i in range(16)}
         overlap_hex = ROOT / "firmware" / "build" / ".overlap_test.hex"
         overlap_out = ROOT / "firmware" / "build" / ".overlap_out.hex"
         overlap_hex.write_text(build_image.emit_ihex(overlap_mem))
         try:
             with self.assertRaises(ValueError):
-                build_image.build(overlap_hex, build_image.DEFAULT_BOOT, overlap_out)
+                build_image.build(overlap_hex, self.target.default_boot,
+                                  overlap_out, self.target.key)
         finally:
             overlap_hex.unlink(missing_ok=True)
             overlap_out.unlink(missing_ok=True)
+
+
+class TargetUnitTests(unittest.TestCase):
+    def test_bootloader_blobs_pinned(self) -> None:
+        for key, target in build_image.TARGETS.items():
+            blob = target.default_boot.read_bytes()
+            self.assertEqual(len(blob), target.expected_boot_len, key)
+            import hashlib
+            self.assertEqual(hashlib.sha256(blob).hexdigest(),
+                             target.boot_blob_sha256)
+            self.assertEqual(blob[:16].hex(), target.signature_line[9:41])
+
+    def test_build_512_image_from_synthetic_app(self) -> None:
+        target = build_image.TARGETS["512gp"]
+        app_mem = {0x0: 0x00, 0x1: 0x02, 0x2: 0x04,
+                   0x3: 0, 0x4: 0, 0x5: 0, 0x6: 0, 0x7: 0,
+                   0x600: 0x00, 0x601: 0x03, 0x602: 0x00}
+
+        def put_word24(mem: dict[int, int], addr: int, value: int) -> None:
+            mem[addr] = value & 0xFF
+            mem[addr + 1] = (value >> 8) & 0xFF
+            mem[addr + 2] = (value >> 16) & 0xFF
+            mem[addr + 3] = 0
+
+        put_word24(app_mem, 0x12 * 2, 0x000400)  # default interrupt
+        for vec_pc in (0x24, 0x2A, 0x2C, 0x2E):
+            put_word24(app_mem, vec_pc * 2, 0x000300)
+        with tempfile.TemporaryDirectory() as tmp:
+            app_hex = pathlib.Path(tmp) / "app.hex"
+            out_hex = pathlib.Path(tmp) / "out.hex"
+            app_hex.write_text(build_image.emit_ihex(app_mem))
+            info = build_image.build(app_hex, target.default_boot, out_hex,
+                                     "512gp")
+            self.assertEqual(info["target"], "512gp")
+            self.assertEqual(flashtnc_scan(out_hex.read_text()),
+                             "dsPIC33EP512GP")
+            self.assertEqual(verify_image.verify(out_hex), [])
+            mem = build_image.parse_ihex(out_hex.read_text())
+            self.assertEqual(mem[0x0], 0x00)
+            for i in range(16):
+                self.assertEqual(
+                    mem[target.hex_boot_start + i],
+                    target.default_boot.read_bytes()[i])
+            # Wrong bootloader must be rejected.
+            self.assertTrue(verify_image.verify(
+                out_hex, build_image.TARGETS["256gp"].default_boot, "512gp"))
+
+    def test_make_record_signature_alignment(self) -> None:
+        for target in build_image.TARGETS.values():
+            record = build_image.make_record(
+                target.hex_boot_start & 0xFFFF, 0,
+                target.default_boot.read_bytes()[:16])
+            self.assertEqual(record, target.signature_line)
 
 
 if __name__ == "__main__":

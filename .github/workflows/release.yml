@@ -1,0 +1,70 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate version tag
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Tag $tag is not a vMAJOR.MINOR.PATCH version tag" >&2
+            exit 1
+          fi
+      - name: Test host code, Python tools and web flasher
+        run: |
+          set -euo pipefail
+          make host-test
+          make python-test
+          node --test web/flasher.test.mjs
+      - name: Verify prebuilt images
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          images=(prebuilt/*.hex)
+          if [ "${#images[@]}" -eq 0 ]; then
+            echo "No prebuilt hex images found" >&2
+            exit 1
+          fi
+          for image in "${images[@]}"; do
+            python3 tools/verify_image.py "$image"
+            python3 tests/test_image.py "$image"
+          done
+          python3 tests/test_tools.py
+      - name: Prepare release assets
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          cp prebuilt/*.hex prebuilt/hello-world.wav release/
+          (cd release && sha256sum *.hex *.wav > SHA256SUMS)
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          args=(--verify-tag --title "NinoTNC native modem $tag" --generate-notes)
+          if [[ "$tag" == *-* ]]; then
+            args+=(--prerelease)
+          fi
+          gh release create "$tag" release/*.hex release/hello-world.wav release/SHA256SUMS "${args[@]}"

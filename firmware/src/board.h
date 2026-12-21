@@ -1,5 +1,6 @@
 /*
- * NinoTNC N9600A4r2 board support for the dsPIC33EP256GP502.
+ * NinoTNC N9600A4r2 board support for the dsPIC33EP256GP502 and
+ * pin-compatible dsPIC33EP512GP502.
  *
  * Pin map derived from the 2020-11-21 N9600A4r2 schematic and checked
  * against the stock 3.44 firmware's peripheral setup.
@@ -51,8 +52,9 @@ void board_init_uart(void);
 void board_init_timers_and_adc(void);
 void board_enable_interrupts(void);
 
-/* Enter the resident stock NinoTNC bootloader at PC 0x029400 (the same
- * entry point the stock application calls). Never returns. */
+/* Enter the resident stock NinoTNC bootloader at the target's entry point
+ * (PC 0x029400 on 256GP, PC 0x054400 on 512GP; bound by the build). Never
+ * returns. */
 void board_enter_stock_bootloader(void);
 
 #endif /* HELLO_BOARD_H */

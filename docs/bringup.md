@@ -1,13 +1,16 @@
 # Bench bring-up and tests
 
 Bench checklist for an N9600A4r2 (dsPIC33EP256GP502 in a 28-pin SPDIP,
-stock bootloader v3.06 or later, ideally v3.44). Current image families
+stock bootloader v3.06 or later, ideally v3.44; or a pin-compatible
+dsPIC33EP512GP502 with stock v4.44 bootloader). Current image families
 are the v0.4.0 1200 baud AFSK AX.25 mule, the v0.4.0 C4FSK modes 1 and 3
 (9600 and 19200 bit/s IL2P+CRC), the v0.4.0 PSK modes 5, 8, 9, 10 and 11
 (QPSK and BPSK IL2P+CRC), the v0.4.0 GFSK modes 0, 2 and 4 (9600/4800
 baud AX.25 or IL2P+CRC), the v0.4.0 AFSK modes 7, 12 and 14 (1200/300
-baud IL2P+CRC or AX.25), and the experimental v0.6.0 OFDM-FM image
-(format 192 host TX, bounded 192-198 codec). They keep the stock bootloader and use the
+baud IL2P+CRC or AX.25), the experimental v0.6.0 256GP OFDM-FM image
+(format 192 host TX, bounded 192-198 Z=16 codec), and the
+offline-prepared v0.7.0 512GP OFDM-FM image (single-block Z=16/Z=32
+codec; hardware validation pending a 512GP board). They keep the stock bootloader and use the
 version 2 standard-track draft native host protocol in
 the modem-host repo (`docs/wire-format.md`, <https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md>) and
 `docs/ninotnc-profile.md`. The latest
@@ -27,6 +30,7 @@ make c4fsk-rx-decode     # standalone host C4FSK RX decoder
 make afsk-rx-decode      # standalone host AFSK RX decoder
 make gfsk-rx-decode      # standalone host GFSK RX decoder
 make perf-test           # deterministic XC16 sim30 receiver cycle benchmark
+make perf-ofdm           # XC16 sim30 OFDM 512GP Z=32 clean and LDPC timing
 make qpsk-rx-oracle      # host PSK RX against pdn-soundmodem fixtures
 ```
 
@@ -59,15 +63,21 @@ They produce `firmware/build/N9600A-mode0-v0.4.0.hex` (3676 lines),
 `mode11` (6423), `mode12` (4446) and `mode14` (4451); prebuilt copies are
 in `prebuilt/`. The
 default `MODE` is `mule`; switching modes forces a rebuild through
-`firmware/build/.mode-*`. `MODE=ofdm` builds the experimental v0.6.0
-OFDM image (7175 lines).
+`firmware/build/.mode-$(CHIP)-$(MODE)`. `MODE=ofdm` on the default
+`CHIP=256` builds the experimental v0.6.0 OFDM image (7175 lines);
+`CHIP=512 MODE=ofdm` builds the offline-prepared v0.7.0 512GP image
+(6692 lines) using the stock v4.44 bootloader at PC `0x054400`. The
+`CHIP=512` target also builds the other single-mode images with the
+512GP linker and bootloader and `-512` filenames, e.g.
+`firmware/build/N9600A-512-native-v0.4.0.hex`; those 512GP builds are
+not hardware-validated yet.
 
 `make test` runs the AFSK loopback simulation (1047 checks), C wire, C4FSK
 TX/RX (250 checks), IL2P (5336 checks), M0LTE bounded formats 192-198
-OFDM (882 checks), OFDM adaptive selection (126 checks), QPSK TX (168204),
-BPSK TX (288685), PSK RX (1662), AFSK modes (152) and GFSK modes (547)
-tests, image/build checks (13 and
-7 tests) and 39 Python host/flasher tests. `make
+OFDM Z=16 (882 checks), Z=16/Z=32 OFDM (1077 checks), OFDM adaptive
+selection (126 checks), QPSK TX (168204), BPSK TX (288685), PSK RX
+(1662), AFSK modes (152) and GFSK modes (547) tests, image/build checks
+(16 and 7 tests) and 40 Python host/flasher tests. `make
 qpsk-rx-oracle` needs numpy and defaults to the pdn-soundmodem `samples`
 directory at `/home/tf/work124/pdn-soundmodem/samples`. To use another
 checkout, run
@@ -77,16 +87,25 @@ directly (the Makefile target does not forward `--samples`).
 ## 2. Before flashing
 
 - Keep the stock image for restore:
-  `https://raw.githubusercontent.com/ninocarrillo/flashtnc/master/N9600A-v3-44.hex`.
+  `https://raw.githubusercontent.com/ninocarrillo/flashtnc/master/N9600A-v3-44.hex`
+  for 256GP or
+  `https://raw.githubusercontent.com/ninocarrillo/flashtnc/master/N9600A-v4-44.hex`
+  for 512GP.
 - Use a bench radio or dummy load. The firmware transmits only when the
   host sends `SEND`; SW2 does nothing.
 - Set SW3 **TDC open** (AC coupling). Set LVL and RG for the radio/audio
   source. SW1 is ignored by all images and its nibble is reported in
   metadata.
 - Run nothing else on the TNC serial port during flashing.
-- The images target dsPIC33EP256GP (256GP). Do not use them on a 512GP
-  board. On the current bench the TNC is `/dev/ttyACM0` on `pi@radio3`;
-  the separate `/dev/ttyUSB0` CP2102 is unrelated and must not be touched.
+- Unqualified builds target dsPIC33EP256GP (256GP) and carry the v3.44
+  bootloader; `CHIP=512` builds target dsPIC33EP512GP (512GP) and carry
+  the v4.44 bootloader. Do not flash a 256GP image on a 512GP board or
+  a 512GP image on a 256GP board; the flasher checks the signature line
+  and the bootloader version case and aborts on a mismatch. The 512GP
+  images are prepared and multi-image tested offline only, not yet
+  hardware-validated. On the current bench the TNC is `/dev/ttyACM0` on
+  `pi@radio3`; the separate `/dev/ttyUSB0` CP2102 is unrelated and must
+  not be touched.
 
 ## 3. Flash from stock firmware
 
@@ -111,14 +130,16 @@ repo.
 
 Expected:
 
-- hex target identified as dsPIC33EP256GP via the bootloader signature
+- hex target identified as dsPIC33EP256GP (or dsPIC33EP512GP for
+  `CHIP=512` images, signature `:108800002f...00cc`) via the bootloader
+  signature
 - bootloader entered and answers `K` (or a `V` probe fallback if `K` is
   missed)
-- bootloader version `d` (v3.44 256GP)
+- bootloader version `d` (v3.44 256GP) or `D` (v4.44 512GP)
 - expected number of hex lines accepted (2394 mule, 3676 mode 0, 3554
   modes 1/3, 3681 mode 2, 3682 mode 4, 6425 mode 5, 4448 mode 7, 5659
   mode 8, 6424 mode 9, 5659 mode 10, 6423 mode 11, 4446 mode 12, 4451
-  mode 14, 7175 OFDM)
+  mode 14, 7175 256GP OFDM, 6692 512GP OFDM)
 - `Z` / firmware update successful; the TNC resets and the PKT LED (D4)
   blinks once for about 250 ms.
 
@@ -350,10 +371,13 @@ end to end during the latest bench session.
 
 - Single-mode images only: v0.4.0 mule 1200 AFSK AX.25, v0.4.0 modes 1
   and 3 C4FSK+IL2P+CRC, v0.4.0 modes 5, 8, 9, 10 or 11 PSK+IL2P+CRC, or
-  the experimental v0.6.0 OFDM image (first-contact format 192; bounded
-  adaptive format selection over 192-198 from training SNR and
-  reports/preludes; host contract `Adaptive` with real path LinkState and
-  max datagram 31; carrier offsets through about +/-125 Hz). No multi-mode image,
+  the experimental v0.6.0 256GP OFDM image (first-contact format 192;
+  bounded adaptive format selection over 192-198 with Z=16 caps from
+  training SNR and reports/preludes; host contract `Adaptive` with real
+  path LinkState and max datagram 31; carrier offsets through about
+  +/-125 Hz), or the offline-prepared v0.7.0 512GP OFDM image (same mode
+  layer with single-block Z=16/Z=32 caps and max datagram 80, pending
+  hardware validation). No multi-mode image,
   CSMA/persistence, digipeating or connected-mode AX.25 (host side) and
   no KISS host API.
 - TX timing key-up/tail/preamble is set through the host protocol; RV2 is

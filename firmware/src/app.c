@@ -26,6 +26,13 @@
 #define APP_MODEM_NAME "N9600A native modem"
 #define APP_MAX_DATAGRAM 512u
 #define DEFAULT_TXTAIL_MS 20u
+#ifndef APP_HW_MCU
+#if defined(APP_CHIP_512) && APP_CHIP_512
+#define APP_HW_MCU "dsPIC33EP512GP502"
+#else
+#define APP_HW_MCU "dsPIC33EP256GP502"
+#endif
+#endif
 
 #if APP_MODE == 6
 /* Plain-profile mule: 1200 baud Bell 202 AFSK AX.25. */
@@ -266,7 +273,11 @@
 #include "modem/ofdm.h"
 #include "modem/m0_ofdm.h"
 #include "modem/m0_adapt.h"
+#if M0_OFDM_ENABLE_Z32
+#define APP_VERSION "0.7.0"
+#else
 #define APP_VERSION "0.6.0"
+#endif
 #define APP_MODE_NAME "OFDM-FM adaptive 192-198 (56 BPSK/QPSK)"
 #define APP_MODULATION "OFDM-FM 56 BPSK/QPSK"
 #define APP_FRAMING "M0LTE.OfdmFm formats 192-198"
@@ -298,7 +309,7 @@
 
 #if APP_MODE == 192
 #undef APP_MAX_DATAGRAM
-#define APP_MAX_DATAGRAM 31u
+#define APP_MAX_DATAGRAM M0_OFDM_MAX_DATAGRAM
 #endif
 #ifndef APP_NINO_MODE_NUMBER
 #define APP_NINO_MODE_NUMBER APP_FORMAT_ID
@@ -413,7 +424,15 @@ typedef union {
     } tx;
     m0_rx_t rx;
 } ofdm_work_t;
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+/* Allocation-only attribute: the upper 32 KB data window is mapped to the
+ * 512GP's upper RAM at fixed page 1 (see board_init_clock), so access stays
+ * ordinary direct 16-bit addressing while the linker may place the 21956-byte
+ * union across the 32 KB data boundary. */
+static ofdm_work_t g_ofdm_work __attribute__((eds));
+#else
 static ofdm_work_t g_ofdm_work;
+#endif
 static volatile uint16_t g_ofdm_tx_total_symbols;
 static volatile uint16_t g_ofdm_tx_cur_symbol;
 static uint16_t g_ofdm_tx_next_symbol;
@@ -1707,7 +1726,7 @@ static uint8_t meta_append_key(uint8_t *b, uint16_t *p, uint16_t cap,
     case META_HW_BOARD:
         return meta_append_str(b, p, cap, key, "N9600A4r2");
     case META_HW_MCU:
-        return meta_append_str(b, p, cap, key, "dsPIC33EP256GP502");
+        return meta_append_str(b, p, cap, key, APP_HW_MCU);
     case META_HW_FCY_HZ:
         return meta_append_num(b, p, cap, key, META_TYPE_U32, BOARD_FCY_HZ, 4u);
     case META_MODE_NAME:

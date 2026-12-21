@@ -1,16 +1,26 @@
 /*
- * NinoTNC N9600A4r2 board support for the dsPIC33EP256GP502.
+ * NinoTNC N9600A4r2 board support for the dsPIC33EP256GP502 and
+ * pin-compatible dsPIC33EP512GP502.
  */
 #include "board.h"
 
-/* Resident NinoTNC bootloader entry (PC 0x29400). The final image places
- * the stock 256GP bootloader there; the linker binds this symbol with
- * --defsym=_stock_bootloader=0x29400. -mlarge-code is required for the
- * 24-bit CALL from the application region to reach it. */
+/* Resident NinoTNC bootloader entry. The linker binds this symbol with
+ * --defsym=_stock_bootloader=0x29400 for 256GP or 0x54400 for 512GP, where
+ * the final image places the stock bootloader. -mlarge-code is required for
+ * the 24-bit CALL from the application region to reach it. */
 extern void stock_bootloader(void);
 
 void board_init_clock(void)
 {
+#if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
+    /* The 512GP Z=32 OFDM build compiles with -mconst-in-data, so the
+     * upper 32 KB read/write data windows are free. Map both to the upper
+     * RAM page (page 1) once, before any access to the work union that the
+     * linker may place above 0x8000. Code uses ordinary direct 16-bit data
+     * addressing throughout; no EDS pointer qualifiers are used. */
+    DSRPAG = 1;
+    DSWPAG = 1;
+#endif
     /* Same clock recipe as stock firmware v3.44: 7.3728 MHz XT crystal,
      * PLLFBD = 70, CLKDIV = 0 -> Fosc = 132.72 MHz, Fcy = 66.36 MHz. */
     INTCON1 = 0x0000;
@@ -145,7 +155,7 @@ void board_enter_stock_bootloader(void)
     /* From this point the resident bootloader owns the UART and the chip.
      * Silence the application's peripherals, drop PTT, and jump to the
      * stock bootloader entry exactly as the stock application does
-     * (W0 = 0x2000, call 0x029400). */
+     * (W0 = 0x2000, call to the bound _stock_bootloader symbol). */
     INTCON2bits.GIE = 0;
     T3CON = 0x0000;
     IEC0bits.T3IE = 0;

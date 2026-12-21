@@ -10,6 +10,10 @@ stock v3.44 firmware's peripheral setup and PPS writes.
 
 - **U3**: Microchip dsPIC33EP256GP502, 28-pin SPDIP, 7.3728 MHz crystal
   (Y1, 18 pF load capacitors), 66.36 MIPS at PLLFBD = 70 / CLKDIV = 0.
+  The pin-compatible dsPIC33EP512GP502 (same socket and analog chain,
+  48 KB RAM, 512 KB flash) is also supported by the `CHIP=512` build
+  target; its stock bootloader is v4.44 at PC `0x054400` and hardware
+  validation is deferred until a 512GP board is available.
 - **U4**: MCP2221A USB-to-UART bridge. USB-B connector J3. The UART side
   runs at 57600 8N1 and is wired to U3 UART1. The MCP2221A's I2C/GPIO pins
   are unconnected.
@@ -132,8 +136,12 @@ The single-mode image families exercise the same board hardware:
 - v0.4.0 AFSK modes 7, 12 and 14: 1200 baud Bell 202 IL2P+CRC (mode 7)
   and 300 baud 1600/1800 Hz AFSK AX.25/IL2P+CRC (modes 12/14) with
   linear-phase band-limited transmit shaping and gain-invariant receive.
-- v0.6.0 OFDM-FM: first-contact format 192 and bounded adaptive format
-  selection over formats 192-198 on the same PWM TX and ADC RX path.
+- v0.6.0 OFDM-FM (256GP): first-contact format 192 and bounded adaptive
+  format selection over formats 192-198 on the same PWM TX and ADC RX
+  path.
+- v0.7.0 OFDM-FM (512GP, offline): the same analog path with single-block
+  Z=16/Z=32 formats 192-198 and larger single-block capacity; built and
+  host-tested, not yet run on hardware.
 
 The host interface is the native binary protocol, not KISS;
 see `docs/design.md`, the MHI wire protocol in `packet-net/modem-host`

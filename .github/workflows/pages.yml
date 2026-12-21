@@ -43,6 +43,7 @@ jobs:
           cp prebuilt/N9600A-mode12-v0.4.0.hex _site/firmware/
           cp prebuilt/N9600A-mode14-v0.4.0.hex _site/firmware/
           cp prebuilt/N9600A-ofdm-v0.6.0.hex _site/firmware/
+          cp prebuilt/N9600A-512-ofdm-v0.7.0.hex _site/firmware/
           test -f _site/stock/N9600A-v3-44.hex
           test -f _site/firmware/N9600A-mode0-v0.4.0.hex
           test -f _site/firmware/N9600A-mode1-v0.4.0.hex
@@ -58,6 +59,7 @@ jobs:
           test -f _site/firmware/N9600A-mode12-v0.4.0.hex
           test -f _site/firmware/N9600A-mode14-v0.4.0.hex
           test -f _site/firmware/N9600A-ofdm-v0.6.0.hex
+          test -f _site/firmware/N9600A-512-ofdm-v0.7.0.hex
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

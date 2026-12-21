@@ -3,8 +3,11 @@
 Status: research plan, companion to ADR 0006. The host-side codec and
 experimental single-mode firmware image `N9600A-ofdm-v0.6.0.hex`
 implement the bounded Z=16 subset of M0LTE.OfdmFm standard formats
-192-198 (56 carriers, `UpTo1500Hz` opening; formats 192-197 BPSK, 198
-QPSK; per-format symbol caps up to 32/28/24/24/20/16/16). First-contact
+192-198 on 256GP (56 carriers, `UpTo1500Hz` opening; formats 192-197
+BPSK, 198 QPSK; per-format symbol caps up to 32/28/24/24/20/16/16). The
+offline-prepared 512GP image `N9600A-512-ofdm-v0.7.0.hex` adds
+single-block Z=16/Z=32 lifting with caps 68/60/52/44/40/36/32 and up to
+80 datagram bytes; it has not yet been run on hardware. First-contact
 TX uses format 192; the mode layer measures training SNR, recommends
 formats, exchanges report/prelude recommendations, runs bounded query
 retry/backoff, negotiates random station numbers/ids with identification
@@ -19,8 +22,9 @@ captures, bidirectional USB loopback, adaptive selection, host adaptive
 contract, carrier offsets through about +/-125 Hz,
 identification/Clash, announcement and RV2 metadata checks pass.
 Calibrated spectral/level measurements, per-carrier path reports,
-MHI v2 path-report/burst-not-decoded events, multi-block/longer bursts
-and two-way over-air operation remain pending.
+MHI v2 path-report/burst-not-decoded events, multi-block bursts (beyond
+the 512GP single-block Z=32 caps), 512GP hardware validation and two-way
+over-air operation remain pending.
 No OFDM code is part of the delivered v0.4.0 mule, C4FSK or PSK mode
 images. This is a single-mode spike, separate from the mule and the
 NinoTNC C4FSK/PSK modes.
@@ -331,7 +335,10 @@ baseline.
   format symbol step needs Z=32 lifting: the check-message array doubles
   from 7728 to 15456 bytes before larger LLR and permutation buffers and
   cannot fit the 32 KB RAM and 3538-byte stack headroom, so multi-block
-  and longer bursts stay out of scope.
+  and longer bursts stay out of scope on 256GP. The 512GP Z=32 build
+  now implements the next single-block step with the same Z=16/Z=32
+  codec, caps 68/60/52/44/40/36/32 and 80-byte maximum datagram; see
+  `docs/design.md` and `docs/validation.md`.
 - **Adaptive format selection and negotiation (mode-layer):** the
   receiver estimates linear SNR from the six training symbols and
   recommends formats 192-198 with fixed thresholds, two-burst step-up
@@ -553,13 +560,18 @@ The bounded 192-198 codec, report/prelude/identification layer and
 reference cross-decode are in place. The next gates are station state and
 real adaptation:
 
-1. **Burst sizes and blocks (bounded done):** variable single-block sizes
-   are implemented for formats 192-198 with runtime shortening/permutation
-   and host tests. Multi-block/multi-lifting bursts still need more LDPC
-   decoder RAM than the 32 KB part has: the next symbol step requires
-   Z=32 lifting, doubling the check-message array from 7728 to 15456
-   bytes plus larger LLR and permutation buffers against 3538 bytes of
-   stack headroom and 76% static data use.
+1. **Burst sizes and blocks (bounded done; 512GP Z=32 prepared):**
+   variable single-block sizes are implemented for formats 192-198 with
+   runtime shortening/permutation and host tests. The 256GP remains
+   limited to Z=16 (32/28/24/24/20/16/16 symbols, 31-byte maximum
+   datagram). The offline-prepared 512GP build uses the 48 KB RAM with
+   `-mconst-in-data` and a fixed upper data window to fit the Z=32
+   check-message/LLR/permutation buffers and reaches the single-block
+   Z=32 caps (68/60/52/44/40/36/32 symbols, 91 payload bytes, 80-byte
+   maximum datagram); hardware validation and the worst-case 30-iteration
+   LDPC CPU time (measured at about 888 ms, beyond the 85 ms ring) remain
+   open. Multi-block bursts beyond that single-block limit still need
+   more RAM.
 2. **Format table (bounded done, adaptive selection done):** formats
    192-198 (BPSK and QPSK, per-format Z=16 caps) are selected by the
    header format field; the firmware estimates training SNR, recommends

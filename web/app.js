@@ -86,6 +86,11 @@ const IMAGES = {
     name: "NinoTNC OFDM-FM format 192, MHI v0.6.0",
     note: "M0LTE.OfdmFm-compatible fixed format 192 host TX, bounded 192-198 codec with report/prelude/identification support; experimental.",
   },
+  ofdm512: {
+    url: "firmware/N9600A-512-ofdm-v0.7.0.hex",
+    name: "NinoTNC 512GP OFDM-FM, MHI v0.7.0",
+    note: "512GP board only. Single-block Z=16/Z=32 192-198 codec, max datagram 80; offline-prepared, not hardware-validated.",
+  },
 };
 
 const $ = (id) => document.getElementById(id);

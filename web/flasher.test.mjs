@@ -10,6 +10,7 @@ import {
 } from "./flasher.js";
 
 const FINGERPRINT = ":102800002f08b000889fbe008a9fbe008c9fbe002c";
+const FINGERPRINT_512 = ":108800002f08b000889fbe008a9fbe008c9fbe00cc";
 
 class FakeChannel {
   constructor(responses) {
@@ -29,12 +30,15 @@ class FakeChannel {
   async drain() { return 0; }
 }
 
-test("validates Intel HEX and classifies the 256GP fingerprint", () => {
+test("validates Intel HEX and classifies the 256GP and 512GP fingerprints", () => {
   const parsed = parseHexText(`${FINGERPRINT}\n:00000001ff\n`);
   assert.equal(parsed.target, EP256);
   assert.equal(parsed.lines.length, 2);
+  const parsed512 = parseHexText(`${FINGERPRINT_512}\n:00000001ff\n`);
+  assert.equal(parsed512.target, EP512);
   assert.throws(() => parseHexText(`${FINGERPRINT}\n`), /EOF/);
   assert.throws(() => parseHexText(":102800002f08b000889fbe008a9fbe008c9fbe002d\n:00000001ff\n"), /checksum/);
+  assert.throws(() => parseHexText(":108800002f08b000889fbe008a9fbe008c9fbe00cd\n:00000001ff\n"), /checksum/);
 });
 
 test("bootloader letter case selects the chip", () => {

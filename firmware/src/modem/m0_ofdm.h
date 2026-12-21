@@ -5,16 +5,19 @@
  * 1500 Hz top, 56 carriers, UpTo1500Hz opening (6 training plus 3 header
  * symbols, QPSK), 528-sample symbols at 12 kHz (equivalent to 2112 at
  * 48 kHz). Formats 192..197 use BPSK payload, format 198 uses QPSK.
- * Payload bursts are 4 to the format's Z=16 maximum symbols in steps of
- * four (format 192 up to 32 symbols; shorter caps for higher code rates),
- * at most 44 payload bytes and 384 info bits. Header CRC-16 0x1021 and
- * LDPC header code; payload scrambler seed, CRC-32 0x04C11DB7, M0LTE
- * link QC-LDPC block (Z=16), Fisher-Yates interleaver.
+ * The default build keeps the bounded Z=16 single-block subset: 4 to each
+ * format's maximum payload symbols (32 for format 192, shorter caps for
+ * higher code rates), at most 44 payload bytes and 384 info bits.
+ * M0_OFDM_ENABLE_Z32=1 enables the 512GP single-block superset: symbols up
+ * to 68/60/52/44/40/36/32, using Z=16 for up to 384 info bits and Z=32 up
+ * to 768 info bits (91 payload bytes). Header CRC-16 0x1021 and LDPC
+ * header code; payload scrambler seed, CRC-32 0x04C11DB7, M0LTE link
+ * QC-LDPC block, Fisher-Yates interleaver.
  *
  * Payload shortening, info positions, row count and the interleaver/code
  * permutation are generated at run time from the reference InfoBits table
- * and the shared Z=16 LDPC base tables, so the bounded multi-format codec
- * adds no large per-format tables. Reports (kind 1), data preludes with
+ * and the shared LDPC base tables, so the bounded multi-format codec adds
+ * no large per-format tables. Reports (kind 1), data preludes with
  * recommendation/capability flags and the report/query flags are supported.
  *
  * Transmit state is a codeword plus packed header bits and the generated
@@ -27,22 +30,43 @@
 
 #include "modem/ofdm.h"
 
+#ifndef M0_OFDM_ENABLE_Z32
+#define M0_OFDM_ENABLE_Z32 0
+#endif
+
 #define M0_OFDM_FORMAT 192u
 #define M0_OFDM_MIN_PAYLOAD_SYMBOLS 4u
+#if M0_OFDM_ENABLE_Z32
+#define M0_OFDM_MAX_PAYLOAD_SYMBOLS 68u
+#define M0_OFDM_PAYLOAD_BYTES 91u
+#define M0_OFDM_MAX_DATAGRAM 80u
+#define M0_OFDM_MAX_INFO_BITS 768u
+#define M0_OFDM_MAX_CODED_BITS 3808u
+#define M0_OFDM_TOTAL_SYMBOLS 79u
+#define M0_OFDM_MAX_TOTAL_SYMBOLS 79u
+#define M0_OFDM_CW_BITS 3904u
+#define M0_OFDM_PAYLOAD_Z 32u
+#define M0_OFDM_PAYLOAD_EDGES 506u
+#define M0_OFDM_RX_RING_SAMPLES 864u
+#else
 #define M0_OFDM_MAX_PAYLOAD_SYMBOLS 32u
 #define M0_OFDM_PAYLOAD_BYTES 44u
-#define M0_OFDM_MAX_DATAGRAM 29u
+#define M0_OFDM_MAX_DATAGRAM 31u
 #define M0_OFDM_MAX_INFO_BITS 384u
 #define M0_OFDM_MAX_CODED_BITS 1792u
+#define M0_OFDM_TOTAL_SYMBOLS 43u
+#define M0_OFDM_MAX_TOTAL_SYMBOLS 43u
+#define M0_OFDM_CW_BITS 1856u
+#define M0_OFDM_PAYLOAD_Z 16u
+#define M0_OFDM_PAYLOAD_EDGES 483u
+#define M0_OFDM_RX_RING_SAMPLES (M0_OFDM_SYMBOL_SAMPLES + 2u)
+#endif
 #define M0_OFDM_LEAD_SYMBOLS 2u
 #define M0_OFDM_TRAINING_SYMBOLS 6u
 #define M0_OFDM_HEADER_SYMBOLS 3u
-#define M0_OFDM_TOTAL_SYMBOLS 43u
-#define M0_OFDM_MAX_TOTAL_SYMBOLS 43u
 #define M0_OFDM_SYMBOL_SAMPLES 528u
 #define M0_OFDM_MAX_BURST_SAMPLES (M0_OFDM_MAX_TOTAL_SYMBOLS * M0_OFDM_SYMBOL_SAMPLES)
 #define M0_OFDM_BURST_SAMPLES M0_OFDM_MAX_BURST_SAMPLES
-#define M0_OFDM_CW_BITS 1856u
 #define M0_OFDM_HEADER_PACKED_BYTES 42u
 #define M0_OFDM_PAYLOAD_KB 24u
 
@@ -215,11 +239,8 @@ int m0_ofdm_encode_announcement(uint8_t format, uint8_t sender,
                                 uint32_t *out_samples_count);
 
 
-/* Streaming receiver for formats 192..198 data bursts within the bounded
- * Z=16 symbol limits, plus report headers. */
-#define M0_OFDM_RX_RING_SAMPLES (M0_OFDM_SYMBOL_SAMPLES + 2u)
-#define M0_OFDM_PAYLOAD_Z 16u
-#define M0_OFDM_PAYLOAD_EDGES 483u
+/* Streaming receiver for formats 192..198 data bursts within the build's
+ * single-block symbol limits, plus report headers. */
 
 typedef void (*m0_rx_frame_cb_t)(void *user, uint32_t from_key,
                                  uint32_t for_key, uint8_t has_for,

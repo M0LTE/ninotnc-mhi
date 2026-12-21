@@ -71,3 +71,15 @@ transport is young and there is no programmer:
   handshake via stock `flashtnc.py` or `ninotnc_flash.py --legacy`, which
   is acceptable because that is the bootloader-era transport, not part of
   the new host API.
+
+## Target update (2026-12-21)
+
+The same contract is implemented for the pin-compatible 512GP
+(dsPIC33EP512GP502): the unmodified stock v4.44 bootloader and config
+region live at PC `0x054400..0x0557fb` (hex `0xa8800..0xaaff7`), the
+linker binds `_stock_bootloader=0x54400`, images carry the 512GP
+flashtnc signature line and bootloader `V` answers `D`. The build
+selects the target with `CHIP=512`; both exact legacy bytes and native
+`ENTER_BOOTLOADER` remain unchanged. The 512GP image is prepared and
+host-tested only; hardware entry, flash and restore checks wait for a
+512GP board.

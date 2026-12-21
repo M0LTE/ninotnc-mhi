@@ -3,21 +3,30 @@
 The goal is not to replace the NinoTNC bootloader but to be a well-behaved
 application under it: the stock `flashtnc.py` update flow must be able to
 flash this firmware, and this firmware must be able to hand the chip back
-to the stock bootloader for the next flash.
+to the stock bootloader for the next flash. The same contract is kept for
+both pin-compatible target families:
+
+- 256GP: dsPIC33EP256GP502, stock NinoTNC v3.44 bootloader at PC
+  `0x029400..0x02affb` (hex `0x52800..0x55ff7`), `V` answers `d`.
+- 512GP: dsPIC33EP512GP502, stock NinoTNC v4.44 bootloader at PC
+  `0x054400..0x0557fb` (hex `0xa8800..0xaaff7`), `V` answers `D`.
+  This target is prepared offline; hardware validation awaits a 512GP
+  board.
 
 ## What stays stock
 
-`bootloader/bootloader_256gp_v3.44.bin` is the unmodified resident
-bootloader and configuration region from NinoTNC v3.44 (see
-`bootloader/README.md`). The build overlays it at program addresses
-`0x029400..0x02affb` (hex byte addresses `0x52800..0x55ff7`). Nothing in
-that region is patched or rebuilt.
+`bootloader/bootloader_256gp_v3.44.bin` and
+`bootloader/bootloader_512gp_v4.44.bin` are the unmodified resident
+bootloader and configuration regions from NinoTNC v3.44 and v4.44
+respectively (see `bootloader/README.md`). Each build overlays its
+target's blob at the program addresses above. Nothing in either region
+is patched or rebuilt.
 
-The image is a complete replacement: `flashtnc.py` receives the
+Each image is a complete replacement: `flashtnc.py` receives the
 application records, then the bootloader records, then the six config
 words, then `:00000001ff`. After the first successful flash the resident
-bootloader on the chip is again the stock v3.44 loader (`V` answers `d`,
-which identifies the dsPIC33EP256GP family).
+bootloader on the chip is again the stock loader for that family (`V`
+answers `d` on 256GP, `D` on 512GP).
 
 ## Flash layout
 
@@ -43,6 +52,25 @@ reduces the program region length from `0x2adec` to `0x29200` (from
 the bootloader; the link fails instead. `tools/build_image.py` also
 refuses an application hex with any byte at or above hex address `0x52800`.
 
+The 512GP linker script `firmware/linker/p33EP512GP502_app.gld` reduces
+the program region length from `0x555EC` to `0x54200` (from `0x200` up
+to `0x54400`) and keeps the 512GP config words at `0x0557f0..0x0557fb`.
+`tools/build_image.py -t 512gp` refuses application bytes at or above
+hex address `0xa8800` and overlays `bootloader_512gp_v4.44.bin` over
+PC `0x054400..0x0557fb`.
+
+| 512GP PC address | HEX byte address | Contents in this image |
+|---|---|---|
+| `0x000000..0x0001ff` | `0x00000..0x003ff` | reset and interrupt vector table |
+| `0x000200..0x0543ff` | `0x00400..0xa87ff` | application region (capped by `p33EP512GP502_app.gld`) |
+| `0x054400..0x0557eb` | `0xa8800..0xaafd7` | stock v4.44 bootloader |
+| `0x0557ec..0x0557ef` | `0xaafd8..0xaafdf` | erased gap (`0xff`) |
+| `0x0557f0..0x0557fb` | `0xaafe0..0xaaff7` | stock 512GP config words |
+
+The 512GP application image is built with `make CHIP=512 ...` and uses
+`-Wl,--defsym=_stock_bootloader=0x54400`; the 256GP default remains
+`CHIP=256` with `0x29400`.
+
 ## How the host finds the right chip
 
 `flashtnc.py` (and `packet.net`'s native flasher) scans the hex file for
@@ -54,15 +82,22 @@ the first 16 bytes of the bootloader at extended address `0x0005`, offset
 :102800002f08b000889fbe008a9fbe008c9fbe002c
 ```
 
-`build_image.py` emits canonical Intel HEX with 16-byte records aligned to
-16-byte boundaries, lowercase hex digits and lowercase checksums, so this
-exact line appears naturally. It is asserted during the build and checked
-by `tools/verify_image.py` and `tests/test_image.py`. An uppercase hex
-writer would break the stock `flashtnc.py` target check even though the
-binary content was identical.
+The 512GP equivalent is at extended address `0x000a`, offset `0x8800`:
 
-The build also checks the bootloader blob's SHA-256 and its six config
-words, so an accidentally swapped 512GP blob cannot slip into an image.
+```
+:108800002f08b000889fbe008a9fbe008c9fbe00cc
+```
+
+`build_image.py` emits canonical Intel HEX with 16-byte records aligned to
+16-byte boundaries, lowercase hex digits and lowercase checksums, so these
+exact lines appear naturally. The selected target's line is asserted
+during the build and checked by `tools/verify_image.py` and
+`tests/test_image.py`. An uppercase hex writer would break the stock
+`flashtnc.py` target check even though the binary content was identical.
+
+The build also checks the target bootloader blob's SHA-256 and its six
+config words, so an accidentally swapped 256GP/512GP blob cannot slip
+into an image.
 
 ## Web flasher
 
@@ -116,13 +151,14 @@ of the host API, and keeps `tools/ninotnc_flash.py --legacy` and stock
 
 1. clears GIE and disables Timer3, ADC and UART interrupts,
 2. drops PTT and the LEDs, returns OC1 to mid-scale, clears the watchdog,
-3. loads `w0 = 0x2000` and executes `call 0x029400`, the same entry point
-   and argument the stock application uses (the bootloader ignores the
+3. loads `w0 = 0x2000` and calls the bound `_stock_bootloader` symbol
+   (`0x029400` on 256GP, `0x054400` on 512GP), the same entry point and
+   argument the stock application uses (the bootloader ignores the
    argument and initialises its own RAM, ports, PPS and 57600 baud UART).
 
 The symbol is bound by the linker with `--defsym=_stock_bootloader=0x29400`
-and the application is compiled with `-mlarge-code` so the 24-bit `CALL`
-can reach PC `0x029400` from the application region.
+or `0x54400`, and the application is compiled with `-mlarge-code` so the
+24-bit `CALL` can reach the bootloader from the application region.
 
 After that handoff the stock bootloader answers `K` on the UART, accepts
 `V` (returns `d`), accepts Intel HEX lines and uses the usual `R` soft
@@ -146,7 +182,8 @@ At 57600 8N1, no flow control:
 bytes.
 4. Send `C0 0D 37 C0`; wait for `K` (up to 15 s).
 5. Send `V`; one letter comes back (lowercase = dsPIC33EP256GP, uppercase
-   = dsPIC33EP512GP). A hex target mismatch aborts.
+   = dsPIC33EP512GP; `d` for v3.44, `D` for v4.44). A hex target mismatch
+   aborts.
 6. Send the hex file line by line; the first line is trickled at 100 ms
    per character so the first page erase can complete. `K` means line
    accepted, `Z` means EOF reached and the bootloader is rebooting.

@@ -24,7 +24,11 @@ static int checks = 0;
     } \
 } while (0)
 
+#if M0_OFDM_ENABLE_Z32
+#define CAPTURE_MAX 60000u
+#else
 #define CAPTURE_MAX 40000u
+#endif
 static int16_t burst[M0_OFDM_BURST_SAMPLES];
 static int16_t capture[CAPTURE_MAX];
 
@@ -37,7 +41,7 @@ typedef struct {
     uint8_t addressing;
     uint8_t destination;
     uint16_t len;
-    uint8_t data[64];
+    uint8_t data[128];
     int report_count;
     uint8_t report_sender;
     uint8_t report_destination;
@@ -289,20 +293,21 @@ static void test_reference_waveform_fixture(void)
     FILE *f = fopen("tests/fixtures/m0_ref_hello_12k.raw", "rb");
     size_t got;
     rx_capture_t cap;
-    int16_t fixture[M0_OFDM_BURST_SAMPLES];
+    const uint32_t samples = 43u * M0_OFDM_SYMBOL_SAMPLES;
+    int16_t fixture[43u * M0_OFDM_SYMBOL_SAMPLES];
 
     CHECK(f != NULL, "could not open reference fixture");
     if (f == NULL) {
         return;
     }
-    got = fread(fixture, sizeof(int16_t), M0_OFDM_BURST_SAMPLES, f);
+    got = fread(fixture, sizeof(int16_t), samples, f);
     fclose(f);
-    CHECK(got == M0_OFDM_BURST_SAMPLES, "fixture read %lu samples",
+    CHECK(got == samples, "fixture read %lu samples",
           (unsigned long)got);
-    if (got != M0_OFDM_BURST_SAMPLES) {
+    if (got != samples) {
         return;
     }
-    decode_samples(fixture, M0_OFDM_BURST_SAMPLES, &cap);
+    decode_samples(fixture, samples, &cap);
     CHECK(cap.count == 1, "reference fixture frame count %d", cap.count);
     CHECK(cap.from_key == 0x3ccb0a96ul, "fixture from key %08lx",
           (unsigned long)cap.from_key);
@@ -321,20 +326,21 @@ static void test_hardware_capture_fixture(void)
     FILE *f = fopen("tests/fixtures/m0_bench_capture_12k.raw", "rb");
     size_t got;
     rx_capture_t cap;
-    int16_t fixture[M0_OFDM_BURST_SAMPLES];
+    const uint32_t samples = 43u * M0_OFDM_SYMBOL_SAMPLES;
+    int16_t fixture[43u * M0_OFDM_SYMBOL_SAMPLES];
 
     CHECK(f != NULL, "could not open bench capture fixture");
     if (f == NULL) {
         return;
     }
-    got = fread(fixture, sizeof(int16_t), M0_OFDM_BURST_SAMPLES, f);
+    got = fread(fixture, sizeof(int16_t), samples, f);
     fclose(f);
-    CHECK(got == M0_OFDM_BURST_SAMPLES, "bench fixture read %lu samples",
+    CHECK(got == samples, "bench fixture read %lu samples",
           (unsigned long)got);
-    if (got != M0_OFDM_BURST_SAMPLES) {
+    if (got != samples) {
         return;
     }
-    decode_samples(fixture, M0_OFDM_BURST_SAMPLES, &cap);
+    decode_samples(fixture, samples, &cap);
     CHECK(cap.count == 1, "bench capture frame count %d", cap.count);
     CHECK(cap.from_key == 0x3ccb0a96ul, "bench capture from key %08lx",
           (unsigned long)cap.from_key);
@@ -474,7 +480,7 @@ static void test_reference_cfo_other_formats(void)
             "tests/fixtures/m0_ref_hello_cfo100_12k.raw",
             "tests/fixtures/m0_ref_hello_cfo_m100_12k.raw"
         };
-        uint32_t samples = M0_OFDM_BURST_SAMPLES;
+        uint32_t samples = 43u * M0_OFDM_SYMBOL_SAMPLES;
         for (i = 0; i < 2; i++) {
             f = fopen(paths[i], "rb");
             CHECK(f != NULL, "open %s", paths[i]);
@@ -567,7 +573,7 @@ static void test_variable_sizes(void)
 static void test_limits(void)
 {
     m0_tx_t tx;
-    uint8_t big[30];
+    uint8_t big[96];
     uint32_t n = 0ul;
     uint32_t key = 0x12345678ul;
     uint16_t i;
@@ -576,6 +582,28 @@ static void test_limits(void)
     for (i = 0u; i < sizeof(big); i++) {
         big[i] = (uint8_t)i;
     }
+#if M0_OFDM_ENABLE_Z32
+    /* Format 192 at 68 symbols carries 91 payload bytes: the largest
+     * to-everyone For room is 74, without For 80, to-one 78. */
+    CHECK(m0_link_datagram_room(192u, 0u, 1u) == 74u,
+          "Z32 For room");
+    CHECK(m0_link_datagram_room(192u, 0u, 0u) == 80u,
+          "Z32 everyone room");
+    CHECK(m0_link_datagram_room(192u, 1u, 0u) == 78u,
+          "Z32 to-one room");
+    CHECK(m0_tx_prepare(&tx, 1u, 0u, 0u, key, key, 0x10u, big, 74u) == 0,
+          "Z32 74-byte For burst should fit");
+    CHECK(m0_tx_prepare(&tx, 1u, 0u, 0u, key, key, 0x10u, big, 75u) != 0,
+          "Z32 75-byte For burst should not fit");
+    CHECK(m0_tx_prepare(&tx, 1u, 0u, 0u, key, 0ul, 0x10u, big, 80u) == 0,
+          "Z32 80-byte everyone burst should fit");
+    CHECK(m0_tx_prepare(&tx, 1u, 0u, 0u, key, 0ul, 0x10u, big, 81u) != 0,
+          "Z32 81-byte everyone burst should not fit");
+    CHECK(m0_tx_prepare(&tx, 1u, 7u, 0u, key, 0ul, 0x10u, big, 78u) == 0,
+          "Z32 78-byte to-one burst should fit");
+    CHECK(m0_tx_prepare(&tx, 1u, 7u, 0u, key, 0ul, 0x10u, big, 79u) != 0,
+          "Z32 79-byte to-one burst should not fit");
+#else
     /* To everyone with a For item: 40 - 15 - 2 = 23 bytes. */
     CHECK(m0_tx_prepare(&tx, 1u, 0u, 0u, key, key, 0x10u, big, 23u) == 0,
           "23-byte For burst should fit");
@@ -591,6 +619,7 @@ static void test_limits(void)
           "27-byte to-one burst should fit");
     CHECK(m0_tx_prepare(&tx, 1u, 7u, 0u, key, 0ul, 0x10u, big, 28u) != 0,
           "28-byte to-one burst should not fit");
+#endif
     CHECK(m0_tx_prepare(&tx, 1u, 0u, 0u, key, key, 0x10u, big, 0u) != 0,
           "zero-length datagram should fail");
     CHECK(m0_ofdm_encode_burst(1u, 0u, 0u, key, key, 0u, big, 4u,
@@ -620,6 +649,42 @@ static void test_reference_multiformat_fixtures(void)
     CHECK(m0_format_supported(192u) && m0_format_supported(198u) &&
           !m0_format_supported(191u) && !m0_format_supported(199u),
           "format support table");
+#if M0_OFDM_ENABLE_Z32
+    CHECK(m0_format_max_symbols(192u) == 68u &&
+          m0_format_max_symbols(193u) == 60u &&
+          m0_format_max_symbols(194u) == 52u &&
+          m0_format_max_symbols(195u) == 44u &&
+          m0_format_max_symbols(196u) == 40u &&
+          m0_format_max_symbols(197u) == 36u &&
+          m0_format_max_symbols(198u) == 32u, "Z32 format symbol maxima");
+    CHECK(m0_format_constellation_bits(197u) == 1u &&
+          m0_format_constellation_bits(198u) == 2u, "format constellations");
+    CHECK(m0_format_info_bits(193u, 12u) == 152u &&
+          m0_format_info_bits(198u, 16u) == 376u &&
+          m0_format_info_bits(193u, 60u) == 760u &&
+          m0_format_info_bits(192u, 68u) == 760u &&
+          m0_format_info_bits(198u, 32u) == 752u &&
+          m0_format_info_bits(193u, 64u) == 0u, "Z32 format info bits");
+    CHECK(m0_format_capacity(192u) == 91u &&
+          m0_format_capacity(194u) == 89u &&
+          m0_format_capacity(195u) == 85u &&
+          m0_format_capacity(197u) == 89u &&
+          m0_format_capacity(198u) == 90u &&
+          m0_format_capacity(199u) == 0u, "Z32 format capacities");
+    CHECK(m0_link_datagram_room(192u, 1u, 0u) == 78u &&
+          m0_link_datagram_room(194u, 1u, 0u) == 76u &&
+          m0_link_datagram_room(195u, 1u, 0u) == 72u &&
+          m0_link_datagram_room(197u, 1u, 0u) == 76u &&
+          m0_link_datagram_room(198u, 1u, 0u) == 77u &&
+          m0_link_datagram_room(192u, 0u, 1u) == 74u &&
+          m0_link_datagram_room(192u, 0u, 0u) == 80u,
+          "Z32 datagram rooms");
+    CHECK(m0_link_burst_room(192u, 1u, 0u) == 80u &&
+          m0_link_burst_room(195u, 1u, 0u) == 74u &&
+          m0_link_burst_room(192u, 0u, 1u) == 76u &&
+          m0_link_burst_room(192u, 0u, 0u) == 82u,
+          "Z32 burst rooms");
+#else
     CHECK(m0_format_max_symbols(192u) == 32u &&
           m0_format_max_symbols(195u) == 24u &&
           m0_format_max_symbols(198u) == 16u, "format symbol maxima");
@@ -647,6 +712,7 @@ static void test_reference_multiformat_fixtures(void)
           m0_link_burst_room(192u, 0u, 1u) == 25u &&
           m0_link_burst_room(192u, 0u, 0u) == 31u,
           "burst rooms");
+#endif
 
     for (i = 0; i < 2; i++) {
         FILE *f = fopen(cases[i].path, "rb");
@@ -902,9 +968,15 @@ static void test_report_and_prelude_roundtrip(void)
               "27-byte base prelude burst fits");
 
         /* Format 195 carries the largest bounded payload (24 symbols,
-         * 44 bytes) and therefore the largest to-one datagram, 31 bytes. */
+         * 44 bytes on Z16; 44 symbols, 85 bytes on Z32) and therefore
+         * the largest to-one datagram within the bounded Z16 subset. */
+#if M0_OFDM_ENABLE_Z32
+        CHECK(m0_link_datagram_room(195u, 1u, 0u) == 72u,
+              "format 195 room Z32");
+#else
         CHECK(m0_link_datagram_room(195u, 1u, 0u) == 31u,
               "format 195 room");
+#endif
         CHECK(m0_tx_prepare_ex(&tx, 195u, 1u, 9u, 0u, 0x12345678ul, 0ul,
                                0x44u, NULL, msg, 31u, 0u) == 0,
               "31-byte format 195 fits");
@@ -920,15 +992,161 @@ static void test_report_and_prelude_roundtrip(void)
               memcmp(cap.data, msg, 31u) == 0,
               "31-byte format 195 roundtrip count %d len %u",
               cap.count, (unsigned)cap.len);
+#if M0_OFDM_ENABLE_Z32
+        CHECK(m0_tx_prepare_ex(&tx, 195u, 1u, 9u, 0u, 0x12345678ul, 0ul,
+                               0x44u, NULL, msg, 32u, 0u) == 0,
+              "Z32 32-byte format 195 fits");
+        CHECK(tx.payload_symbols == 28u,
+              "Z32 32-byte payload symbols %u",
+              (unsigned)tx.payload_symbols);
+#else
         CHECK(m0_tx_prepare_ex(&tx, 195u, 1u, 9u, 0u, 0x12345678ul, 0ul,
                                0x44u, NULL, msg, 32u, 0u) != 0,
               "32-byte format 195 rejected");
+#endif
     }
 }
 
+#if M0_OFDM_ENABLE_Z32
+static void test_reference_z32_max_fixture(void)
+{
+    rx_capture_t cap;
+    size_t got;
+    uint16_t i;
+    uint8_t want[80];
+    FILE *f = fopen("tests/fixtures/m0_ref_fmt192_68_12k.raw", "rb");
+    int16_t fixture[79u * M0_OFDM_SYMBOL_SAMPLES];
+
+    CHECK(f != NULL, "open Z32 max reference fixture");
+    if (f == NULL) {
+        return;
+    }
+    got = fread(fixture, sizeof(int16_t), 79u * M0_OFDM_SYMBOL_SAMPLES, f);
+    fclose(f);
+    CHECK(got == 79u * M0_OFDM_SYMBOL_SAMPLES,
+          "Z32 max fixture samples %lu", (unsigned long)got);
+    if (got != 79u * M0_OFDM_SYMBOL_SAMPLES) {
+        return;
+    }
+    for (i = 0u; i < sizeof(want); i++) {
+        want[i] = (uint8_t)(i ^ 0x5Au);
+    }
+    decode_samples(fixture, (uint32_t)got, &cap);
+    CHECK(cap.count == 1 && cap.from_key == 0x3ccb0a96ul &&
+          cap.has_for == 0u && cap.protocol == 0x55u &&
+          cap.addressing == 1u && cap.destination == 0u &&
+          cap.len == 80u && memcmp(cap.data, want, 80u) == 0,
+          "Z32 max reference count %d len %u from %08lx proto %02x",
+          cap.count, (unsigned)cap.len, (unsigned long)cap.from_key,
+          (unsigned)cap.protocol);
+}
+
+static void test_z32_capacity_roundtrip(void)
+{
+    static const uint8_t formats[7] = { 192u, 193u, 194u, 195u, 196u, 197u, 198u };
+    uint32_t key = 0x5a17c0deul;
+    uint8_t msg[96];
+    uint32_t n = 0ul;
+    rx_capture_t cap;
+    uint16_t i;
+    int fi;
+
+    for (i = 0u; i < sizeof(msg); i++) {
+        msg[i] = (uint8_t)(0x30u + ((i * 11u) % 70u));
+    }
+    for (fi = 0; fi < 7; fi++) {
+        uint8_t fmt = formats[fi];
+        uint8_t maxsym = m0_format_max_symbols(fmt);
+        uint16_t cap_bytes = m0_format_capacity(fmt);
+        uint16_t room = (uint16_t)(cap_bytes - 11u);
+        m0_tx_t tx;
+        char tag[64];
+
+        CHECK(room >= 73u, "Z32 fmt %u room %u", (unsigned)fmt,
+              (unsigned)room);
+        CHECK(m0_tx_prepare_ex(&tx, fmt, 1u, 0u, 4u, key, 0ul, 0x55u,
+                               NULL, msg, room, 0u) == 0,
+              "Z32 max prepare fmt %u", (unsigned)fmt);
+        CHECK(tx.payload_symbols == maxsym,
+              "Z32 fmt %u chose %u want %u", (unsigned)fmt,
+              (unsigned)tx.payload_symbols, (unsigned)maxsym);
+        CHECK(tx.info_bits > 384u, "Z32 fmt %u info %u", (unsigned)fmt,
+              (unsigned)tx.info_bits);
+        CHECK(m0_ofdm_encode_burst_format_ex(fmt, 1u, 0u, 4u, key, 0ul,
+                                             0x55u, NULL, msg, room, 0u,
+                                             burst, M0_OFDM_BURST_SAMPLES,
+                                             &n) == 0,
+              "Z32 max encode fmt %u", (unsigned)fmt);
+        CHECK(n == (uint32_t)(11u + maxsym) * M0_OFDM_SYMBOL_SAMPLES,
+              "Z32 fmt %u samples %lu", (unsigned)fmt, (unsigned long)n);
+        decode_samples(burst, n, &cap);
+        snprintf(tag, sizeof(tag), "Z32 fmt %u max", (unsigned)fmt);
+        CHECK(cap.count == 1 && cap.from_key == key &&
+              cap.protocol == 0x55u && cap.addressing == 1u &&
+              cap.len == room && memcmp(cap.data, msg, room) == 0,
+              "%s count %d len %u", tag, cap.count, (unsigned)cap.len);
+    }
+    {
+        static int16_t saved[M0_OFDM_BURST_SAMPLES];
+        uint32_t i2;
+        CHECK(m0_ofdm_encode_burst_format_ex(192u, 1u, 0u, 7u, key, 0ul,
+                                             0x66u, NULL, msg, 80u, 0u,
+                                             saved, M0_OFDM_BURST_SAMPLES,
+                                             &n) == 0,
+              "Z32 80-byte everyone encode");
+        CHECK(n == 79ul * M0_OFDM_SYMBOL_SAMPLES,
+              "Z32 80-byte samples %lu", (unsigned long)n);
+        decode_samples(saved, n, &cap);
+        CHECK(cap.count == 1 && cap.addressing == 1u && cap.len == 80u &&
+              memcmp(cap.data, msg, 80u) == 0,
+              "Z32 80-byte everyone decode count %d len %u",
+              cap.count, (unsigned)cap.len);
+        memset(capture, 0, sizeof(capture));
+        for (i2 = 0u; i2 < n; i2++) {
+            capture[97u + i2] = (int16_t)((int32_t)saved[i2] / 2);
+        }
+        decode_samples(capture, 97u + n, &cap);
+        CHECK(cap.count == 1 && cap.addressing == 1u && cap.len == 80u &&
+              memcmp(cap.data, msg, 80u) == 0,
+              "Z32 80-byte offset/attenuated decode count %d len %u",
+              cap.count, (unsigned)cap.len);
+    }
+    {
+        m0_tx_t tx;
+        uint8_t pre_msg[96];
+        for (i = 0u; i < sizeof(pre_msg); i++) {
+            pre_msg[i] = (uint8_t)(i ^ 0xA5u);
+        }
+        CHECK(m0_link_datagram_room(195u, 1u, 0u) == 72u,
+              "Z32 fmt195 room");
+        CHECK(m0_tx_prepare_ex(&tx, 195u, 1u, 9u, 0u, key, 0ul, 0x44u,
+                               NULL, pre_msg, 72u, 0u) == 0,
+              "Z32 72-byte fmt195 fits");
+        CHECK(tx.payload_symbols == 44u &&
+              tx.info_bits == 712u,
+              "Z32 fmt195 max symbols %u info %u",
+              (unsigned)tx.payload_symbols, (unsigned)tx.info_bits);
+        CHECK(m0_tx_prepare_ex(&tx, 195u, 1u, 9u, 0u, key, 0ul, 0x44u,
+                               NULL, pre_msg, 73u, 0u) != 0,
+              "Z32 73-byte fmt195 rejected");
+        CHECK(m0_ofdm_encode_burst_format_ex(195u, 1u, 9u, 0u, key, 0ul,
+                                             0x44u, NULL, pre_msg, 72u, 0u,
+                                             burst, M0_OFDM_BURST_SAMPLES,
+                                             &n) == 0,
+              "Z32 72-byte fmt195 encode");
+        decode_samples(burst, n, &cap);
+        CHECK(cap.count == 1 && cap.destination == 9u && cap.len == 72u &&
+              memcmp(cap.data, pre_msg, 72u) == 0,
+              "Z32 72-byte fmt195 decode count %d len %u",
+              cap.count, (unsigned)cap.len);
+    }
+}
+#endif
+
 static void test_dc_and_clock_drift(void)
 {
-    static int16_t fixture[M0_OFDM_BURST_SAMPLES];
+    static int16_t fixture[43u * M0_OFDM_SYMBOL_SAMPLES];
+    const uint32_t fixture_samples = 43u * M0_OFDM_SYMBOL_SAMPLES;
     rx_capture_t cap;
     FILE *f;
     size_t got;
@@ -941,19 +1159,19 @@ static void test_dc_and_clock_drift(void)
     if (f == NULL) {
         return;
     }
-    got = fread(fixture, sizeof(int16_t), M0_OFDM_BURST_SAMPLES, f);
+    got = fread(fixture, sizeof(int16_t), fixture_samples, f);
     fclose(f);
-    CHECK(got == M0_OFDM_BURST_SAMPLES, "hello fixture dc read %lu",
+    CHECK(got == fixture_samples, "hello fixture dc read %lu",
           (unsigned long)got);
-    if (got != M0_OFDM_BURST_SAMPLES) {
+    if (got != fixture_samples) {
         return;
     }
 
     /* Constant sound-card/ADC offset must not stop lock or prefilter. */
-    for (i = 0u; i < M0_OFDM_BURST_SAMPLES; i++) {
+    for (i = 0u; i < fixture_samples; i++) {
         capture[i] = (int16_t)(fixture[i] + 1000);
     }
-    decode_samples(capture, M0_OFDM_BURST_SAMPLES, &cap);
+    decode_samples(capture, fixture_samples, &cap);
     CHECK(cap.count == 1 && cap.protocol == 0xF0u &&
           cap.len == 11u && memcmp(cap.data, "hello world", 11u) == 0,
           "dc offset decode count %d", cap.count);
@@ -963,7 +1181,7 @@ static void test_dc_and_clock_drift(void)
         int64_t pos = 0;
         int64_t step = 65536l + ((int64_t)ppm_cases[ci] * 65536l) / 1000000l;
         uint32_t m = 0u;
-        int64_t end = (int64_t)(M0_OFDM_BURST_SAMPLES - 1u) << 16;
+        int64_t end = (int64_t)(fixture_samples - 1u) << 16;
 
         while (pos <= end && m + 1000u < CAPTURE_MAX) {
             uint32_t a = (uint32_t)(pos >> 16);
@@ -993,18 +1211,18 @@ static void test_dc_and_clock_drift(void)
         if (f == NULL) {
             continue;
         }
-        got = fread(fixture, sizeof(int16_t), M0_OFDM_BURST_SAMPLES, f);
+        got = fread(fixture, sizeof(int16_t), fixture_samples, f);
         fclose(f);
-        CHECK(got == M0_OFDM_BURST_SAMPLES, "%s drift read %lu", path,
+        CHECK(got == fixture_samples, "%s drift read %lu", path,
               (unsigned long)got);
-        if (got != M0_OFDM_BURST_SAMPLES) {
+        if (got != fixture_samples) {
             continue;
         }
         for (pi = 0; pi < 2; pi++) {
             int64_t pos = 0;
             int64_t step = 65536l + ((int64_t)ppm_cases[pi] * 65536l) / 1000000l;
             uint32_t m = 0u;
-            int64_t end = (int64_t)(M0_OFDM_BURST_SAMPLES - 1u) << 16;
+            int64_t end = (int64_t)(fixture_samples - 1u) << 16;
 
             while (pos <= end && m + 1000u < CAPTURE_MAX) {
                 uint32_t a = (uint32_t)(pos >> 16);
@@ -1256,6 +1474,10 @@ int main(void)
     test_reference_cfo_other_formats();
     test_variable_sizes();
     test_limits();
+#if M0_OFDM_ENABLE_Z32
+    test_reference_z32_max_fixture();
+    test_z32_capacity_roundtrip();
+#endif
     test_reference_multiformat_fixtures();
     test_reference_report_fixture();
     test_reference_prelude_fixture();

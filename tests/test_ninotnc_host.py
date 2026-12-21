@@ -1690,6 +1690,29 @@ class FlasherTests(unittest.TestCase):
         self.assertIn("target matches hex file", text)
         self.assertIn("wrote 3 hex lines", text)
 
+    def test_flash_native_512_end_to_end(self) -> None:
+        transport = FakeTransport()
+        modem = FakeNativeModem(transport, version="D")
+        lines = sample_hex_lines()
+        logs = []
+        count = flash.flash_native(
+            transport,
+            lines,
+            flash.EP512,
+            hello_timeout=0.5,
+            entry_timeout=0.5,
+            boot_timeout=0.5,
+            version_timeout=0.5,
+            response_timeout=0.5,
+            first_line_delay=0,
+            log=logs.append,
+        )
+        self.assertEqual(count, len(lines))
+        self.assertEqual(modem.bootloader_responder.lines, lines)
+        text = "\n".join(logs)
+        self.assertIn("bootloader version: D (dsPIC33EP512GP)", text)
+        self.assertIn("target matches hex file: dsPIC33EP512GP", text)
+
     def test_flash_native_survives_missed_ready_k(self) -> None:
         transport = FakeTransport()
         modem = FakeNativeModem(transport, version="d",

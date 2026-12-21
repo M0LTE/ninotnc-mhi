@@ -14,69 +14,105 @@ CC ?= gcc
 BUILD_DIR := firmware/build
 APP_ELF := $(BUILD_DIR)/app.elf
 APP_HEX := $(BUILD_DIR)/app.hex
+
+# CHIP=256 (default, dsPIC33EP256GP502, stock v3.44 bootloader) or
+# CHIP=512 (dsPIC33EP512GP502, pin-compatible, stock v4.44 bootloader and
+# 48 KB RAM). CHIP=512 OFDM builds enable the Z=32 single-block extension.
+CHIP ?= 256
+ifeq ($(CHIP),256)
+CHIP_SUFFIX :=
+XC16_CPU := 33EP256GP502
+TARGET := 256gp
+LINKER_SCRIPT := firmware/linker/p33EP256GP502_app.gld
+STOCK_BOOTLOADER_PC := 0x29400
 BOOT_BIN := bootloader/bootloader_256gp_v3.44.bin
+TARGET_DEFS :=
+else ifeq ($(CHIP),512)
+CHIP_SUFFIX := -512
+XC16_CPU := 33EP512GP502
+TARGET := 512gp
+LINKER_SCRIPT := firmware/linker/p33EP512GP502_app.gld
+STOCK_BOOTLOADER_PC := 0x54400
+BOOT_BIN := bootloader/bootloader_512gp_v4.44.bin
+TARGET_DEFS := -DAPP_CHIP_512=1
+else
+$(error CHIP must be 256 or 512)
+endif
 
 # MODE=mule (default v0.4.0 1200 AFSK), mode0/mode2/mode4 (v0.4.0 GFSK),
 # mode7/mode12/mode14 (v0.4.0 AFSK 1200/300), mode1/mode3 (v0.4.0 C4FSK),
-# mode5/8/9/10/11 (v0.4.0 PSK) or ofdm (v0.6.0 adaptive 192-198). Switch modes
-# with a clean or let the stamp rebuild.
+# mode5/8/9/10/11 (v0.4.0 PSK) or ofdm (v0.6.0 256GP / v0.7.0 512GP adaptive
+# 192-198). Switch modes or chips with a clean or let the stamp rebuild.
 MODE ?= mule
+FW_VERSION := 0.4.0
+APP_CFLAGS_EXTRA :=
+OFDM_CODEC_SRC := firmware/src/modem/m0_ofdm.c
 ifeq ($(MODE),mule)
 APP_MODE_DEF := 6
-FW_HEX := $(BUILD_DIR)/N9600A-native-v0.4.0.hex
+FW_HEX := $(BUILD_DIR)/N9600A$(CHIP_SUFFIX)-native-v$(FW_VERSION).hex
 else ifeq ($(MODE),mode0)
 APP_MODE_DEF := 0
-FW_HEX := $(BUILD_DIR)/N9600A-mode0-v0.4.0.hex
+FW_HEX := $(BUILD_DIR)/N9600A$(CHIP_SUFFIX)-mode0-v$(FW_VERSION).hex
 else ifeq ($(MODE),mode1)
 APP_MODE_DEF := 1
-FW_HEX := $(BUILD_DIR)/N9600A-mode1-v0.4.0.hex
+FW_HEX := $(BUILD_DIR)/N9600A$(CHIP_SUFFIX)-mode1-v$(FW_VERSION).hex
 else ifeq ($(MODE),mode2)
 APP_MODE_DEF := 2
-FW_HEX := $(BUILD_DIR)/N9600A-mode2-v0.4.0.hex
+FW_HEX := $(BUILD_DIR)/N9600A$(CHIP_SUFFIX)-mode2-v$(FW_VERSION).hex
 else ifeq ($(MODE),mode3)
 APP_MODE_DEF := 3
-FW_HEX := $(BUILD_DIR)/N9600A-mode3-v0.4.0.hex
+FW_HEX := $(BUILD_DIR)/N9600A$(CHIP_SUFFIX)-mode3-v$(FW_VERSION).hex
 else ifeq ($(MODE),mode4)
 APP_MODE_DEF := 4
-FW_HEX := $(BUILD_DIR)/N9600A-mode4-v0.4.0.hex
+FW_HEX := $(BUILD_DIR)/N9600A$(CHIP_SUFFIX)-mode4-v$(FW_VERSION).hex
 else ifeq ($(MODE),mode5)
 APP_MODE_DEF := 5
-FW_HEX := $(BUILD_DIR)/N9600A-mode5-v0.4.0.hex
+FW_HEX := $(BUILD_DIR)/N9600A$(CHIP_SUFFIX)-mode5-v$(FW_VERSION).hex
 else ifeq ($(MODE),mode7)
 APP_MODE_DEF := 7
-FW_HEX := $(BUILD_DIR)/N9600A-mode7-v0.4.0.hex
+FW_HEX := $(BUILD_DIR)/N9600A$(CHIP_SUFFIX)-mode7-v$(FW_VERSION).hex
 else ifeq ($(MODE),mode8)
 APP_MODE_DEF := 8
-FW_HEX := $(BUILD_DIR)/N9600A-mode8-v0.4.0.hex
+FW_HEX := $(BUILD_DIR)/N9600A$(CHIP_SUFFIX)-mode8-v$(FW_VERSION).hex
 else ifeq ($(MODE),mode9)
 APP_MODE_DEF := 9
-FW_HEX := $(BUILD_DIR)/N9600A-mode9-v0.4.0.hex
+FW_HEX := $(BUILD_DIR)/N9600A$(CHIP_SUFFIX)-mode9-v$(FW_VERSION).hex
 else ifeq ($(MODE),mode10)
 APP_MODE_DEF := 10
-FW_HEX := $(BUILD_DIR)/N9600A-mode10-v0.4.0.hex
+FW_HEX := $(BUILD_DIR)/N9600A$(CHIP_SUFFIX)-mode10-v$(FW_VERSION).hex
 else ifeq ($(MODE),mode11)
 APP_MODE_DEF := 11
-FW_HEX := $(BUILD_DIR)/N9600A-mode11-v0.4.0.hex
+FW_HEX := $(BUILD_DIR)/N9600A$(CHIP_SUFFIX)-mode11-v$(FW_VERSION).hex
 else ifeq ($(MODE),mode12)
 APP_MODE_DEF := 12
-FW_HEX := $(BUILD_DIR)/N9600A-mode12-v0.4.0.hex
+FW_HEX := $(BUILD_DIR)/N9600A$(CHIP_SUFFIX)-mode12-v$(FW_VERSION).hex
 else ifeq ($(MODE),mode14)
 APP_MODE_DEF := 14
-FW_HEX := $(BUILD_DIR)/N9600A-mode14-v0.4.0.hex
+FW_HEX := $(BUILD_DIR)/N9600A$(CHIP_SUFFIX)-mode14-v$(FW_VERSION).hex
 else ifeq ($(MODE),ofdm)
 APP_MODE_DEF := 192
-FW_HEX := $(BUILD_DIR)/N9600A-ofdm-v0.6.0.hex
+ifeq ($(CHIP),512)
+FW_VERSION := 0.7.0
+TARGET_DEFS += -DM0_OFDM_ENABLE_Z32=1
+APP_CFLAGS_EXTRA := -mconst-in-data
+OFDM_CODEC_SRC := firmware/src/modem/m0_ofdm_z32.c
+else
+FW_VERSION := 0.6.0
+APP_CFLAGS_EXTRA :=
+OFDM_CODEC_SRC := firmware/src/modem/m0_ofdm.c
+endif
+FW_HEX := $(BUILD_DIR)/N9600A$(CHIP_SUFFIX)-ofdm-v$(FW_VERSION).hex
 else
 $(error MODE must be mule, mode0..mode14 (except 6/13), or ofdm)
 endif
-MODE_STAMP := $(BUILD_DIR)/.mode-$(MODE)
+MODE_STAMP := $(BUILD_DIR)/.mode-$(CHIP)-$(MODE)
 
-CFLAGS_XC16 := -mcpu=33EP256GP502 -O2 -mlarge-code -Wall -Wextra \
-	-DAPP_MODE=$(APP_MODE_DEF) -Ifirmware/src \
+CFLAGS_XC16 := -mcpu=$(XC16_CPU) -O2 -mlarge-code -Wall -Wextra \
+	-DAPP_MODE=$(APP_MODE_DEF) $(TARGET_DEFS) $(APP_CFLAGS_EXTRA) -Ifirmware/src \
 	$(if $(filter 1 2 3 4 5 7 8 9 10 11 14,$(APP_MODE_DEF)),-DIL2P_MAX_FRAME_BYTES=514) \
 	$(if $(filter 1 3,$(APP_MODE_DEF)),-DIL2P_SYNC_WORD=0x57DF7FUL) \
-	-Wl,--script=firmware/linker/p33EP256GP502_app.gld \
-	-Wl,--defsym=_stock_bootloader=0x29400 \
+	-Wl,--script=$(LINKER_SCRIPT) \
+	-Wl,--defsym=_stock_bootloader=$(STOCK_BOOTLOADER_PC) \
 	-Wl,-Map=$(BUILD_DIR)/app.map
 
 FW_SOURCES := \
@@ -89,7 +125,7 @@ FW_SOURCES := \
 ifeq ($(APP_MODE_DEF),6)
 FW_SOURCES += firmware/src/modem/hdlc.c firmware/src/modem/afsk.c
 else ifeq ($(APP_MODE_DEF),192)
-FW_SOURCES += firmware/src/modem/ofdm.c firmware/src/modem/m0_ofdm.c \
+FW_SOURCES += firmware/src/modem/ofdm.c $(OFDM_CODEC_SRC) \
 	firmware/src/modem/m0_adapt.c
 else ifeq ($(filter $(APP_MODE_DEF),1 3),)
 ifeq ($(filter $(APP_MODE_DEF),0 2 4),)
@@ -123,7 +159,7 @@ MODEM_SOURCES := \
 	firmware/src/modem/kiss.c \
 	firmware/src/modem/afsk.c
 
-.PHONY: all firmware test host-test image-test python-test perf-test wav direwolf-test qpsk-wav c4fsk-wav afsk-wav gfsk-wav qpsk-rx-oracle c4fsk-rx-decode afsk-rx-decode gfsk-rx-decode clean
+.PHONY: all firmware test host-test image-test python-test perf-test perf-ofdm wav direwolf-test qpsk-wav c4fsk-wav afsk-wav gfsk-wav qpsk-rx-oracle c4fsk-rx-decode afsk-rx-decode gfsk-rx-decode clean
 
 all: firmware
 
@@ -153,13 +189,15 @@ $(APP_ELF): $(MODE_STAMP) $(FW_SOURCES) firmware/src/board.h firmware/src/app.h 
 		firmware/src/modem/gfsk_rx.c firmware/src/modem/gfsk_rx.h \
 		firmware/src/modem/gfsk_tables.inc \
 		firmware/src/modem/ofdm.c firmware/src/modem/ofdm.h firmware/src/modem/ofdm_tables.inc \
-		firmware/src/modem/m0_ofdm.c firmware/src/modem/m0_ofdm.h \
+		firmware/src/modem/m0_ofdm.c firmware/src/modem/m0_ofdm_z32.c \
+		firmware/src/modem/m0_ofdm.h \
 		firmware/src/modem/m0_adapt.c firmware/src/modem/m0_adapt.h \
 		firmware/src/modem/m0_header_gen.inc firmware/src/modem/m0_header_decode.inc \
 		firmware/src/modem/m0_payload_base_tables.inc firmware/src/modem/m0_format_table.inc \
+		firmware/src/modem/m0_payload_base_tables_z32.inc firmware/src/modem/m0_format_table_z32.inc \
 		firmware/src/modem/m0_training_prefilter.inc firmware/src/modem/il2p.c firmware/src/modem/il2p.h \
 		firmware/src/modem/qpsk_tx.h firmware/src/modem/qpsk_rx.h \
-		firmware/linker/p33EP256GP502_app.gld
+		$(LINKER_SCRIPT)
 	@mkdir -p $(BUILD_DIR)
 	$(XC16_GCC) $(CFLAGS_XC16) $(FW_SOURCES) -o $@
 
@@ -167,7 +205,7 @@ $(APP_HEX): $(APP_ELF)
 	cd $(BUILD_DIR) && $(XC16_BIN2HEX) app.elf >/dev/null
 
 $(FW_HEX): $(APP_HEX) $(BOOT_BIN) tools/build_image.py
-	python3 tools/build_image.py $(APP_HEX) -b $(BOOT_BIN) -o $@
+	python3 tools/build_image.py $(APP_HEX) -t $(TARGET) -b $(BOOT_BIN) -o $@
 
 HELLO_WAV := $(BUILD_DIR)/hello-world.wav
 
@@ -196,12 +234,14 @@ $(BUILD_DIR)/test_wire: tests/test_wire.c firmware/src/host/wire.c \
 	$(CC) -O2 -Wall -Wextra -Ifirmware/src -o $@ tests/test_wire.c \
 		firmware/src/host/wire.c firmware/src/modem/ax25.c
 
-$(BUILD_DIR)/test_ofdm: tests/test_ofdm.c firmware/src/modem/ofdm.c \
+OFDM_TEST_SOURCES := tests/test_ofdm.c firmware/src/modem/ofdm.c \
 		firmware/src/modem/ofdm.h firmware/src/modem/ofdm_tables.inc \
-		firmware/src/modem/m0_ofdm.c firmware/src/modem/m0_ofdm.h \
+		firmware/src/modem/m0_ofdm.c firmware/src/modem/m0_ofdm_z32.c \
+		firmware/src/modem/m0_ofdm.h \
 		firmware/src/modem/m0_adapt.c firmware/src/modem/m0_adapt.h \
 		firmware/src/modem/m0_header_gen.inc firmware/src/modem/m0_header_decode.inc \
 		firmware/src/modem/m0_payload_base_tables.inc firmware/src/modem/m0_format_table.inc \
+		firmware/src/modem/m0_payload_base_tables_z32.inc firmware/src/modem/m0_format_table_z32.inc \
 		firmware/src/modem/m0_training_prefilter.inc \
 		tests/fixtures/m0_ref_hello_12k.raw \
 		tests/fixtures/m0_bench_capture_12k.raw \
@@ -227,11 +267,19 @@ $(BUILD_DIR)/test_ofdm: tests/test_ofdm.c firmware/src/modem/ofdm.c \
 		tests/fixtures/m0_ref_fmt198_8_12k.raw \
 		tests/fixtures/m0_ref_report194_12k.raw \
 		tests/fixtures/m0_ref_prelude194_12k.raw \
-		tests/fixtures/m0_ref_ident192_12k.raw
+		tests/fixtures/m0_ref_ident192_12k.raw \
+		tests/fixtures/m0_ref_fmt192_68_12k.raw
+$(BUILD_DIR)/test_ofdm: $(OFDM_TEST_SOURCES)
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -O2 -Wall -Wextra -Ifirmware/src -o $@ tests/test_ofdm.c \
 		firmware/src/modem/ofdm.c firmware/src/modem/m0_ofdm.c \
 		firmware/src/modem/m0_adapt.c
+
+$(BUILD_DIR)/test_ofdm_z32: $(OFDM_TEST_SOURCES)
+	@mkdir -p $(BUILD_DIR)
+	$(CC) -O2 -Wall -Wextra -DM0_OFDM_ENABLE_Z32=1 -Ifirmware/src -o $@ \
+		tests/test_ofdm.c firmware/src/modem/ofdm.c \
+		firmware/src/modem/m0_ofdm_z32.c firmware/src/modem/m0_adapt.c
 
 $(BUILD_DIR)/test_adapt: tests/test_adapt.c firmware/src/modem/m0_adapt.c \
 		firmware/src/modem/m0_adapt.h
@@ -318,12 +366,13 @@ $(BUILD_DIR)/test_gfsk_modes: tests/test_gfsk_modes.c \
 		firmware/src/modem/il2p.c firmware/src/modem/hdlc.c \
 		firmware/src/modem/ax25.c
 
-host-test: $(BUILD_DIR)/test_modem $(BUILD_DIR)/test_wire $(BUILD_DIR)/test_c4fsk $(BUILD_DIR)/test_il2p $(BUILD_DIR)/test_ofdm $(BUILD_DIR)/test_adapt $(BUILD_DIR)/test_qpsk_tx $(BUILD_DIR)/test_bpsk_tx $(BUILD_DIR)/test_qpsk_rx $(BUILD_DIR)/test_afsk_modes $(BUILD_DIR)/test_gfsk_modes
+host-test: $(BUILD_DIR)/test_modem $(BUILD_DIR)/test_wire $(BUILD_DIR)/test_c4fsk $(BUILD_DIR)/test_il2p $(BUILD_DIR)/test_ofdm $(BUILD_DIR)/test_ofdm_z32 $(BUILD_DIR)/test_adapt $(BUILD_DIR)/test_qpsk_tx $(BUILD_DIR)/test_bpsk_tx $(BUILD_DIR)/test_qpsk_rx $(BUILD_DIR)/test_afsk_modes $(BUILD_DIR)/test_gfsk_modes
 	./$(BUILD_DIR)/test_modem
 	./$(BUILD_DIR)/test_wire
 	./$(BUILD_DIR)/test_c4fsk
 	./$(BUILD_DIR)/test_il2p
 	./$(BUILD_DIR)/test_ofdm
+	./$(BUILD_DIR)/test_ofdm_z32
 	./$(BUILD_DIR)/test_adapt
 	./$(BUILD_DIR)/test_qpsk_tx
 	./$(BUILD_DIR)/test_bpsk_tx
@@ -434,7 +483,7 @@ $(BUILD_DIR)/gfsk_rx_decode: tools/gfsk_rx_decode.c firmware/src/modem/gfsk_rx.c
 gfsk-rx-decode: $(BUILD_DIR)/gfsk_rx_decode
 
 image-test: $(FW_HEX)
-	python3 tools/verify_image.py $(FW_HEX)
+	python3 tools/verify_image.py $(FW_HEX) -t $(TARGET)
 	python3 tests/test_image.py $(FW_HEX)
 	python3 tests/test_tools.py
 
@@ -443,6 +492,9 @@ python-test:
 
 perf-test:
 	python3 tools/sim_perf.py $(if $(XC16_BIN),--xc16-bin $(XC16_BIN),)
+
+perf-ofdm:
+	python3 tools/sim_perf_ofdm.py $(if $(XC16_BIN),--xc16-bin $(XC16_BIN),)
 
 test: host-test image-test python-test
 
