@@ -5,8 +5,7 @@ The firmware is bare-metal XC16 C for the NinoTNC N9600A4r2
 selected by `CHIP=512`), with a portable C99 modem core shared with host
 tests. It replaces the stock host interface with MHI (the Modem Host Interface), a
 native binary host interface, while keeping the stock bootloader intact.
-The MHI protocol is a **standard-track draft with a version 2 baseline, not
-yet settled**; its definition is in the modem-host repo (`docs/wire-format.md`, <https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md>), its NinoTNC
+The MHI protocol is a **standard-track draft under active development**; its definition is in the modem-host repo (`docs/wire-format.md`, <https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md>), its NinoTNC
 profile in `docs/ninotnc-profile.md`, and standard-track direction in
 ADR 0007.
 
@@ -123,8 +122,8 @@ Session and flow control:
 - `PING`/`PONG` heartbeats and a 5000 ms lease detect a vanished host.
   Lease expiry drops queued work and aborts any transmission without
   events.
-- `HELLO` (version 2) carries host max frame and a host feature mask;
-  `HELLO_ACK` returns selected version 2, max frame/datagram, clock,
+- `HELLO` carries host max frame and a host feature mask;
+  `HELLO_ACK` returns selected wire version `1`, max frame/datagram, clock,
   contract capabilities (`0x0b0f` for the adaptive OFDM image, `0x030e`
   for the other images), negotiated protocol features (`0x07`:
   metadata, management/config, profile extensions), lease/ACK values and
@@ -175,8 +174,7 @@ receiver keeps a 56-carrier SNR array from the six training symbols
 `m0_rx_path_snr_q8`, the lower of the aggregate training SNR and the
 mean of all 56 per-carrier SNRs, so a narrowband notch can lower the
 effective path quality even when strong carriers hold the aggregate up. `ReplyWait`, `PathReport`, `BurstNotDecoded`,
-`SenderAddress` and `ReceivingBracket` remain clear on every image; MHI
-version 2 does not define wire messages for `PathReport` or
+`ReceivingBracket` remain clear on every image. MHI does not define wire messages for `PathReport` or
 `BurstNotDecoded` events, so the OFDM image does not advertise them. Lifetime, metadata and management/config
 are not capability bits: lifetime is mandatory host-adapter/session
 behaviour, while metadata and config are protocol feature bits in
@@ -184,7 +182,7 @@ behaviour, while metadata and config are protocol feature bits in
 protocol (`packet-net/modem-host`, `docs/wire-format.md`); NinoTNC-specific
 keys and profile values are in `docs/ninotnc-profile.md`.
 
-Payload handling in v2: `SEND` stores the host `protocol` byte with the
+Payload handling: `SEND` stores the host `protocol` byte with the
 queued datagram and the mode layer carries it end to end. NinoTNC
 stock-compatible mode profiles keep protocol 0 (`Ax25Frame`) as the
 unmodified AX.25-shaped payload; any non-zero protocol is wrapped as
@@ -192,7 +190,7 @@ unmodified AX.25-shaped payload; any non-zero protocol is wrapped as
 NinoTNC v0.4.0 mode layer. This profile wrapper preserves the protocol
 byte without changing stock interoperability for protocol 0.
 
-Lifetime in v2: `CLOSE` drops queued datagrams with `LinkClosed`, lets an
+Lifetime: `CLOSE` drops queued datagrams with `LinkClosed`, lets an
 active burst finish with `Transmitted`, then raises `Closed`. A new
 `HELLO` or lease expiry clears old modem session state as a clean
 reconnect; the host library tracks accepted datagrams, emits
@@ -348,7 +346,7 @@ format 195; on 512GP 169 for an unlocated For burst, 175 to Everyone,
 and up to 171 to a located peer at format 192. The metadata
 `max_datagram` and `HELLO_ACK` limit are 31 on 256GP and 175 on 512GP.
 MHI `ReplyWait`, `PathReport` and `BurstNotDecoded` capabilities stay
-clear because those v2 events or measured turn-round figures are not
+clear because those events or measured turn-round figures are not
 implemented; no adaptive event is emitted for a value that did not come
 from real traffic. RV2 on AN1 is sampled through short ADC channel
 switches only while transmitting or idle-quiet, with discarded settling
@@ -452,7 +450,7 @@ clip at the 1410-unit peak limit, scaled forward FFT, keep the 56 occupied
 carrier bins, scaled inverse FFT and cyclic-prefix copy, then a fixed
 conservative Q15 peak scale; the reference renderer uses four passes on
 a prebuilt buffer, while the single pass keeps the sim30 TX symbol under
-the 44 ms real-time budget. Multi-block bursts and MHI v2 PathReport or
+the 44 ms real-time budget. Multi-block bursts and MHI PathReport or
 BurstNotDecoded events remain out of scope for this image.
 ## Mule: 1200 baud AFSK AX.25 (v0.4.0)
 

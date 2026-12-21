@@ -90,7 +90,7 @@ The legacy NinoTNC mode profiles remain stock-compatible exceptions at
 the mode layer: the mule wraps host datagrams as AX.25 HDLC, and mode
 5/9 carry AX.25 frames inside IL2P+CRC because that is how stock NinoTNC
 modes 5/9 work. That is a property of those mode profiles, not of the
-host interface. Host protocol version 2 carries the protocol byte end to
+host interface. The MHI draft carries the protocol byte end to
 end, using a 2-byte profile wrapper for non-zero protocols in these
 stock-compatible modes. The OFDM-FM mode must carry it natively and stay
 free of AX.25 coupling.
@@ -118,7 +118,7 @@ gates and risk list.
 - A new single-mode build target (separate from `mule`, `mode5`, `mode9`)
   and experimental metadata/format IDs will be needed; the existing
   prebuilt images and tests remain unchanged.
-- Host protocol version 2 carries the protocol byte end to end and keeps
+- The MHI draft carries the protocol byte end to end and keeps
   the mode interface protocol-agnostic. OFDM integration still needs to
   decide how fixed-format OFDM metadata and format identifiers are
   advertised without claiming adaptive capabilities.

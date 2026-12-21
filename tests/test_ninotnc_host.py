@@ -690,11 +690,15 @@ def decode_wire_frame(chunk: bytes) -> host.Message:
 
 
 class FramingTests(unittest.TestCase):
-    def test_matches_mhi_v2_conformance_vectors(self) -> None:
+    def test_matches_mhi_conformance_vectors(self) -> None:
+        self.assertEqual(
+            host.encode_frame(host.MSG_HELLO, host.encode_hello("pdn-qso")),
+            bytes.fromhex("0003010101010101021006010180020701010b0770646e2d71736fd95900"),
+        )
         vectors = (
-            (host.MSG_PING, "78563412", 0, 0, "0003020401010101020407785634129dd900"),
-            (host.MSG_ACK, "", 0, 65535, "000302030103ffff010103459000"),
-            (host.MSG_CLOSE, "", 1, 0, "0004022a01010101010103eb2500"),
+            (host.MSG_PING, "78563412", 0, 0, "0003010401010101020407785634126ad700"),
+            (host.MSG_ACK, "", 0, 65535, "000301030103ffff010103424600"),
+            (host.MSG_CLOSE, "", 1, 0, "0004012a01010101010103ecf300"),
         )
         for kind, payload, seq, ack, wire in vectors:
             with self.subTest(kind=kind):
@@ -770,7 +774,7 @@ class FramingTests(unittest.TestCase):
         with self.assertRaises(host.FrameError):
             host.decode_frame(raw[:5])
         bad_version = bytearray(raw)
-        bad_version[0] = 1
+        bad_version[0] = 2
         crc = host.crc16_x25(bytes(bad_version[:-2]))
         bad_version[-2:] = struct.pack("<H", crc)
         with self.assertRaises(host.FrameError):
@@ -865,12 +869,12 @@ class HostSessionTests(unittest.TestCase):
     def test_handshake_hello_ack_capabilities(self) -> None:
         transport, modem, session, ack = make_session(session_kwargs={"client_name": "test-host"})
         self.assertEqual(modem.hello_count, 1)
-        self.assertEqual(modem.hello_fields["proto_min"], 2)
-        self.assertEqual(modem.hello_fields["proto_max"], 2)
+        self.assertEqual(modem.hello_fields["proto_min"], 1)
+        self.assertEqual(modem.hello_fields["proto_max"], 1)
         self.assertGreaterEqual(modem.hello_fields["host_max_frame"], 600)
         self.assertEqual(modem.hello_fields["host_max_frame"], 640)
         self.assertEqual(modem.hello_fields["client_name"], "test-host")
-        self.assertEqual(ack.selected_version, 2)
+        self.assertEqual(ack.selected_version, 1)
         self.assertEqual(ack.modem_max_frame, 640)
         self.assertEqual(ack.max_datagram, 512)
         self.assertEqual(ack.clock_hz, 66_000_000)
@@ -1562,7 +1566,7 @@ class HostSessionTests(unittest.TestCase):
             session.set_identity("M0LTE", timeout=0.2)
 
         ack2 = session.handshake(timeout=0.5)
-        self.assertEqual(ack2.selected_version, 2)
+        self.assertEqual(ack2.selected_version, 1)
         self.assertEqual(modem.hello_count, 2)
         self.assertFalse(session.closed)
         self.assertTrue(session.handshaken)

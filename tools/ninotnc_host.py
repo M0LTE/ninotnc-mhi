@@ -8,7 +8,7 @@ Frame on the wire:
     0x00 + COBS(header + payload + CRC-16/X.25) + 0x00
 
 Header (9 bytes, little endian):
-    version=2, type, seq u16, ack u16, flags u8=0, len u16
+    version=1, type, seq u16, ack u16, flags u8=0, len u16
 
 The session is reliable stop-and-wait in both directions. The host sends
 reliable requests with sequence numbers starting at 1, expects modem reliable
@@ -39,7 +39,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Optional
 
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 1
 MAX_FRAME = 640
 MIN_FRAME = 11
 HEADER_SIZE = 9

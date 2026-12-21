@@ -1,12 +1,11 @@
-# NinoTNC wire profile (version 2 standard-track draft implementation)
+# NinoTNC wire profile
 
 This document records the NinoTNC-specific profile and the exact wire
 behaviour implemented by firmware v0.4.0 (mule, C4FSK modes 3 and 1,
 PSK modes 5, 8, 9, 10 and 11, GFSK modes 0, 2 and 4 and AFSK modes 7, 12
 and 14), the experimental v0.6.1 OFDM-FM adaptive formats 192-198
 256GP image, the offline-prepared v0.7.2 512GP Z=16/32/48/64 OFDM-FM image,
-and the Python host tools. It is a **device profile implementing the version
-2 standard-track draft**, not a published standard. The generic MHI encoding
+and the Python host tools. It is a **device profile implementing the standard-track draft**, not a published standard. The generic MHI encoding
 and session rules are in the modem-host repository
 (`docs/wire-format.md`, <https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md>); the standard-track
 direction is ADR 0007.
@@ -63,7 +62,7 @@ direction is ADR 0007.
   selected format/raw rate, recommended rate last told, knowledge and
   age, per-format datagram/burst room, Gone and path state (Up,
   BeingQueried, Gone). `TRANSMITTED` reports the actual chosen format and
-  raw wire rate (1273 bit/s BPSK, 2545 bit/s QPSK). MHI v2 has no
+  raw wire rate (1273 bit/s BPSK, 2545 bit/s QPSK). MHI has no
   PathReport or BurstNotDecoded event message and no measured reply-wait
   figures here, so `ReplyWait`, `PathReport` and `BurstNotDecoded` remain
   clear. The receiver acquires carrier offsets through about +/-125 Hz
@@ -87,7 +86,7 @@ direction is ADR 0007.
 - Mode is fixed at build time; it is not reported in the HELLO handshake.
   It appears in metadata (mode name, rates, format/mode number) and in
   link-state/transmitted values.
-- Host protocol version is 2. Contract capabilities are `0x0b0f` for the
+- The MHI header version field is `1`. Contract capabilities are `0x0b0f` for the
   256GP adaptive OFDM image (`Adaptive` and `SenderAddress` set), `0x1b0f` for the 512GP
   adaptive OFDM image (`Adaptive`, `SenderAddress` and `Quality` set) and `0x030e` for
   the other images;
@@ -166,7 +165,7 @@ but this is a property of these profiles, not of the host interface:
   Clash items, and chooses formats from reports/preludes within the RV2
   ceiling. `Adaptive` is set and `LinkState` updates describe real
   per-address format/rate/room, recommended rate, knowledge, age, Gone
-  and path state; MHI v2 path-report or burst-not-decoded events are not
+  and path state; MHI path-report or burst-not-decoded events are not
   defined and are not advertised. The receiver's cyclic-prefix fractional
   estimate and 12-chunk DFT fallback decode offsets through about
   +/-125 Hz (both targets stay single-block; 256GP limits bursts to the
@@ -199,7 +198,7 @@ but this is a property of these profiles, not of the host interface:
 
 ## NinoTNC metadata keys
 
-The NinoTNC profile uses keys 0x0001..0x0303 in the v2 generic
+The NinoTNC profile uses keys 0x0001..0x0303 in the draft
 metadata request/response (section 9 of the MHI wire protocol, <https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md>):
 
 | Key | Type | Images | Meaning |
@@ -240,7 +239,7 @@ not negotiated.
 
 ## NinoTNC TX timing configuration
 
-The v2 `SET_CONFIG` request (section 10 of the MHI wire protocol, <https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md>)
+The `SET_CONFIG` request (section 10 of the MHI wire protocol, <https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md>)
 accepts the following profile keys, all 0..2550 ms:
 
 | Key | Meaning | Mule default | Single-mode v0.4.0 default |
@@ -322,7 +321,7 @@ datagrams need to be identified. At session end the adapter emits one
 
 ## Remaining gaps from the standard-track target
 
-v2 implements the core direction of ADR 0007 (contract-only capability
+The MHI implementation follows the core direction of ADR 0007 (contract-only capability
 bits, separate protocol feature negotiation, payload/protocol-byte
 carriage, host-adapter lifetime reconciliation). Remaining gaps:
 
@@ -331,7 +330,7 @@ carriage, host-adapter lifetime reconciliation). Remaining gaps:
   protocol wrapper are profile-specific and not part of the core
   standard. The wrapper is a compatibility measure for stock AX.25-shaped
   modes; new modes must carry protocol natively.
-- **Fixed limits and reliability:** v2 uses 640-byte decoded frames,
+- **Fixed limits and reliability:** the prototype uses 640-byte decoded frames,
   profile-specific datagram limits, a four-slot queue, 4096-byte event ring,
   stop-and-wait ACKs, fixed 400/5000 ms timers and COBS+CRC-16/X.25.
   Final framing/error detection, negotiated size limits, windowed/credit

@@ -10,7 +10,7 @@
 
 #include <stdint.h>
 
-#define WIRE_VERSION 2u
+#define WIRE_VERSION 1u
 #define WIRE_HEADER_LEN 9u
 #define WIRE_CRC_LEN 2u
 #define WIRE_MAX_DECODED 640u
@@ -162,7 +162,7 @@ uint16_t wire_build(uint8_t type, uint16_t seq, uint16_t ack,
                     const uint8_t *payload, uint16_t len,
                     uint8_t *out, uint16_t cap);
 
-/* Parse a decoded frame in place. Returns 1 if valid version 2 frame with
+/* Parse a decoded frame in place. Returns 1 if valid MHI frame with
  * consistent length and CRC, filling msg; payload points into frame. */
 uint8_t wire_parse(const uint8_t *frame, uint16_t frame_len, wire_msg_t *msg);
 

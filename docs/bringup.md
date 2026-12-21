@@ -12,7 +12,7 @@ baud IL2P+CRC or AX.25), the experimental v0.6.1 256GP OFDM-FM image
 offline-prepared v0.7.2 512GP OFDM-FM image (single-block
 Z=16/32/48/64 codec, adaptive drive; hardware validation pending a 512GP
 board). They keep the stock bootloader and use the
-version 2 standard-track draft native host protocol in
+standard-track draft native host protocol in
 the modem-host repo (`docs/wire-format.md`, <https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md>) and
 `docs/ninotnc-profile.md`. The latest
 hardware bench record is in `docs/validation.md`.
@@ -131,11 +131,10 @@ Expected:
 - `Z` / firmware update successful; the TNC resets and the PKT LED (D4)
   blinks once for about 250 ms.
 
-Once a v2-protocol image is running, omit `--legacy` to use the native
-`ENTER_BOOTLOADER` path. On a stock-firmware board, use `--legacy` for
-the first flash (the v2 HELLO will not handshake with stock firmware). If
-the updater reports the wrong target or refuses the bootloader version,
-stop; do not force it.
+Use the host tools and firmware built from the same draft. Use
+`--legacy` when upgrading an earlier image whose MHI handshake differs
+or when first flashing a board running stock firmware. With matching MHI
+tools and firmware, omit `--legacy` to use `ENTER_BOOTLOADER`.
 
 ## 4. First native smoke test over USB
 
@@ -144,7 +143,7 @@ python3 tools/ninotnc_host.py --port /dev/ttyACM0 info
 python3 tools/ninotnc_host.py --port /dev/ttyACM0 meta
 ```
 
-The modem name is `N9600A native modem`. Expect protocol version 2,
+The modem name is `N9600A native modem`. Expect MHI wire version `1`,
 640-byte maximum decoded frame, 57604 Hz clock, 5000 ms lease, 400 ms
 ACK timeout and protocol features `0x07` (metadata, management/config
 and profile extensions).

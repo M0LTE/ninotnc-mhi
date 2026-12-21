@@ -1,7 +1,7 @@
 # ADR 0007: MHI (Modem Host Interface) and standard-track wire protocol
 
 - Date: 2026-12-20
-- Status: Accepted (direction); standard-track draft version 2 is
+- Status: Accepted (direction); the standard-track draft is
   implemented by firmware v0.4.0 and the Python host tools as an
   experimental NinoTNC profile, not yet a published standard.
 
@@ -16,7 +16,7 @@ channel occupancy. The host interface target is `Packet.ModemHost` (see
 The concept is MHI, the Modem Host Interface: a native binary host
 interface and wire protocol intended to become a global replacement for
 KISS, carrying the `Packet.ModemHost` contract over serial, USB and
-potentially network transports. The version 2 implementation still mixes
+potentially network transports. The initial prototype still mixes
 NinoTNC-specific choices into the core (bootloader recovery bytes, fixed
 baud/frame limits, NinoTNC metadata keys and mode tables, AX.25-shaped
 payloads), so the core standard and the NinoTNC profile must be separated
@@ -127,11 +127,11 @@ The standard-track protocol is split into independent layers:
 - Define security expectations per transport; configuration and
   bootloader entry over non-local transports need authorization.
 - Until these steps complete, the protocol remains experimental and the
-  NinoTNC v2 implementation is a profile, not a standard.
+  NinoTNC implementation is a profile, not a standard.
 
-## Open decisions before the first standard version freeze
+## Open decisions before standardization
 
-- Framing and error detection: COBS + CRC-16 is the v2 baseline; compare
+- Framing and error detection: COBS + CRC-16 is the current prototype framing; compare
   against CRC-32 and other framing options and choose with measured
   false-accept and overhead analysis.
 - Size negotiation and flow control: replace fixed 640-byte frames,
@@ -139,7 +139,7 @@ The standard-track protocol is split into independent layers:
   with negotiated limits and optional windowed/credit flow control for
   higher-rate or network transports.
 - Error responses: define normative `ERROR` behaviour for malformed,
-  unsupported and unauthorized requests (v2 firmware never emits one).
+  unsupported and unauthorized requests (the reference firmware never emits one).
 - Lifetime/reset wire behaviour and host adapter obligations.
 - Extension encoding and registries, metadata/config permission model,
   and authentication for non-local transports.
@@ -153,9 +153,8 @@ The standard-track protocol is split into independent layers:
 - The wire format is not specified by `Packet.ModemHost`; it is defined
   in the modem-host repository, which now carries the wire protocol
   design in `docs/wire-format.md` (<https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md>): both the
-  standard-track target requirements and the implemented version 2
-  baseline. NinoTNC-specific wire details are in `docs/ninotnc-profile.md`.
-- Firmware v0.4.0 and the Python tools implement protocol version 2 with
+  standard-track target requirements and the current prototype encoding. NinoTNC-specific wire details are in `docs/ninotnc-profile.md`.
+- Firmware v0.4.0 and the Python tools implement the draft with
   separate capabilities/features, payload/protocol-byte carriage and
   host-adapter lifetime reconciliation; final framing, flow control,
   error responses, registries and authentication remain open before

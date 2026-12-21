@@ -13,6 +13,39 @@ void board_enter_stock_bootloader(void)
     assert(0);
 }
 
+static void test_host_hello(void)
+{
+    /* The HELLO emitted by both host implementations for client "pdn-qso". */
+    static const uint8_t hello[] = {
+        0x00u, 0x03u, 0x01u, 0x01u, 0x01u, 0x01u, 0x01u, 0x01u,
+        0x02u, 0x10u, 0x06u, 0x01u, 0x01u, 0x80u, 0x02u, 0x07u,
+        0x01u, 0x01u, 0x0bu, 0x07u, 0x70u, 0x64u, 0x6eu, 0x2du,
+        0x71u, 0x73u, 0x6fu, 0xd9u, 0x59u, 0x00u
+    };
+    uint8_t decoded[96];
+    int16_t decoded_len;
+    wire_msg_t reply;
+    uint16_t i;
+
+    app_init();
+    for (i = 0u; i < sizeof(hello); i++) {
+        host_rx_byte(hello[i]);
+    }
+
+    assert(g_session_active);
+    assert(g_utx_head > 2u);
+    assert(g_utx[0] == 0u && g_utx[g_utx_head - 1u] == 0u);
+    for (i = 1u; i < g_utx_head - 1u; i++) {
+        g_cobs_rx[i - 1u] = g_utx[i];
+    }
+    decoded_len = wire_cobs_decode(g_cobs_rx, (uint16_t)(g_utx_head - 2u),
+                                   decoded, sizeof(decoded));
+    assert(decoded_len > 0);
+    assert(wire_parse(decoded, (uint16_t)decoded_len, &reply));
+    assert(reply.version == 1u && reply.type == MSG_HELLO_ACK);
+    assert(reply.payload[0] == 1u && rd_u32(reply.payload + 13u) == FEAT_SUPPORTED);
+}
+
 static void test_congestion_retry(void)
 {
     app_init();
@@ -89,6 +122,7 @@ int main(void)
     assert(pulse_poll(&pulse, 125u));
     assert(!pulse_poll(&pulse, 181u));
     assert(!pulse_poll(&pulse, 40000u));
+    test_host_hello();
     test_congestion_retry();
     test_expired_lease();
     test_busy_and_led_expiry();

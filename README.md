@@ -5,7 +5,7 @@ dsPIC33EP256GP502, with an experimental dsPIC33EP512GP502 build) that keeps the 
 the host interface and modem application.
 
 - **v0.4.0 mule**: a 1200 baud Bell 202 AFSK AX.25 plain-profile modem
-  behind the version 2 standard-track draft MHI (Modem Host Interface) protocol.
+  behind the standard-track draft MHI (Modem Host Interface) protocol.
 - **v0.4.0 modes 1 and 3**: single-mode NinoTNC C4FSK images covering
   **mode 3** (9600 bit/s, 4800 baud) and **mode 1** (19200 bit/s, 9600
   baud), IL2P+CRC with fixed-point transmit and receive, matching
@@ -43,7 +43,7 @@ the host interface and modem application.
   quality for MHI `Quality`.
 
 KISS is not part of the host API. The native wire format is a
-**version 2 standard-track draft implementation, not yet a published
+**standard-track draft implementation, not yet a published
 standard**; its current definition is in
 the modem-host repository ([docs/wire-format.md](https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md)), with NinoTNC device
 details in [docs/ninotnc-profile.md](docs/ninotnc-profile.md) and
@@ -101,7 +101,7 @@ the repository; they are release assets. Tags with a suffix such as
 
 ## What it does
 
-- **Host (version 2 standard-track draft)**: 57600 8N1 over the MCP2221A
+- **Host (standard-track draft)**: 57600 8N1 over the MCP2221A
   USB-UART, `0x00` + COBS + `0x00` framing, CRC-16/X.25, versioned
   messages, stop-and-wait reliable sequences with ACKs and 400 ms
   retransmit, PING/PONG heartbeat and 5 s lease. `HELLO`/`HELLO_ACK`
@@ -180,7 +180,7 @@ the repository; they are release assets. Tags with a suffix such as
   per-carrier SNR measurement driving adaptation and MHI `Quality`
   reporting on received frames, and table-read access to its OFDM
   constants while the upper data window maps the work union; multi-block
-  bursts beyond one LDPC block and MHI v2 path-report or
+  bursts beyond one LDPC block and MHI path-report or
   burst-not-decoded events remain open.
 - **Metadata**: firmware name/version, board/MCU, mode details, DIP switch
   nibble, PTT state, uptime, RX carrier offset (PSK modes only) and TX
@@ -301,7 +301,7 @@ troubleshooting and recovery are in
 | Document | Contents |
 |---|---|
 | [docs/design.md](docs/design.md) | firmware architecture, host layer, mule, C4FSK/PSK mode integration, OFDM-FM bounded multi-format codec, timing mapping, bootloader, LEDs, file map |
-| MHI wire protocol in [packet-net/modem-host](https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md) | standard-track target requirements and exact version 2 draft wire encoding, session, messages, extensions, events, open questions |
+| MHI wire protocol in [packet-net/modem-host](https://github.com/packet-net/modem-host/blob/main/docs/wire-format.md) | standard-track target requirements and exact draft wire encoding, session, messages, extensions, events, open questions |
 | [docs/ninotnc-profile.md](docs/ninotnc-profile.md) | NinoTNC device profile: metadata/config keys, protocol wrapper, mode payload profiles, bootloader escape and remaining standard gaps |
 | [docs/mode-1-3.md](docs/mode-1-3.md) | mode 1/3 C4FSK parameters, waveform, fixed-point TX/RX engines and host limits |
 | [docs/mode-5-9.md](docs/mode-5-9.md) | mode 5/9 QPSK waveform, IL2P+CRC framing, fixed-point TX/RX engines and limits |

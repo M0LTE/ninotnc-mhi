@@ -15,7 +15,7 @@ the time. Rebuild and verify the selected image before a new bench run.
 
 
 This records the test coverage and measured results for the firmware, the
-version 2 standard-track draft host protocol, the fixed-point C4FSK, PSK,
+standard-track draft host protocol, the fixed-point C4FSK, PSK,
 GFSK and AFSK engines and the single-mode images. Technical details are in
 `docs/design.md`, `docs/mode-5-9.md`, `docs/mode-8-10-11.md`,
 `docs/mode-0-2-4-7-12-14.md` and the MHI wire protocol
@@ -63,7 +63,7 @@ GFSK and AFSK engines and the single-mode images. Technical details are in
   the built hex, either target's bootloader bytes, signature
   line, config words and both 256GP/512GP build helpers)
   and `tests/test_tools.py` (7 checks).
-- `make python-test`: `tests/test_ninotnc_host.py` (version 2 framing, feature negotiation, host session reliability,
+- `make python-test`: `tests/test_ninotnc_host.py` (MHI framing, feature negotiation, host session reliability,
   lifetime synthesis, events, metadata, config, flasher and bootloader
   protocol against in-process fakes).
 
@@ -1173,7 +1173,7 @@ Final bounded OFDM build additions and verification:
   an unlocated address, 29 to Everyone, up to 31 to a located peer; the
   metadata maximum datagram and `HELLO_ACK` limit are 31. Peer key
   binding now clears a host-created unknown-key placeholder so the first
-  decoded burst binds the real station correctly. MHI v2 has no wire
+  decoded burst binds the real station correctly. MHI has no wire
   message for PathReport or BurstNotDecoded and reply waits are not
   measured, so those capabilities stay clear and no synthetic adaptive
   event is emitted.
