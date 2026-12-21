@@ -95,8 +95,10 @@ directly (the Makefile target does not forward `--samples`).
   for 256GP or
   `https://raw.githubusercontent.com/ninocarrillo/flashtnc/master/N9600A-v4-44.hex`
   for 512GP.
-- Use a bench radio or dummy load. The firmware transmits only when the
-  host sends `SEND`; SW2 does nothing.
+- For receive-only checks, disconnect the PTT line before opening a host
+  session. Stock-compatible modes key on host sends. During an active
+  session OFDM can also key automatically for reports, queries, address
+  announcements and identification. SW2 does nothing.
 - Set SW3 **TDC open** (AC coupling). Set LVL and RG for the radio/audio
   source. SW1 is ignored by all images and its nibble is reported in
   metadata.

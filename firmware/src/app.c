@@ -14,6 +14,7 @@
 
 #include "board.h"
 #include "app.h"
+#include "pulse.h"
 #include "host/wire.h"
 #include "modem/ax25.h"
 #include "modem/hdlc.h"
@@ -546,15 +547,13 @@ static uint32_t g_psk_last_failures;
 #endif
 
 /* LEDs and time. */
-static uint16_t g_pkt_led_until;
-static uint16_t g_crc_led_until;
+static pulse_t g_pkt_led;
+static pulse_t g_crc_led;
 #if APP_MODE == 192
-static uint16_t g_pkt_led_second_at;
-static uint16_t g_pkt_led_second_until;
-static uint16_t g_crc_led_second_at;
-static uint16_t g_crc_led_second_until;
+static pulse_t g_pkt_led_second;
+static pulse_t g_crc_led_second;
 #endif
-static uint16_t g_own_tail_until;
+static pulse_t g_own_tail;
 static uint8_t g_busy_state;
 static uint16_t g_last_occ_ms;
 static uint16_t g_occ_sec_ms;
@@ -647,6 +646,7 @@ typedef struct {
 static stored_addr_t g_addrs[MAX_ADDRESSES];
 static uint8_t g_addr_count;
 static uint8_t g_everyone_congestion_full;
+static uint8_t g_retry_writable;
 
 /* TX queue and active transmit metadata. */
 #if APP_MODE == 192
@@ -1447,15 +1447,42 @@ static void queue_clear_all(void)
     g_outcome_reserve = 0u;
     g_queue_order = 0ul;
     g_everyone_congestion_full = 0u;
+    g_retry_writable = 0u;
     for (i = 0u; i < MAX_ADDRESSES; i++) {
         g_addrs[i].congestion_full = 0u;
+    }
+}
+
+/* A radio kickoff can free a slot while the event ring is full.
+ * Keep each mark until its writable edge has actually been queued. */
+static void service_writable(void)
+{
+    uint8_t i;
+    if (g_closing || !g_session_active || queue_total_used() >= MAX_QUEUE) {
+        return;
+    }
+    g_retry_writable = 0u;
+    if (g_everyone_congestion_full) {
+        if (emit_congestion(ADDR_IDX_EVERYONE, 1u)) {
+            g_everyone_congestion_full = 0u;
+        } else {
+            g_retry_writable = 1u;
+        }
+    }
+    for (i = 0u; i < g_addr_count; i++) {
+        if (g_addrs[i].valid && g_addrs[i].congestion_full) {
+            if (emit_congestion(i, 1u)) {
+                g_addrs[i].congestion_full = 0u;
+            } else {
+                g_retry_writable = 1u;
+            }
+        }
     }
 }
 
 static uint8_t queue_remove(uint8_t slot, uint8_t emit_reason, uint8_t reason)
 {
     uint32_t tag = g_txq[slot].tag;
-    uint8_t i;
 
     if (!g_txq[slot].used) {
         return 0u;
@@ -1469,18 +1496,7 @@ static uint8_t queue_remove(uint8_t slot, uint8_t emit_reason, uint8_t reason)
     if (queue_total_used() == 0u) {
         g_queue_order = 0ul;
     }
-    if (!g_closing && g_session_active && queue_total_used() < MAX_QUEUE) {
-        if (g_everyone_congestion_full) {
-            congestion_set(ADDR_IDX_EVERYONE, 0u);
-            (void)emit_congestion(ADDR_IDX_EVERYONE, 1u);
-        }
-        for (i = 0u; i < g_addr_count; i++) {
-            if (g_addrs[i].valid && g_addrs[i].congestion_full) {
-                congestion_set(i, 0u);
-                (void)emit_congestion(i, 1u);
-            }
-        }
-    }
+    service_writable();
     return 1u;
 }
 
@@ -1660,7 +1676,7 @@ static uint8_t host_start_session(const uint8_t *payload, uint16_t len)
     g_close_queued = 0u;
     g_session_active = 1u;
     g_last_host_ms = g_ms_ticks;
-    g_own_tail_until = 0u;
+    pulse_arm(&g_own_tail, 0u, 0u, 0u);
     g_busy_state = 0u;
     for (i = 0u; i < RX_SLOTS; i++) {
         g_rx_full[i] = 0u;
@@ -3322,7 +3338,7 @@ static void service_ofdm_pot(void)
         }
         return;
     }
-    if (now < g_ofdm_pot_next_ms) {
+    if ((int32_t)(now - g_ofdm_pot_next_ms) < 0) {
         return;
     }
     tx_busy = (uint8_t)((g_tx_state != TX_IDLE || g_tx_active.active) ? 1u : 0u);
@@ -3403,7 +3419,7 @@ static void service_ofdm_rx(void)
         g_ofdm_rx_ready = 1u;
     }
 #if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
-    rx_busy = m0_rx_busy(&g_ofdm_work.rx);
+    rx_busy = g_ofdm_rx_ready && m0_rx_busy(&g_ofdm_work.rx);
 #endif
     while (budget-- > 0u && g_psk_adc_tail != g_psk_adc_head) {
         int16_t sample = g_psk_adc_ring[g_psk_adc_tail];
@@ -3455,7 +3471,7 @@ static void tx_kickoff(void)
         return;
     }
 #if defined(M0_OFDM_ENABLE_Z32) && M0_OFDM_ENABLE_Z32
-    if (m0_rx_busy(&g_ofdm_work.rx) != 0u) {
+    if (g_ofdm_rx_ready && m0_rx_busy(&g_ofdm_work.rx) != 0u) {
         return;
     }
 #endif
@@ -3878,7 +3894,7 @@ static void service_tx_completion(void)
         if (g_tx_active.internal_report != 0u) {
             uint8_t kind = g_tx_active.internal_report;
             g_tx_active.active = 0u;
-            g_own_tail_until = (uint16_t)(g_ms_ticks + OWN_TAIL_MS);
+            pulse_arm(&g_own_tail, g_ms_ticks, 0u, OWN_TAIL_MS);
             if (kind == 1u && !g_ofdm_ident.pending &&
                 m0_adapt_ident_due(&g_ofdm_adapt, g_uptime_ms)) {
                 ofdm_queue_ident(0u, 0u, 0ul);
@@ -3888,7 +3904,7 @@ static void service_tx_completion(void)
 #endif
         if (emit_transmitted()) {
             g_tx_active.active = 0u;
-            g_own_tail_until = (uint16_t)(g_ms_ticks + OWN_TAIL_MS);
+            pulse_arm(&g_own_tail, g_ms_ticks, 0u, OWN_TAIL_MS);
         }
     }
 }
@@ -3915,14 +3931,6 @@ static void service_host_timeout(void)
     if ((uint16_t)(g_ms_ticks - g_last_host_ms) >= LEASE_TIMEOUT_MS) {
         session_deactivate();
     }
-}
-
-static uint8_t pulse_time_before(uint16_t now, uint16_t deadline)
-{
-    if (deadline == 0u) {
-        return 0u;
-    }
-    return (uint8_t)((int16_t)(now - deadline) < 0);
 }
 
 static uint8_t rx_busy_now(void)
@@ -3989,9 +3997,9 @@ static uint8_t rx_energy_now(void)
 static void service_channel_and_occupancy(void)
 {
     uint16_t now = g_ms_ticks;
-    uint8_t own_now = (uint8_t)((g_tx_state != TX_IDLE) ||
-                                g_tx_active.active ||
-                                pulse_time_before(now, g_own_tail_until));
+    uint8_t tail = pulse_poll(&g_own_tail, now);
+    uint8_t own_now = (uint8_t)(g_tx_state != TX_IDLE ||
+                                g_tx_active.active || tail);
     uint8_t rx_dcd = rx_busy_now();
     uint8_t rx_energy = rx_energy_now();
     uint8_t busy = (uint8_t)(own_now || rx_dcd);
@@ -4073,28 +4081,26 @@ static void service_channel_and_occupancy(void)
 
 static void pulse_pkt_led(void)
 {
-    g_pkt_led_until = (uint16_t)(g_ms_ticks + PKT_LED_MS);
+    pulse_arm(&g_pkt_led, g_ms_ticks, 0u, PKT_LED_MS);
 }
 
 static void pulse_crc_led(void)
 {
-    g_crc_led_until = (uint16_t)(g_ms_ticks + CRC_LED_MS);
+    pulse_arm(&g_crc_led, g_ms_ticks, 0u, CRC_LED_MS);
 }
 
 #if APP_MODE == 192
 static void pulse_pkt_led_double(void)
 {
     uint16_t now = g_ms_ticks;
-    g_pkt_led_until = (uint16_t)(now + PKT_LED_MS);
-    g_pkt_led_second_at = (uint16_t)(now + 2u * PKT_LED_MS);
-    g_pkt_led_second_until = (uint16_t)(now + 3u * PKT_LED_MS);
+    pulse_arm(&g_pkt_led, now, 0u, PKT_LED_MS);
+    pulse_arm(&g_pkt_led_second, now, 2u * PKT_LED_MS, PKT_LED_MS);
 }
 
 static void pulse_crc_led_second(void)
 {
     uint16_t now = g_ms_ticks;
-    g_crc_led_second_at = (uint16_t)(now + 2u * CRC_LED_MS);
-    g_crc_led_second_until = (uint16_t)(now + 3u * CRC_LED_MS);
+    pulse_arm(&g_crc_led_second, now, 2u * CRC_LED_MS, CRC_LED_MS);
 }
 #endif
 
@@ -4305,33 +4311,16 @@ static void service_host_rx(void)
 static void service_leds(void)
 {
     uint16_t now = g_ms_ticks;
-    uint8_t rx_dcd = rx_busy_now();
-    uint8_t pkt_on = pulse_time_before(now, g_pkt_led_until) ? 1u : 0u;
-    uint8_t crc_on = pulse_time_before(now, g_crc_led_until) ? 1u : 0u;
+    uint8_t rx_dcd;
+    uint8_t pkt_on = pulse_poll(&g_pkt_led, now);
+    uint8_t crc_on = pulse_poll(&g_crc_led, now);
 
 #if APP_MODE == 192
-    if (g_pkt_led_second_until != 0u) {
-        if (time_after16(now, g_pkt_led_second_at) &&
-            pulse_time_before(now, g_pkt_led_second_until)) {
-            pkt_on = 1u;
-        }
-        if (time_after16(now, g_pkt_led_second_until)) {
-            g_pkt_led_second_at = 0u;
-            g_pkt_led_second_until = 0u;
-        }
-    }
-    if (g_crc_led_second_until != 0u) {
-        if (time_after16(now, g_crc_led_second_at) &&
-            pulse_time_before(now, g_crc_led_second_until)) {
-            crc_on = 1u;
-        }
-        if (time_after16(now, g_crc_led_second_until)) {
-            g_crc_led_second_at = 0u;
-            g_crc_led_second_until = 0u;
-        }
-    }
-    rx_dcd = (uint8_t)(((g_ofdm_work.rx.state != 0u) ||
-                        g_ofdm_rx_energy > 2048u) ? 1u : 0u);
+    pkt_on |= pulse_poll(&g_pkt_led_second, now);
+    crc_on |= pulse_poll(&g_crc_led_second, now);
+    rx_dcd = rx_energy_now();
+#else
+    rx_dcd = rx_busy_now();
 #endif
     PIN_PKT_LAT = pkt_on;
     PIN_CRC_LAT = crc_on;
@@ -4430,10 +4419,8 @@ void app_init(void)
     g_ofdm_pot_band = 0u;
     g_ofdm_pot_valid = 0u;
     g_ofdm_pot_cap = M0_ADAPT_FASTEST_FORMAT;
-    g_pkt_led_second_at = 0u;
-    g_pkt_led_second_until = 0u;
-    g_crc_led_second_at = 0u;
-    g_crc_led_second_until = 0u;
+    pulse_arm(&g_pkt_led_second, 0u, 0u, 0u);
+    pulse_arm(&g_crc_led_second, 0u, 0u, 0u);
     ofdm_rx_configure();
     g_ofdm_rx_ready = 1u;
     g_ofdm_tx_active = 0u;
@@ -4489,12 +4476,12 @@ void app_init(void)
     g_addr_count = 0u;
     memset(g_addrs, 0, sizeof(g_addrs));
     g_queue_order = 0u;
-    g_own_tail_until = 0u;
+    pulse_arm(&g_own_tail, 0u, 0u, 0u);
     g_busy_state = 0u;
     occupancy_reset();
 
-    g_pkt_led_until = (uint16_t)(g_ms_ticks + BOOT_BLINK_MS);
-    g_crc_led_until = 0u;
+    pulse_arm(&g_pkt_led, g_ms_ticks, 0u, BOOT_BLINK_MS);
+    pulse_arm(&g_crc_led, 0u, 0u, 0u);
 
     IFS0bits.U1RXIF = 0;
     IFS0bits.U1TXIF = 0;
@@ -4510,6 +4497,7 @@ void app_service(void)
 {
     ClrWdt();
 
+    service_host_timeout();
     service_host_rx();
 #if APP_MODE == 192
     service_ofdm_rx();
@@ -4531,8 +4519,10 @@ void app_service(void)
     tx_kickoff();
     service_rx_frames();
     service_close();
-    service_host_timeout();
     host_pump_tx();
+    if (g_retry_writable) {
+        service_writable();
+    }
     service_channel_and_occupancy();
     service_leds();
 }

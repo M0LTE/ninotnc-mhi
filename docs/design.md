@@ -152,7 +152,8 @@ Queue and address semantics:
   Accepting the fourth queued datagram raises `CONGESTION(writable=false)`
   for its destination; sends refused while full also mark the destination
   if it is known (or `Everyone`). When a slot frees, each marked address
-  gets `CONGESTION(writable=true)`.
+  gets `CONGESTION(writable=true)`. If the event ring lacks space, the
+  main loop retries each undelivered edge while a slot is available.
 - Up to eight non-`Everyone` destinations are remembered by the contract
   CRC-32 address key in first-sent order. The first accepted send raises
   one Configured `LINK_STATE`; `SNAPSHOT` returns those entries. Key-only
@@ -664,9 +665,9 @@ RX:
 
 ## Bootloader escape and handoff
 
-The stock bootloader remains at PC `0x029400..0x02afeb` with the six
-config words at `0x02aff0..0x02affb`; the application linker region ends
-before `0x029400`. There are two entry paths:
+The linker reserves the stock bootloader and configuration region from
+PC `0x029400` on 256GP or `0x054400` on 512GP. Both targets support
+two entry paths.
 
 - Native: reliable `ENTER_BOOTLOADER` (0x2b, empty payload). The firmware
   emits the transport ACK, waits for the UART TX ring and shift register
@@ -680,9 +681,9 @@ before `0x029400`. There are two entry paths:
 
 `board_enter_stock_bootloader()` disables GIE, Timer3, ADC and UART
 interrupts, drops PTT and LEDs, returns OC1 to mid-scale, clears the
-watchdog, loads `w0 = 0x2000`, and calls PC `0x029400` (the same entry
-point and argument as stock). The bootloader then answers `K`, accepts
-`V` (returns `d` for 256GP), Intel HEX lines and `R` reset. The native
+watchdog, loads `w0 = 0x2000`, and calls the target's bootloader entry.
+The bootloader then answers `K`, accepts
+`V` (returns `d` for 256GP or `D` for 512GP), Intel HEX lines and `R` reset. The native
 flasher uses this path, and falls back to probing `V` if the bootloader's
 ready `K` is missed. See `docs/bootloader.md`.
 
@@ -711,8 +712,11 @@ buffers. `handle_enter_bootloader()` waits for the UART drain with
 
 The millisecond tick used for retries, lease, occupancy, own-busy tail
 and LED pulses is 58 Timer3 samples (1.0069 ms, about 0.7% slow) for cheap
-wrap-safe 16-bit comparisons. Pulse deadline helpers treat zero as
-expired because the 16-bit tick wraps through 0x8000 every 32.8 s. The
+wrap-safe 16-bit comparisons. The main loop checks the lease before
+dispatching work. It polls each LED and own-busy pulse every pass,
+including during transmission. Equal start and end ticks mark a disarmed
+pulse. An end tick of zero is valid, and an expired pulse stays disarmed
+through subsequent wraps. The
 64-bit modem clock counts Timer3 ticks at 57.604 kHz; event timestamps
 and airtime use it.
 
