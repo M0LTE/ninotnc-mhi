@@ -94,9 +94,8 @@ APP_MODE_DEF := 192
 ifeq ($(CHIP),512)
 FW_VERSION := 0.7.2
 TARGET_DEFS += -DM0_OFDM_ENABLE_Z32=1
-# The OFDM tables are marked __prog__ in m0_prog.h so the compiler manages
-# PSV page selection while the upper data window maps the work union; small
-# constants elsewhere stay in data.
+# m0_prog.h uses explicit table reads for OFDM constants so the upper
+# data window stays mapped to the work union. Keep small constants in RAM.
 APP_CFLAGS_EXTRA := -mconst-in-data
 OFDM_CODEC_SRC := firmware/src/modem/m0_ofdm_z32.c
 else
@@ -201,7 +200,7 @@ $(APP_ELF): $(MODE_STAMP) $(FW_SOURCES) firmware/src/board.h firmware/src/app.h 
 		firmware/src/modem/gfsk_tables.inc \
 		firmware/src/modem/ofdm.c firmware/src/modem/ofdm.h firmware/src/modem/ofdm_tables.inc \
 		firmware/src/modem/m0_ofdm.c firmware/src/modem/m0_ofdm_z32.c \
-		firmware/src/modem/m0_ofdm.h \
+		firmware/src/modem/m0_ofdm.h firmware/src/modem/m0_prog.h \
 		firmware/src/modem/m0_adapt.c firmware/src/modem/m0_adapt.h \
 		firmware/src/modem/m0_header_gen.inc firmware/src/modem/m0_header_decode.inc \
 		firmware/src/modem/m0_payload_base_tables.inc firmware/src/modem/m0_format_table.inc \
@@ -248,7 +247,7 @@ $(BUILD_DIR)/test_wire: tests/test_wire.c firmware/src/host/wire.c \
 OFDM_TEST_SOURCES := tests/test_ofdm.c firmware/src/modem/ofdm.c \
 		firmware/src/modem/ofdm.h firmware/src/modem/ofdm_tables.inc \
 		firmware/src/modem/m0_ofdm.c firmware/src/modem/m0_ofdm_z32.c \
-		firmware/src/modem/m0_ofdm.h \
+		firmware/src/modem/m0_ofdm.h firmware/src/modem/m0_prog.h \
 		firmware/src/modem/m0_adapt.c firmware/src/modem/m0_adapt.h \
 		firmware/src/modem/m0_header_gen.inc firmware/src/modem/m0_header_decode.inc \
 		firmware/src/modem/m0_payload_base_tables.inc firmware/src/modem/m0_format_table.inc \
@@ -293,7 +292,7 @@ $(BUILD_DIR)/test_ofdm_z32: $(OFDM_TEST_SOURCES)
 		firmware/src/modem/m0_ofdm_z32.c firmware/src/modem/m0_adapt.c
 
 $(BUILD_DIR)/test_adapt: tests/test_adapt.c firmware/src/modem/m0_adapt.c \
-		firmware/src/modem/m0_adapt.h
+		firmware/src/modem/m0_adapt.h firmware/src/modem/m0_prog.h
 	@mkdir -p $(BUILD_DIR)
 	$(CC) -O2 -Wall -Wextra -DM0_OFDM_ENABLE_Z32=1 -Ifirmware/src -o $@ tests/test_adapt.c \
 		firmware/src/modem/m0_adapt.c
@@ -440,8 +439,9 @@ $(BUILD_DIR)/qpsk_rx_decode: tools/qpsk_rx_decode.c firmware/src/modem/qpsk_rx.c
 		tools/qpsk_rx_decode.c firmware/src/modem/qpsk_rx.c \
 		firmware/src/modem/il2p.c firmware/src/modem/ax25.c -lm
 
+PDN_SAMPLES ?= ../pdn-soundmodem/samples
 qpsk-rx-oracle: $(BUILD_DIR)/qpsk_rx_decode
-	python3 tools/qpsk_rx_fixtures.py --decoder $(BUILD_DIR)/qpsk_rx_decode
+	python3 tools/qpsk_rx_fixtures.py --decoder $(BUILD_DIR)/qpsk_rx_decode --samples "$(PDN_SAMPLES)"
 
 $(BUILD_DIR)/gen_afsk_wav: tools/gen_afsk_wav.c firmware/src/modem/afsk_tx.c \
 		firmware/src/modem/afsk_tx.h firmware/src/modem/afsk_tables.inc \

@@ -41,7 +41,6 @@ class Target:
     boot_blob_sha256: str
     signature_line: str
     signature_upper: int
-    hex_limit: int
 
     @property
     def default_boot(self) -> pathlib.Path:
@@ -82,7 +81,6 @@ TARGETS = {
             "73b848db829b66edc6326ea76050db63ed3a53eb01e9ec8ecb412a4a63b6fbce"),
         signature_line=":102800002f08b000889fbe008a9fbe008c9fbe002c",
         signature_upper=0x0005,
-        hex_limit=0x90000,
     ),
     "512gp": Target(
         key="512gp",
@@ -98,7 +96,6 @@ TARGETS = {
             "fe6cb6a473b7e4ef58625bdc893ae8c936cbce429b8440a3aab57221939d7c66"),
         signature_line=":108800002f08b000889fbe008a9fbe008c9fbe00cc",
         signature_upper=0x000A,
-        hex_limit=0xB0000,
     ),
 }
 
@@ -155,6 +152,8 @@ def parse_ihex(text: str) -> dict[int, int]:
             raise ValueError(f"line {lineno}: data after EOF record")
         if not line.startswith(":"):
             raise ValueError(f"line {lineno}: record does not start with ':'")
+        if any(c.isspace() for c in line):
+            raise ValueError(f"line {lineno}: whitespace inside record")
         try:
             raw = bytes.fromhex(line[1:])
         except ValueError as exc:
@@ -167,6 +166,8 @@ def parse_ihex(text: str) -> dict[int, int]:
         offset = (raw[1] << 8) | raw[2]
         rectype = raw[3]
         data = raw[4:4 + length]
+        if rectype != 0 and offset:
+            raise ValueError(f"line {lineno}: non-zero control record offset")
         if rectype == 0:
             for i, b in enumerate(data):
                 addr = upper + offset + i
@@ -207,12 +208,15 @@ def emit_ihex(mem: dict[int, int]) -> str:
     current_upper: int | None = None
     i = 0
     n = len(addrs)
+    if addrs[0] < 0 or addrs[-1] > 0xFFFFFFFF:
+        raise ValueError("address outside 32-bit Intel HEX range")
     while i < n:
         start = addrs[i]
         # Collect one contiguous run starting at start, at most 16 bytes.
         run = [mem[start]]
         j = i + 1
-        while j < n and addrs[j] == start + len(run) and len(run) < 16:
+        while (j < n and addrs[j] == start + len(run) and len(run) < 16
+               and addrs[j] >> 16 == start >> 16):
             run.append(mem[addrs[j]])
             j += 1
         upper = (start >> 16) & 0xFFFF

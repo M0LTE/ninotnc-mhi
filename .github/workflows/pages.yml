@@ -32,6 +32,12 @@ jobs:
           version: "2.10"
       - name: Build firmware images
         run: make images XC16_BIN="${{ steps.xc16.outputs.compiler-path }}"
+      - name: Verify bootloader, configuration and application vectors
+        run: |
+          for image in firmware/build/N9600A*.hex; do
+            python3 tools/verify_image.py "$image"
+            python3 tests/test_image.py "$image"
+          done
       - name: Assemble site
         run: |
           mkdir -p _site/firmware

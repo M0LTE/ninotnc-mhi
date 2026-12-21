@@ -1,7 +1,7 @@
 # NinoTNC native modem firmware
 
 Custom firmware for the **NinoTNC N9600A4r2** (Microchip
-dsPIC33EP256GP502) that keeps the stock bootloader intact while replacing
+dsPIC33EP256GP502, with an experimental dsPIC33EP512GP502 build) that keeps the stock bootloader intact while replacing
 the host interface and modem application.
 
 - **v0.4.0 mule**: a 1200 baud Bell 202 AFSK AX.25 plain-profile modem
@@ -63,7 +63,7 @@ A browser-based flasher is published at
 Chromium-based browser, enters the stock bootloader through the legacy
 recovery sequence (from stock or custom firmware), flashes MHI images
 built from the current source or a local Intel HEX file, and can restore
-the stock NinoTNC v3.44 image. The source is in `web/` and deploys through
+the stock NinoTNC v3.44 image on 256GP boards. The source is in `web/` and deploys through
 `.github/workflows/pages.yml`.
 
 The baseline schematic is the published
@@ -89,15 +89,15 @@ the repository; they are release assets. Tags with a suffix such as
 | Item | Result |
 |---|---|
 | Schematic pin/peripheral analysis | done, cross-checked against stock v3.44 PPS and GPIO setup |
-| Firmware builds with XC16 v2.10 | yes, -O2; mule 23908 bytes application, modes 1/3 31362 bytes program memory (19694 static data, 8978 stack headroom), mode 5/11 65805/65775 bytes program memory (20792 static data, 7880 stack headroom), modes 8/10 56607/56613 bytes program memory (20580 static data, 8092 stack headroom), mode 9 65790 bytes program memory (20792 static data, 7880 stack headroom), mode 0 32832 bytes program memory (19612 static data, 9060 stack headroom), modes 2/4 32886/32898 bytes program memory (20196 static data, 8476 stack headroom), mode 7 42090 bytes program memory (21816 static data, 6856 stack headroom), mode 12 42072 bytes program memory (21232 static data, 7440 stack headroom), mode 14 42129 bytes program memory (21816 static data, 6856 stack headroom), OFDM v0.6.1 100828 application bytes, 512GP OFDM v0.7.2 125508 application bytes |
-| Host tests (`make host-test`) | 1047 AFSK/modem checks, wire codec tests, 250 C4FSK checks, 5336 IL2P checks, 884 M0LTE bounded formats 192-198 OFDM checks, 1419 extended 512GP OFDM checks, 176 OFDM adaptive-selection and adaptive-drive checks, 168204 QPSK TX checks, 288685 BPSK TX checks, 1662 PSK RX checks, 152 AFSK new-mode checks and 547 GFSK checks pass |
+| Firmware builds with XC16 v2.10 | 15 images for 256GP and one experimental OFDM image for 512GP. See [validation](docs/validation.md) for historical memory and timing measurements. |
+| Host tests (`make host-test`) | C modem and wire protocol tests, including both OFDM variants |
 | pdn-soundmodem C4FSK oracle | mode 3/1 TX WAVs and hardware captures decode as `c4fsk9600`/`c4fsk19200` with IL2P+CRC ok; firmware C4FSK RX decodes pdn-generated 57.6 kHz recordings and both hardware captures; host 99% OBW: mode 3 2.84 kHz, mode 1 5.50 kHz; hardware captures through the capture-only rig measure 3.13 kHz and 6.32 kHz |
 | pdn-soundmodem PSK oracle | mode 5/8/9/10/11 TX WAVs decode with IL2P+CRC; 99% OBW: mode 8 351.6 Hz, mode 5 1.87 to 1.97 kHz, mode 10 1392 Hz, mode 9 351.6 Hz, mode 11 1378 Hz; RX decodes pdn 10/10 all five, QtSoundModem 10/10 (qpsk2400 8/8), stock NinoTNC bpsk300 6/6, bpsk1200 6/6, qpsk600 6/6, qpsk2400 8/8, qpsk3600 3/3, demo 1/1; off-air beacon XFAIL |
 | pdn-soundmodem GFSK/AFSK oracle | modes 0/2/4/7/12/14 TX WAVs decode as `fsk9600`, `fsk9600-il2p`, `fsk4800-il2p`, `afsk1200-il2p`, `afsk300`, `afsk300-il2pc`; host 99% OBW: mode 0 5541 Hz, mode 2 4641 Hz, mode 4 2841 Hz, mode 7 2405 Hz, modes 12/14 337.5 Hz; firmware RX decodes stock v3.44 AFSK fixtures and pdn GFSK fixtures; final images decode single-burst live USB injection |
-| Flashable images | mule v0.4.0 (2394 hex lines), modes 0/2/4 v0.4.0 (3676/3680/3681 lines), modes 1/3 v0.4.0 (3554/3554 lines), modes 5/8/9/10/11 v0.4.0 (6425/5658/6423/5659/6422 lines), modes 7/12/14 v0.4.0 (4447/4446/4451 lines), OFDM v0.6.1 (7203 lines) and 512GP OFDM v0.7.2 (8489 lines), built from source by `make images` and published as GitHub release assets |
-| Bootloader checks | exact `flashtnc.py` 256GP signature line, stock bootloader bytes, config words, reset/vector checks pass |
-| Host library and flasher | `tools/ninotnc_host.py`, `tools/ninotnc_flash.py`; 40 host/flasher tests pass |
-| Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; all fifteen implemented images verified through the USB audio interface: TX captures decode with the pdn/M0LTE reference decoders and live RX injection yields `RECEIVED`; v0.4.0 modes 0/1/2/3/4/5/7/8/9/10/11/12/14 and experimental OFDM v0.6.0/v0.6.1 checked for protocol 2 handshake, metadata, TX timing config, protocol in metadata and native/legacy reflash; stock v3.44 TX/RX and `LostADCSmp` baseline recorded for all equivalent stock modes; deterministic sim30 cycle tests in `make perf-test`; stock over-air interoperability and two-way over-air OFDM-FM still pending; see [docs/validation.md](docs/validation.md) |
+| Flashable images | `make images` writes the complete images to `firmware/build/N9600A-*.hex`. The intermediate `app.hex` is application-only. |
+| Bootloader checks | `tools/verify_image.py` checks the target signature, stock bootloader, config words, reset and interrupt vectors on both targets |
+| Host library and flasher | Run `make python-test` and `node --test web/flasher.test.mjs` |
+| Physical N9600A4r2 bench | flashed on `pi@radio3` 2026-12-20; all fifteen 256GP images at that time verified through the USB audio interface: TX captures decode with the pdn/M0LTE reference decoders and live RX injection yields `RECEIVED`; v0.4.0 modes 0/1/2/3/4/5/7/8/9/10/11/12/14 and experimental OFDM v0.6.0/v0.6.1 checked for protocol 2 handshake, metadata, TX timing config, protocol in metadata and native/legacy reflash; stock v3.44 TX/RX and `LostADCSmp` baseline recorded for all equivalent stock modes; deterministic sim30 cycle tests in `make perf-test`; stock over-air interoperability and two-way over-air OFDM-FM still pending; see [docs/validation.md](docs/validation.md) |
 
 ## What it does
 
@@ -105,7 +105,8 @@ the repository; they are release assets. Tags with a suffix such as
   USB-UART, `0x00` + COBS + `0x00` framing, CRC-16/X.25, versioned
   messages, stop-and-wait reliable sequences with ACKs and 400 ms
   retransmit, PING/PONG heartbeat and 5 s lease. `HELLO`/`HELLO_ACK`
-  negotiate contract capabilities (`0x070f` on adaptive OFDM, `0x070e`
+  negotiate contract capabilities (`0x070f` on 256GP adaptive OFDM,
+  `0x170f` on 512GP adaptive OFDM with Quality, `0x070e`
   on the other images) separately from
   protocol features (`0x07`: metadata, management/config, profile
   extensions). Requests cover identity, send, cancel, snapshot, metadata,
@@ -118,8 +119,7 @@ the repository; they are release assets. Tags with a suffix such as
   protocol 0 (`Ax25Frame`) uses the stock AX.25-shaped payload; non-zero
   protocols use a `<0xFF><protocol><datagram>` profile encapsulation on
   air (first byte 0xFF cannot begin an AX.25 address) and are unwrapped on
-  receive. Future modes such as OFDM-FM should carry protocol natively
-  rather than using this profile wrapper.
+  receive. OFDM-FM carries the protocol byte natively.
 - **Mule over the air**: AX.25 frames in HDLC with CRC-16/X.25 FCS, Bell
   202 AFSK at 1200 baud, 48 samples per bit, 16 opening flags, 300 ms
   default key-up lead and 20 ms default PTT tail.
@@ -149,13 +149,14 @@ the repository; they are release assets. Tags with a suffix such as
   (`tx_keyup_ms`, default 0 ms PSK/C4FSK/AFSK/GFSK / 300 ms mule), NinoTNC
   preamble TXDELAY (all single-mode v0.4.0 images; default 50 ms = 32 bits
   mode 9, 180 bits mode 5, 120 bits mode 11, 24 bits mode 8, 60 bits mode
-  10, 480 bits mode 3, 960 bits mode 1, 60 bits mode 7, 16 bits modes 2/4,
-  30 bits mode 12 and 16 bits mode 14) and PTT tail after audio
+  10, 480 bits mode 3, 960 bits mode 1, 60 bits mode 7, 480 bits modes 0/2,
+  240 bits mode 4, 24 bits mode 12 and 16 bits mode 14) and PTT tail after audio
   (`tx_tail_ms`, default 20 ms), each 0..2550 ms. Settings persist
   across sessions until reboot, apply from the next burst and appear in
   metadata. `SEND` carries no timing fields.
 - **Bootloader**: native `ENTER_BOOTLOADER` request ACKs and hands over
-  to the stock bootloader at PC `0x029400`; the idle-state `C0 0D 37 C0`
+  to the stock bootloader at PC `0x029400` (256GP) or `0x054400` (512GP).
+  The idle-state `C0 0D 37 C0`
   scanner keeps stock `flashtnc.py` and `ninotnc_flash.py --legacy`
   working as recovery paths.
 - **OFDM-FM codec and format selection**: M0LTE.OfdmFm standard formats
@@ -191,10 +192,10 @@ the repository; they are release assets. Tags with a suffix such as
   decodable 1200 baud AFSK `firmware/build/hello-world.wav` recording.
 
 Not implemented: KISS on the host port, CSMA, multi-mode operation in one
-image, digipeating, connected-mode AX.25 (host side), sampling TX delay
-pot RV2, SW2 TEST TX, an equaliser/timing diversity/soft-erasure RS in
+image, digipeating, connected-mode AX.25 (host side), using RV2 for TX delay
+(OFDM uses it for the format ceiling), SW2 TEST TX, an equaliser/timing diversity/soft-erasure RS in
 the PSK receiver, timing diversity or frequency bank in the C4FSK
-receiver, persistent configuration across reboot, RX quality metadata,
+receiver, persistent configuration across reboot, RX quality outside 512GP OFDM,
 and calibrated hardware audio/RF measurement.
 
 ## Quick start
@@ -207,17 +208,19 @@ Python standard library (termios fallback when pyserial is absent).
 
 ```sh
 make XC16_BIN=/opt/microchip/xc16/v2.10/bin firmware   # mule v0.4.0
-make MODE=ofdm XC16_BIN=/opt/microchip/xc16/v2.10/bin firmware   # experimental OFDM v0.6.1 (format 192 TX, bounded 192-198 codec)
+make MODE=ofdm XC16_BIN=/opt/microchip/xc16/v2.10/bin firmware   # experimental OFDM v0.6.1 (adaptive formats 192-198)
 make CHIP=512 MODE=ofdm XC16_BIN=/opt/microchip/xc16/v2.10/bin firmware   # offline-prepared 512GP OFDM v0.7.2
 make images XC16_BIN=/opt/microchip/xc16/v2.10/bin   # all sixteen images
-make test
+make test XC16_BIN=/opt/microchip/xc16/v2.10/bin
+node --test web/flasher.test.mjs
 make wav direwolf-test   # optional Dire Wolf atest decode of AFSK hello WAV
 make qpsk-wav            # PSK WAV samples at 50 ms default preamble
 make c4fsk-wav           # C4FSK mode 3/1 WAV samples
 make afsk-wav            # AFSK mode 7/12/14 WAV samples
 make gfsk-wav            # GFSK mode 0/2/4 WAV samples
 make qpsk-rx-oracle      # host PSK RX against pdn fixtures
-make perf-test           # deterministic XC16 sim30 receiver cycle benchmark
+make perf-test XC16_BIN=/opt/microchip/xc16/v2.10/bin
+make perf-ofdm XC16_BIN=/opt/microchip/xc16/v2.10/bin
 ```
 
 `make perf-test` builds an XC16 harness for each PSK, C4FSK, GFSK and
@@ -273,7 +276,7 @@ of <https://github.com/ninocarrillo/flashtnc>, for example cloned as
 `flashtnc/` beside this repository):
 
 ```sh
-python3 flashtnc/flashtnc.py firmware/build/N9600A-native-v0.4.0.hex /dev/ttyACM0
+python3 ../flashtnc/flashtnc.py firmware/build/N9600A-native-v0.4.0.hex /dev/ttyACM0
 ```
 
 ### Host smoke test
@@ -320,8 +323,10 @@ firmware/
   src/host/                          native wire framing codec and constants
   src/modem/                         AX.25, HDLC, AFSK, GFSK, KISS (host tests only), IL2P+CRC, C4FSK TX/RX, QPSK/BPSK TX, PSK RX, AFSK/GFSK TX/RX, OFDM-FM 192-198 codec
   linker/p33EP256GP502_app.gld       application capped below PC 0x029400
+  linker/p33EP512GP502_app.gld       application capped below PC 0x054400
 bootloader/
   bootloader_256gp_v3.44.bin         stock v3.44 bootloader + config region
+  bootloader_512gp_v4.44.bin         stock v4.44 bootloader + config region
   README.md                          provenance, hashes, protocol notes
 tools/
   build_image.py                     app hex + bootloader + config -> final hex
@@ -347,7 +352,7 @@ docs/                                design, protocol, modes, validation, hardwa
 
 ## Why the image is laid out the way it is
 
-The stock bootloader lives at PC `0x029400..0x02afeb` and the six config
+On 256GP the stock bootloader lives at PC `0x029400..0x02afeb` and the six config
 words at `0x02aff0..0x02affb`. `tools/build_image.py` overlays the stock
 `bootloader/bootloader_256gp_v3.44.bin` over the linked application and
 emits canonical lowercase 16-byte Intel HEX records. That keeps the stock
@@ -359,12 +364,15 @@ bootloader's first 16 bytes at `0005:2800` as the exact text line
 
 which stock `flashtnc.py` looks for to identify a dsPIC33EP256GP target.
 The build asserts that line, the bootloader SHA-256, the config words and
-that the application does not overlap the bootloader.
+that the application does not overlap the bootloader. The 512GP build
+uses the v4.44 blob and signature at `000a:8800`. See
+[bootloader layout and recovery](docs/bootloader.md) for both targets.
 
 ## Provenance and licence
 
 The NinoTNC hardware design and the stock bootloader/firmware are the work
 of Nino Carrillo, KK4HEJ, and are GPL-3.0. The unmodified bootloader and
-configuration region from stock `N9600A-v3-44.hex` are included under
+configuration regions from stock `N9600A-v3-44.hex` and `N9600A-v4-44.hex`
+are included under
 `bootloader/` with hashes and extraction notes. This repository's own code
 is released under GPL-3.0-or-later as well; see `LICENSE`.

@@ -72,7 +72,7 @@ def verify(hex_path: pathlib.Path, boot_bin: pathlib.Path | None = None,
             break
 
     # 3. Nothing beyond the dsPIC program/config address range.
-    if any(a >= t.hex_limit for a in mem):
+    if any(a >= t.hex_boot_end for a in mem):
         errors.append("unexpected data beyond program/config space")
 
     # 4. Config words.
@@ -100,13 +100,13 @@ def verify(hex_path: pathlib.Path, boot_bin: pathlib.Path | None = None,
         target_pc = word24(mem, vec_pc * 2)
         if target_pc == default_interrupt:
             errors.append(f"{name} vector still points at __DefaultInterrupt")
-        if target_pc == 0 or target_pc >= t.boot_pc_start:
+        if (target_pc < 0x200 or target_pc >= t.boot_pc_start or target_pc % 2
+                or any(target_pc * 2 + i not in mem for i in range(3))):
             errors.append(f"{name} vector target 0x{target_pc:06x} is invalid")
 
-    # 7. Application bytes must exist below the bootloader.
-    app_addrs = [a for a in mem if a < t.hex_app_limit]
-    if not app_addrs:
-        errors.append("no application bytes below the bootloader")
+    # The reset and interrupt vectors alone are not an application.
+    if any(0x400 + i not in mem for i in range(3)) or word24(mem, 0x400) == 0xFFFFFF:
+        errors.append("missing application instruction at reset target PC 0x000200")
 
     return errors
 

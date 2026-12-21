@@ -230,8 +230,8 @@ two opening flags (reported as training + 16 bits), as documented in
 `0x0303` (default 50 ms gives 32 bits / 53.3 ms mode 9, 180 bits / 50 ms
 mode 5, 120 bits / 50 ms mode 11, 24 bits / 80 ms mode 8, 60 bits /
 50 ms mode 10, 480 bits / 50 ms mode 3, 960 bits / 50 ms mode 1, 60 bits
-mode 7, 480 bits mode 2, 240 bits mode 4, 30 bits mode 12 and 16 bits
-mode 14). Values are 0..2550 ms.
+mode 7, 480 bits modes 0 and 2, 240 bits mode 4, 24 bits mode 12 and
+16 bits mode 14). Values are 0..2550 ms.
 A `SET_CONFIG` request is atomic:
 all items are validated before any are applied. `SEND` deliberately has
 no timing fields, and host retry/reply timing stays driven by

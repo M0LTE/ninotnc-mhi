@@ -111,6 +111,24 @@ class ImageTests(unittest.TestCase):
             verify_image.verify(HEX_PATH, self.target.default_boot,
                                 self.target.key), [])
 
+    def test_missing_code_and_out_of_range_data(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "altered.hex"
+            for addr, reason in ((0x400, "reset target"),
+                                 (verify_image.word24(self.mem, 0x24 * 2) * 2, "T3 vector")):
+                mem = self.mem.copy()
+                del mem[addr]
+                path.write_text(build_image.emit_ihex(mem))
+                self.assertIn(reason, " ".join(verify_image.verify(path)))
+            path.write_text(build_image.emit_ihex(self.mem | {self.target.hex_boot_end: 0}))
+            self.assertIn("beyond", " ".join(verify_image.verify(path)))
+
+    def test_emitter_splits_records_at_address_boundary(self) -> None:
+        mem = {0xffff: 1, 0x10000: 2}
+        encoded = build_image.emit_ihex(mem)
+        self.assertIn(build_image.make_record(0xffff, 0, b"\x01"), encoded)
+        self.assertEqual(build_image.parse_ihex(encoded), mem)
+
     def test_application_stays_below_bootloader(self) -> None:
         # Check the lowest bootloader record is exactly at the target's
         # bootloader hex address and every application byte stays below it.
@@ -173,6 +191,7 @@ class TargetUnitTests(unittest.TestCase):
             mem[addr + 2] = (value >> 16) & 0xFF
             mem[addr + 3] = 0
 
+        put_word24(app_mem, 0x400, 0x260001)
         put_word24(app_mem, 0x12 * 2, 0x000400)  # default interrupt
         for vec_pc in (0x24, 0x2A, 0x2C, 0x2E):
             put_word24(app_mem, vec_pc * 2, 0x000300)
