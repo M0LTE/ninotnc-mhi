@@ -116,8 +116,8 @@ but this is a property of these profiles, not of the host interface:
   leading `0xFF` cannot begin an AX.25 address field (AX.25 address bytes
   are even values 0x40..0xBE), so protocol 0 frames remain byte-for-byte
   stock compatible. Stock peers will not decode non-zero protocol
-  wrappers (they have no host protocol byte); a future mode such as
-  OFDM-FM must carry protocol natively rather than using this wrapper.
+  wrappers (they have no host protocol byte). OFDM-FM carries the
+  protocol byte natively.
 - **OFDM-FM formats 192-198 payload profile:** the M0LTE payload codec
   carries the opaque datagram and protocol byte natively (no NinoTNC
   wrapper): the From item carries the sender's contract CRC-32 key,
@@ -256,7 +256,7 @@ parity rounding. For C4FSK modes (3, 1) `bytes = max(symbol_rate / 50 /
 4, floor(tx_preamble_ms * bit_rate / 1000 / 8))` and `bits = bytes * 8`.
 At 50 ms: mode 5 gives 180 bits, mode 8 24, mode 9 32, mode 10 60, mode
 11 120, mode 3 480 (60 bytes), mode 1 960 (120 bytes), mode 7 60, mode
-2 480, mode 4 240, mode 12 24 (8 training zeros + two opening flags) and
+0 and mode 2 480, mode 4 240, mode 12 24 (8 training zeros + two opening flags) and
 mode 14 16. Mode 0 and mode 12 AX.25 packing depends on the frame's
 bit stuffing; over-long preamble settings are refused and dropped with
 `NoLongerFits` at kickoff. Values persist
@@ -284,8 +284,8 @@ This is a NinoTNC profile feature, not a core wire protocol feature.
 
 - While idle outside a native frame, the firmware scans raw non-zero
   bytes for literal `C0 0D 37 C0` and calls the stock bootloader at PC
-  `0x029400`. Inside a native frame (leading zero through terminating
-  zero) the scanner is disabled. Stock `flashtnc.py` and
+  `0x029400` on 256GP or `0x054400` on 512GP. Inside a native frame
+  (leading zero through terminating zero) the scanner is disabled. Stock `flashtnc.py` and
   `tools/ninotnc_flash.py --legacy` use this path; stock GETALL/R probes
   are ignored harmlessly.
 - The reliable `ENTER_BOOTLOADER` request (0x2b, empty payload, negotiated
@@ -295,11 +295,28 @@ This is a NinoTNC profile feature, not a core wire protocol feature.
   bootloader ends the host session; the Python host adapter treats it like
   disconnect and synthesises `DROPPED(LinkClosed)` for outstanding accepted
   datagrams plus `CLOSED` before returning the bootloader prompt bytes.
-- The flasher waits for the bootloader raw `K`; if it is missed, it
-  probes `V` and continues if the bootloader returns its version letter.
+- Native flashing waits for the bootloader prompt `K`. If it is missed,
+  the flasher probes `V` and continues on a valid version reply. The
+  Python `--legacy` path requires `K` before asking for the version.
 - `board_enter_stock_bootloader()` disables GIE, Timer3/ADC/UART interrupts, drops PTT
-  and LEDs, returns PWM to mid-scale and enters at PC `0x029400` with
+  and LEDs, returns PWM to mid-scale and enters the target bootloader with
   `w0 = 0x2000`. Details are in `docs/bootloader.md`.
+
+## Python session lifetime
+
+Call `HostSession.pump()` regularly while idle. It services retries and
+heartbeats synchronously. After a full negotiated lease without a host
+write, the next pump or request closes the local session and raises
+`TransportError`. Start another handshake before sending more work.
+A transport error or EOF also closes the session.
+
+A transport ACK confirms a request reached the modem. Acceptance comes
+from `SEND_RESPONSE`, correlated by request sequence. A caller timeout
+leaves the result uncertain. Keep pumping for a late response before
+deciding whether to resend. Tags can repeat (including the default zero).
+Each accepted send needs one outcome, so use distinct tags if individual
+datagrams need to be identified. At session end the adapter emits one
+`DROPPED(LinkClosed)` for each remaining accepted send, then one `CLOSED`.
 
 ## Remaining gaps from the standard-track target
 

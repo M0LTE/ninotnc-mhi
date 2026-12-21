@@ -957,6 +957,85 @@ class HostSessionTests(unittest.TestCase):
         queued = session.drain_events()
         self.assertTrue(any(isinstance(e, host.Pong) for e in queued))
 
+    def test_duplicate_tags_and_refusal_preserve_each_accepted_send(self) -> None:
+        _, modem, session, _ = make_session()
+        modem.auto_transmit = False
+        session.set_identity("M0LTE")
+        me = host.LinkAddress.from_ascii("M0LTE")
+        to = host.LinkAddress.everyone()
+        for _ in range(3):
+            self.assertEqual(session.send(b"data", to, me).result, 0)
+        modem.force_queue_full = True
+        self.assertEqual(session.send(b"refused", to, me).result, 2)
+        modem.queue_reliable(host.MSG_DROPPED, struct.pack("<IB", 0, 0))
+        session.wait_for(host.Dropped)
+        session.drain_events()
+        session.disconnect()
+        self.assertEqual(session.drain_events(),
+                         [host.Dropped(0, 3), host.Dropped(0, 3), host.Closed()])
+
+    def test_late_send_response_is_reconciled_after_timeout(self) -> None:
+        transport, modem, session, _ = make_session()
+        modem.auto_transmit = False
+        session.set_identity("M0LTE")
+        transport.tick = None  # ACK arrives, response is still queued
+        with self.assertRaises(TimeoutError):
+            session.send(b"x", host.LinkAddress.everyone(),
+                         host.LinkAddress.from_ascii("M0LTE"), tag=7, timeout=0.01)
+        transport.tick = modem.tick
+        self.assertEqual(session.wait_for(host.SendResponse).result, 0)
+        session.drain_events()
+        session.disconnect()
+        self.assertEqual(session.drain_events(), [host.Dropped(7, 3), host.Closed()])
+
+    def test_stale_event_cannot_advance_reconnected_sequence(self) -> None:
+        transport, modem, session, _ = make_session()
+        transport.inject(host.encode_frame(host.MSG_CHANNEL_BUSY, b"\x01", seq=1))
+        session.handshake()
+        self.assertEqual(modem.host_acks, [])
+        self.assertEqual(session.set_identity("M0LTE", timeout=0.2).result, 0)
+        self.assertFalse(any(isinstance(e, host.ChannelBusy)
+                             for e in session.drain_events()))
+
+    def test_expired_lease_and_transport_loss_close_once(self) -> None:
+        for expired in (True, False):
+            transport, modem, session, _ = make_session()
+            modem.auto_transmit = False
+            session.set_identity("M0LTE")
+            session.send(b"x", host.LinkAddress.everyone(),
+                         host.LinkAddress.from_ascii("M0LTE"), tag=17)
+            session.drain_events()
+            before = transport.written()
+            if expired:
+                session.last_tx_time -= session.lease_ms / 1000.0 + 1
+            else:
+                def fail_read(max_bytes, timeout):
+                    raise host.TransportError("device removed")
+                transport.read = fail_read
+            with self.assertRaises(host.TransportError):
+                session.pump()
+            self.assertEqual(transport.written(), before)
+            session.disconnect()
+            self.assertEqual(session.drain_events(),
+                             [host.Dropped(17, 3), host.Closed()])
+
+    def test_oversize_request_does_not_consume_sequence(self) -> None:
+        transport, _, session, _ = make_session()
+        before = transport.written()
+        with self.assertRaisesRegex(ValueError, "frame size"):
+            session.meta_get(range(314))
+        with self.assertRaisesRegex(ValueError, "frame size"):
+            session.send(bytes(640), host.LinkAddress.everyone(),
+                         host.LinkAddress.from_ascii("M0LTE"))
+        self.assertEqual(transport.written(), before)
+        self.assertEqual(session.set_identity("M0LTE").corr_seq, 1)
+
+    def test_close_event_completes_close_if_ack_was_lost(self) -> None:
+        _, modem, session, _ = make_session()
+        modem.drop_next_reliable_ack = 1
+        self.assertTrue(session.close_session(timeout=0.1))
+        self.assertEqual(session.drain_events().count(host.Closed()), 1)
+
     def test_reconnect_synthesizes_link_closed_outcomes_and_closed(self) -> None:
         transport, modem, session, ack = make_session()
         modem.auto_transmit = False
@@ -979,7 +1058,7 @@ class HostSessionTests(unittest.TestCase):
                             if isinstance(e, host.Dropped)), closed_idx)
         self.assertIsInstance(events[-1], host.HelloAck)
         self.assertFalse(session.closed)
-        self.assertEqual(session._outstanding, {})
+        self.assertFalse(session._outstanding)
 
     def test_enter_bootloader_synthesizes_outcomes_and_closed(self) -> None:
         transport, modem, session, ack = make_session()
@@ -1483,8 +1562,17 @@ class HostSessionTests(unittest.TestCase):
         self.assertTrue(modem.bootloader_mode)
         self.assertTrue(session.bootloader_mode)
 
-    def test_socket_fd_and_serial_like_transports(self) -> None:
-        import os
+    def test_socket_eof_is_distinct_from_idle(self) -> None:
+        import socket
+        left, right = socket.socketpair()
+        with left, right:
+            reader = host.SocketTransport(left)
+            self.assertEqual(reader.read(16, 0.0), b"")
+            right.close()
+            with self.assertRaises(host.TransportError):
+                reader.read(16, 0.1)
+
+    def test_socket_transport(self) -> None:
         import socket
 
         left, right = socket.socketpair()
@@ -1499,6 +1587,9 @@ class HostSessionTests(unittest.TestCase):
             t1.close()
             t2.close()
 
+    def test_fd_and_serial_like_transports(self) -> None:
+        import os
+
         read_fd, write_fd = os.pipe()
         fd_writer = host.FdTransport(write_fd)
         fd_reader = host.FdTransport(read_fd)
@@ -1506,6 +1597,9 @@ class HostSessionTests(unittest.TestCase):
             fd_writer.write(b"fd-bytes")
             self.assertEqual(fd_reader.read(16, 0.2), b"fd-bytes")
             self.assertEqual(fd_reader.read(16, 0.01), b"")
+            fd_writer.close()
+            with self.assertRaises(host.TransportError):
+                fd_reader.read(16, 0.1)
         finally:
             fd_writer.close()
             fd_reader.close()
